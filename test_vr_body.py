@@ -11,6 +11,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import vr_body as vb  # noqa: E402
+import vr_pose as vp  # noqa: E402
 
 OUT = os.path.join(HERE, "output", "vr_body")
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
@@ -99,6 +100,44 @@ def test_ui():
     vb.unregister()
 
 
+def test_pose(base):
+    import time
+    raw = {}
+    arm = vb.load(base)
+    for name in vp.POSES:
+        vp.pose(arm, name, skirt=False)
+        raw[name] = vp.penetration(arm)["count"]
+    vp.clear_pose(arm)
+    m0 = vb.measure(arm)
+    chains = vp.setup_skirt(arm)
+    if arm.get("vrb_skirt"):
+        assert all(arm.data.bones[c[0]].parent.name == "J_Bip_C_Hips" for c in chains)
+    assert vb.measure(arm) == m0, "setup_skirt が体型を変えた"
+    n_hidden = vp.mask_body(arm)
+    fixed = {}
+    for name in vp.POSES:
+        vp.pose(arm, name)
+        fixed[name] = vp.penetration(arm)
+    print("PEN", base, "hidden", n_hidden, {n: (raw[n], fixed[n]["count"], fixed[n]["max_mm"]) for n in fixed})
+    assert fixed["stand"]["count"] <= 10, fixed["stand"]
+    t = time.time()
+    end = vp.animate(arm)
+    worst = (0, 0)
+    for f in range(1, end + 1, 3):
+        bpy.context.scene.frame_set(f)
+        worst = max(worst, (vp.penetration(arm)["count"], f))
+    print("ANIM", base, "frames", end, "worst(count, frame)", worst, "sec", round(time.time() - t, 1))
+    arm.animation_data_clear()
+    vp.clear_pose(arm)
+    vp.unmask_body(arm)
+    assert not any("vrb_mask" in o.modifiers or o.vertex_groups.get("vrb_hide") for o in vb.meshes(arm))
+    vb.apply(arm, hip=1.3, thigh_upper=1.3, height=170)      # 骨の追加後も体型変更が追従する
+    s = snapshot(arm)
+    assert all(np.isfinite(a).all() for a in s.values())
+    vp.pose(arm, "sit")
+    print("PEN_BIG", base, vp.penetration(arm))
+
+
 # ---------------------------------------------------------------- 比較画像
 def setup_scene():
     sc = bpy.context.scene
@@ -124,11 +163,13 @@ def setup_scene():
 
 def shot(path, view="front", height=1.9, res=(360, 700)):
     sc = bpy.context.scene
-    ang = {"front": 180, "side": -90, "back": 0, "angle": 145}[view]
+    ang = {"front": 180, "side": -90, "back": 0, "angle": 145, "above": 145}[view]
     a = math.radians(ang)
+    el = math.radians(22 if view == "above" else 0)      # above は見下ろし
     co = sc.camera
-    co.location = (5 * math.sin(a), -5 * math.cos(a), height / 2 - 0.05)
-    co.rotation_euler = (math.radians(90), 0, a)
+    mid = height / 2 - 0.05
+    co.location = (5 * math.sin(a), -5 * math.cos(a), mid + 5 * math.tan(el))
+    co.rotation_euler = (math.radians(90) - el, 0, a)
     co.data.ortho_scale = height
     sc.render.resolution_x, sc.render.resolution_y = res
     sc.render.filepath = path
@@ -192,11 +233,50 @@ def render():
         grid(os.path.join(OUT, "filled.png"), files, 4)
 
 
+def render_pose():
+    import tempfile
+    os.makedirs(OUT, exist_ok=True)
+    arm = vb.load()
+    setup_scene()
+    vp.setup_skirt(arm)
+    vp.mask_body(arm)
+    vp.cover_hips(arm)
+    names = ["stand", "leg_front", "leg_side", "legs_open", "sit", "squat", "twist", "bend", "arms_up"]
+    with tempfile.TemporaryDirectory() as tmp:
+        def one(tag, view):
+            f = os.path.join(tmp, tag + view + ".png")
+            shot(f, view, 1.9, (420, 700))
+            return f
+
+        def posed(tag, view, name, **kw):
+            vp.clear_pose(arm)
+            vb.reset(arm)
+            vb.apply(arm, **kw)
+            vp.pose(arm, name)
+            return one(tag + name, view)
+
+        # 1段目: 横から / 2段目: 見下ろし / 3段目: 腰と腿を大きくした場合
+        files = [posed("a", "side", n) for n in names] + [posed("b", "above", n) for n in names]
+        files += [posed("c", "above", n, hip=1.25, thigh_upper=1.3) for n in names]
+        grid(os.path.join(OUT, "poses.png"), files, len(names))
+        vp.clear_pose(arm)
+        vb.reset(arm)
+        end = vp.animate(arm)
+        files = []
+        for f in range(1, end + 1, max(end // 16, 1))[:16]:
+            bpy.context.scene.frame_set(f)
+            files.append(one(f"f{f}_", "above"))
+        grid(os.path.join(OUT, "anim.png"), files, 8)
+
+
 for b in (["Sendagaya_Shino", "Vita", "Vivi", "Victoria_Rubin", "HairSample_Female",
            "Darkness_Shibu", "Sendagaya_Shibu"] if "--all-bases" in ARGS else ["Sendagaya_Shino"]):
     test(b)
 test_ui()
+for b in (["Sendagaya_Shino", "Vita"] if "--all-bases" in ARGS else ["Sendagaya_Shino"]):
+    test_pose(b)
 print("TEST OK")
 if "--render" in ARGS:
     render()
+    render_pose()
     print("RENDER OK")

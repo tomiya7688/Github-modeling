@@ -312,11 +312,14 @@ def _hang(inf, p, co, k):
     grow = (p["thigh_upper"] - 1) * inf["r_thigh_upper"] * 1.9 / 0.15
     big = max(p["hip"], 1 + grow)
     hem = big if big > 1 else 1.0
-    zs = [lv["thigh_upper"], lv["hip"], lv["waist"], lv["under"]]
-    sx = _profile(z, zs, [hem, p["hip"], p["waist"], p["underbust"]])
-    if big > p["hip"]:          # 腿だけ太いときは腰から裾へ直線的に広げる (段を作らない)
-        low = np.interp(z, [lv["thigh_upper"] - 0.05, lv["hip"]], [big, p["hip"]])
-        sx = np.where(z < lv["hip"], low, sx)
+    # 折れ線の倍率をぼかして、腰の所で角が立たないようにする
+    g = np.arange(lv["thigh_upper"] - 0.3, lv["under"] + 0.15, 0.005)
+    # 腰より上は服 (上着) と同じ倍率。腿だけ太いぶんは腰の下から裾へ広げる
+    zs = [lv["thigh_upper"], lv["hip"] - 0.035, lv["waist"], lv["under"]]
+    raw = np.interp(g, zs, [hem, p["hip"], p["waist"], p["underbust"]])
+    kernel = np.exp(-0.5 * (np.arange(-20, 21) * 0.005 / 0.035) ** 2)
+    smooth = np.convolve(np.pad(raw, 20, "edge"), kernel / kernel.sum(), "valid")
+    sx = np.interp(z, g, smooth)
     cy = np.interp(z, inf["torso_z"], inf["torso_cy"])
     return np.stack([x * sx, cy + (y - cy) * sx, z * k], 1)
 
