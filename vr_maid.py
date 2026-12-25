@@ -393,20 +393,29 @@ def shape_jaw(face):
     zs = np.arange(0.0, 0.1001, 0.008)
     now = [max((abs(base[i].x) for i in skin if abs(base[i].z - z0 - z) < 0.006), default=0.015) for z in zs]
     # (あご先からの高さ, 半幅)。折れ目はこの点の並び
-    want_z = [0.0, 0.004, 0.032, 0.040, 0.066, 0.092, 0.101]
-    want_w = [0.012, 0.019, 0.068, 0.078, 0.096, float(np.interp(0.092, zs, now)), float(now[-1])]
+    # 折れ目は残し、角を少し丸めて、折れと折れの間は外へふくらませる
+    want_z = [0.0, 0.004, 0.012, 0.022, 0.032, 0.040, 0.052, 0.066, 0.092, 0.101]
+    want_w = [0.012, 0.024, 0.044, 0.066, 0.080, 0.089, 0.101, 0.106,
+              float(np.interp(0.092, zs, now)), float(now[-1])]
     for i in range(len(base)):
         co = base[i]
         h = co.z - z0
         if not -0.004 < h < 0.092:
             continue
         w = float(np.interp(h, zs, now))
-        t = min(max((abs(co.x) / w - 0.30) / 0.65, 0.0), 1.0)
+        t = min(max((abs(co.x) / w - 0.22) / 0.70, 0.0), 1.0)
         t = t * t * (3 - 2 * t)
         ratio = float(np.interp(h, want_z, want_w)) / w
         dx = co.x * (ratio - 1) * t
         for k in keys:
             k.data[i].co.x += dx
+    # 頬を前にもふっくら (斜めから見た張り)
+    for i in range(len(base)):
+        co = base[i]
+        r2 = ((abs(co.x) - 0.046) / 0.024) ** 2 + ((co.z - z0 - 0.042) / 0.022) ** 2
+        if r2 < 4 and co.y > 0:
+            for k in keys:
+                k.data[i].co.y += 0.0075 * math.exp(-r2)
     for i, v in enumerate(me.vertices):
         v.co = keys[0].data[i].co
 
