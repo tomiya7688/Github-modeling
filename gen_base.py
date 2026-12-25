@@ -31,6 +31,9 @@ class P:
     height = 1.59
     girth = 1.0
     head = 1.0
+    # 部位ごとの太さ・大きさの倍率
+    PARTS = ("shoulder", "under", "top", "waist", "pelvis", "hip", "thigh_top", "thigh_knee", "shin", "foot")
+    shoulder = under = top = waist = pelvis = hip = thigh_top = thigh_knee = shin = foot = 1.0
 
     @classmethod
     def H(cls):
@@ -43,6 +46,35 @@ class P:
 
 def chin_u():
     return P.H() - P.hh()
+
+
+TORSO_U = [0.49, 0.52, 0.555, 0.595, 0.635, 0.672, 0.712, 0.743, 0.775, 0.805, 0.83]
+
+
+def torso_scale(u):
+    """高さ u (身長比) での胴の倍率 (横, 前, 後)"""
+    def at(vals):
+        return float(np.interp(u, TORSO_U, vals))
+
+    def w(centre):
+        return [max(0.0, 1 - abs(i - centre) / 1.0) for i in range(len(TORSO_U))]
+
+    pelvis = at([0, .5, 1, 1, .4, 0, 0, 0, 0, 0, 0]) * (P.pelvis - 1)
+    hip = at([0, .35, .75, .85, .35, 0, 0, 0, 0, 0, 0]) * (P.hip - 1)
+    waist = at(w(5)) * (P.waist - 1)
+    under = at(w(6)) * (P.under - 1)
+    top = at(w(7)) * (P.top - 1)
+    sh = at([0, 0, 0, 0, 0, 0, 0, 0, .6, 1, .2]) * (P.shoulder - 1)
+    thigh = at([.6, .55, .3, .05, 0, 0, 0, 0, 0, 0, 0]) * (P.thigh_top - 1)
+    side = 1 + thigh + pelvis + hip * 0.35 + waist + under + top * 0.35 + sh
+    front = 1 + pelvis * 0.3 + waist + under + top * 1.6
+    back = 1 + pelvis * 0.3 + hip * 1.6 + waist + under + top * 0.1
+    return side, front, back
+
+
+def shoulder_dx():
+    """肩幅の調整で腕全体が左右に動く量 (身長比)"""
+    return (P.shoulder - 1) * M["bone_leftUpperArm"][0]
 
 
 def W(x, f, u):
@@ -150,8 +182,8 @@ def toon(name, color=(1, 1, 1), shade=SKIN_SHADE, shift=-0.1, img=None, alpha=Fa
     return mat
 
 
-def outline(ob, width, color=(0.42, 0.22, 0.2)):
-    """反転ハル。裏面は透明にする"""
+def outline(ob, width, color=(0.42, 0.22, 0.2), skip=None):
+    """反転ハル。裏面は透明にする。skip(co) が真の頂点には線を出さない"""
     mat = bpy.data.materials.new("outline")
     mat.use_nodes = True
     mat.use_backface_culling = True
@@ -165,12 +197,27 @@ def outline(ob, width, color=(0.42, 0.22, 0.2)):
     L(em.outputs[0], ms.inputs[1])
     L(tr.outputs[0], ms.inputs[2])
     L(ms.outputs[0], out.inputs["Surface"])
-    ob.data.materials.append(mat)
+    slots = ob.data.materials
+    if skip:  # 線を出さない面は、反転ハル側が透明の材質になる欄へ割り当てる
+        clear = bpy.data.materials.new("outline")
+        clear.use_nodes = True
+        ct = clear.node_tree
+        ct.nodes.clear()
+        cout, ctr = ct.nodes.new("ShaderNodeOutputMaterial"), ct.nodes.new("ShaderNodeBsdfTransparent")
+        ct.links.new(ctr.outputs[0], cout.inputs["Surface"])
+        slots.append(slots[0])
+        slots.append(mat)
+        slots.append(clear)
+        for poly in ob.data.polygons:
+            if all(skip(ob.data.vertices[i].co) for i in poly.vertices):
+                poly.material_index = 1
+    else:
+        slots.append(mat)
     mod = ob.modifiers.new("outline", "SOLIDIFY")
     mod.thickness = width
     mod.offset = 1
     mod.use_flip_normals = True
-    mod.material_offset = len(ob.data.materials) - 1
+    mod.material_offset = 2 if skip else len(slots) - 1
     mod.use_rim = False
 
 
@@ -219,6 +266,8 @@ def head_section(t):
     top_front = float(smooth_interp(t, HT, hr[:, 0]))
     dome = [top_front * max(0.0, 1 - s * s) ** 0.3 for s in FS]
     fr = [a * (1 - k) + b * k for a, b in zip(fr, dome)]
+    if t < 0.06:  # あご先は小さく丸める
+        w = min(w, 0.46 * math.sqrt(max(t, 0.0) + 0.0001))
     sk = np.array(M["skull_back"])
     back = [float(smooth_interp(t, HT, sk[:, i])) for i in range(sk.shape[1])]
     if t > 0.98:
@@ -236,6 +285,15 @@ def front_f(t, x, sec=None):
     f = float(np.interp(s, FS, base))
     nose = max(0.0, fr[0] - base[0]) * math.exp(-(x / 0.022) ** 2)
     return f + nose
+
+
+def under_floor(f):
+    """頭の下面の高さ (t)。あご先は 0、首の付け根へ少し上がり、後頭部はうなじの高さで終わる"""
+    return float(np.interp(f, [-0.45, -0.3, -0.18, -0.05, 0.13, 0.19, 0.25, 0.31], [0.17, 0.12, 0.075, 0.055, 0.045, 0.028, 0.012, 0.0]))
+
+
+def lifted(t, f):
+    return t + under_floor(f) * max(0.0, 1 - t / 0.3)
 
 
 FRONT_N = 30
@@ -328,19 +386,23 @@ def face_texture(res=1024):
     X, T = grid_xy(res, (-TEX_W / 2, TEX_W / 2), (0, 1))
     img = np.ones((res, res, 4))
     img[..., :3] = SKIN
+    blend(img, soft_ellipse(X, T, 0, 0.34, 0.30, 0.34, 1.6), (1.0, 0.915, 0.86), 0.75)
     ecx, et = M["eye_cx"], M["eye_t"]
     mt = M["mouth_t"]
     mw = 0.078
     for s in (-1, 1):
         blend(img, soft_ellipse(X, T, s * 0.205, 0.27, 0.10, 0.055, 1.6) * np.clip((0.30 - np.abs(X)) / 0.07, 0, 1),
               (0.98, 0.66, 0.62), 0.28)
-        blend(img, soft_ellipse(X, T, s * ecx, et + 0.045, 0.095, 0.05, 1.4), (0.95, 0.70, 0.65), 0.45)
+        blend(img, soft_ellipse(X, T, s * ecx, et + 0.045, 0.095, 0.05, 1.4), (0.96, 0.72, 0.68), 0.25)
+        u2 = (X - s * ecx) / 0.085
+        blend(img, np.clip(1 - np.abs(T - (et + 0.070 - 0.020 * u2 * u2)) / 0.028, 0, 1) * np.clip(1.3 - np.abs(u2), 0, 1),
+              (0.90, 0.62, 0.58), 0.25)
         # 二重の線
         u = (X - s * ecx) * s / 0.075
         line = np.clip(1 - np.abs(T - (et + 0.096 - 0.022 * u * u)) / 0.0035, 0, 1) * (np.abs(u - 0.1) < 0.75)
         blend(img, line, (0.70, 0.40, 0.34), 0.7)
     # 鼻: 小さな影の線
-    blend(img, soft_ellipse(X, T, 0.006, NOSE_T - 0.008, 0.008, 0.012, 0.8), (0.82, 0.52, 0.45), 0.75)
+    blend(img, soft_ellipse(X, T, 0.008, NOSE_T - 0.016, 0.004, 0.015, 0.9), (0.80, 0.50, 0.43), 0.6)
     # 口
     u = X / mw
     curve = mt + 0.006 * u * u - 0.003
@@ -356,26 +418,43 @@ def eye_white_texture(res=256):
     X, T = grid_xy(res, (-1, 1), (-1, 1))
     img = np.ones((res, res, 4))
     img[..., :3] = (0.97, 0.955, 0.955)
-    blend(img, np.clip((T - 0.0) / 0.55, 0, 1), (0.74, 0.67, 0.73), 0.9)
+    arch = 0.42 - 0.35 * X * X  # 上まぶたに沿う影
+    blend(img, np.clip((T - arch + 0.42) / 0.5, 0, 1), (0.72, 0.62, 0.70), 0.85)
+    blend(img, np.clip((T - arch - 0.02) / 0.3, 0, 1), (0.52, 0.40, 0.50), 0.8)
+    blend(img, np.clip((np.abs(X) - 0.6) / 0.4, 0, 1), (0.93, 0.80, 0.80), 0.5)
     return image("tex_eyewhite", img)
 
 
-def iris_texture(res=512):
-    """層: 濃い外周 → 縦の明暗 → 瞳孔 → 下の明るい三日月"""
+def iris_texture(res=768):
+    """層: 地の縦グラデ → 放射の筋 → 内側の明るい輪 → 瞳孔 → 下の三日月 → 上まぶたの影 → 外周"""
+    rng = np.random.default_rng(5)
     X, Y = grid_xy(res, (-1, 1), (-1, 1))
     R = np.sqrt(X * X + Y * Y)
-    img = np.zeros((res, res, 4))
-    k = np.clip((0.55 - Y) / 1.45, 0, 1)[..., None]
-    img[..., :3] = IRIS * 0.28 * (1 - k) + np.clip(IRIS * 1.55, 0, 1) * k
     ang = np.arctan2(Y, X)
-    streak = 0.5 + 0.5 * np.sin(ang * 34) * np.sin(ang * 13 + 1)
-    blend(img, streak * ((R > 0.42) & (R < 0.86)), IRIS * 0.55, 0.25)
-    blend(img, soft_ellipse(X, Y, 0, 0.02, 0.33, 0.40, 0.25), IRIS * 0.16, 1.0)
-    crescent = soft_ellipse(X, Y, 0, -0.56, 0.62, 0.34, 0.6) * (1 - soft_ellipse(X, Y, 0, -0.30, 0.55, 0.30, 0.5))
-    blend(img, crescent, np.clip(IRIS * 1.6 + 0.35, 0, 1), 0.95)
-    blend(img, np.clip((Y - 0.25) / 0.6, 0, 1), IRIS * 0.14, 0.85)
-    blend(img, np.clip((R - 0.82) / 0.12, 0, 1), IRIS * 0.15, 0.95)
-    img[..., 3] = np.clip((1.0 - R) / 0.02, 0, 1)
+    img = np.zeros((res, res, 4))
+    k = np.clip((0.6 - Y) / 1.5, 0, 1)[..., None]
+    img[..., :3] = IRIS * 0.35 * (1 - k) + np.clip(IRIS * 1.6, 0, 1) * k
+    light = np.clip(IRIS * 1.7 + 0.25, 0, 1)
+    warm = np.clip(IRIS * 0.9 + (0.30, 0.22, 0.02), 0, 1)
+    for n, colour, r0, r1, amp in ((70, IRIS * 0.35, 0.36, 0.92, 0.55), (55, light, 0.34, 0.75, 0.45), (26, warm, 0.30, 0.55, 0.5)):
+        for _ in range(n):
+            a0, width = rng.uniform(-math.pi, math.pi), rng.uniform(0.012, 0.04)
+            a, b = r0 + rng.uniform(0, 0.12), r1 - rng.uniform(0, 0.2)
+            d = np.abs(np.angle(np.exp(1j * (ang - a0))))
+            m = np.clip(1 - d / width, 0, 1) * np.clip((R - a) * 12, 0, 1) * np.clip((b - R) * 12, 0, 1)
+            blend(img, m, colour, amp)
+    ragged = 0.47 + 0.035 * np.sin(ang * 17) + 0.02 * np.sin(ang * 29 + 2)
+    blend(img, np.clip(1 - np.abs(R - ragged) / 0.07, 0, 1), light, 0.45)
+    blend(img, soft_ellipse(X, Y, 0, 0.03, 0.30, 0.37, 0.18), IRIS * 0.10, 1.0)
+    outer = soft_ellipse(X, Y, 0, -0.50, 0.70, 0.40, 0.45) * (1 - soft_ellipse(X, Y, 0, -0.24, 0.60, 0.33, 0.4))
+    blend(img, outer, light, 0.9)
+    blend(img, soft_ellipse(X, Y, 0, -0.68, 0.38, 0.11, 0.9), (0.90, 1.0, 0.95), 0.75)
+    lid = np.clip((Y - (0.34 - 0.3 * X * X)) / 0.34, 0, 1)
+    blend(img, lid, IRIS * 0.10, 0.92)
+    blend(img, soft_ellipse(X, Y, 0, 0.36, 0.55, 0.10, 1.2), IRIS * 0.9, 0.35)
+    blend(img, np.clip((R - 0.80) / 0.10, 0, 1), IRIS * 0.13, 0.95)
+    blend(img, np.clip(1 - np.abs(R - 0.79) / 0.035, 0, 1) * (Y < 0.1), IRIS * 1.1, 0.4)
+    img[..., 3] = np.clip((1.0 - R) / 0.015, 0, 1)
     return image("tex_iris", img)
 
 
@@ -384,7 +463,9 @@ def hilite_texture(res=256):
     img = np.ones((res, res, 4))
     a = soft_ellipse(X, Y, 0.34, 0.34, 0.20, 0.16, 0.3)
     b = soft_ellipse(X, Y, -0.36, -0.40, 0.09, 0.07, 0.4) * 0.85
-    img[..., 3] = np.maximum(a, b)
+    c = soft_ellipse(X, Y, 0.52, 0.10, 0.07, 0.06, 0.5) * 0.9
+    d = soft_ellipse(X, Y, -0.18, -0.55, 0.035, 0.03, 0.6) * 0.8
+    img[..., 3] = np.maximum.reduce([a, b, c, d])
     return image("tex_hilite", img)
 
 
@@ -393,9 +474,9 @@ def build_head(mats):
     hh = P.hh()
     f0 = M["head_axis_f"] * P.H()
     ts = np.unique(np.concatenate([
-        np.linspace(0.004, 0.12, 12), np.linspace(0.12, 0.34, 34), np.linspace(0.34, 0.56, 24),
+        [0.0008, 0.004, 0.009], np.linspace(0.017, 0.12, 11), np.linspace(0.12, 0.34, 34), np.linspace(0.34, 0.56, 24),
         np.linspace(0.56, 0.96, 30), [0.975, 0.988, 0.996]]))
-    rings = [[W(x * hh, f0 + f * hh, chin_u() + t * hh) for x, f in head_ring(t)] for t in ts]
+    rings = [[W(x * hh, f0 + f * hh, chin_u() + lifted(t, f) * hh) for x, f in head_ring(t)] for t in ts]
     verts, faces = loft(rings, cap_start=False, cap_end=True)
     # あごの裏は首の中へ閉じる
     n = len(rings[0])
@@ -412,18 +493,20 @@ def build_head(mats):
     def xt(v):
         return v.co.x / hh, (v.co.z - chin_u()) / hh
 
-    # 目の穴を開けて、開口まで同心の輪で繋ぐ
-    for side in (1, -1):
-        cx, ct = side * M["eye_cx"], M["eye_t"]
+    def punch(cx, ct, ea, eb, side, mid_co, rim_co, cut):
+        """楕円の範囲を抜き、外周 → 中間の輪 → 開口の縁 と三角形で繋ぐ (角度0は side の向き)"""
+        N = len(rim_co)
 
         def rho(v):
             x, t = xt(v)
-            return math.hypot((x - cx) / (M["eye_w"] / 2), (t - ct) / (M["eye_h"] / 2))
+            return math.hypot((x - cx) / ea, (t - ct) / eb)
 
-        dead = [v for v in bm.verts if -v.co.y > f0 + 0.1 * hh and rho(v) < 1.42]
+        def front(v):
+            return -v.co.y > f0 + 0.1 * hh
+
+        dead = [v for v in bm.verts if front(v) and rho(v) < cut]
         bmesh.ops.delete(bm, geom=dead, context="VERTS")
-        edges = [e for e in bm.edges if e.is_boundary
-                 and all(rho(v) < 2.3 and -v.co.y > f0 + 0.1 * hh for v in e.verts)]
+        edges = [e for e in bm.edges if e.is_boundary and all(rho(v) < cut + 1.2 and front(v) for v in e.verts)]
         adj = {}
         for e in edges:
             a, b = e.verts
@@ -441,20 +524,16 @@ def build_head(mats):
 
         def ang(v):
             x, t = xt(v)
-            return math.atan2((t - ct) / M["eye_h"], (x - cx) * side / M["eye_w"]) % (2 * math.pi)
+            return math.atan2((t - ct) / eb, (x - cx) * side / ea) % (2 * math.pi)
 
-        # 目尻側が角度0になる向きに並べる
         turns = sum(((ang(loop[(i + 1) % len(loop)]) - ang(loop[i]) + math.pi) % (2 * math.pi) - math.pi)
                     for i in range(len(loop)))
         if turns < 0:
             loop.reverse()
         k0 = min(range(len(loop)), key=lambda i: ang(loop[i]))
         loop = loop[k0:] + loop[:k0]
-
-        N = 48
-        mid_pts, edge_pts = eye_outline(N, 1.2, side), eye_outline(N, 1.0, side)
-        mid = [bm.verts.new(head_point(p[0], p[1])) for p in mid_pts]
-        rim = [bm.verts.new(W(p[0] * hh, f0 + p[2] * hh, chin_u() + p[1] * hh)) for p in edge_pts]
+        mid = [bm.verts.new(c) for c in mid_co]
+        rim = [bm.verts.new(c) for c in rim_co]
         for i in range(N):
             j = (i + 1) % N
             bm.faces.new((mid[i], mid[j], rim[j], rim[i]))
@@ -476,6 +555,26 @@ def build_head(mats):
             if len(set(tri)) == 3 and bm.faces.get(tri) is None:
                 bm.faces.new(tri)
 
+    N = 48
+    for side in (1, -1):
+        mid_pts, edge_pts = eye_outline(N, 1.2, side), eye_outline(N, 1.0, side)
+        punch(side * M["eye_cx"], M["eye_t"], M["eye_w"] / 2, M["eye_h"] / 2, side,
+              [head_point(p[0], p[1]) for p in mid_pts],
+              [W(p[0] * hh, f0 + p[2] * hh, chin_u() + p[1] * hh) for p in edge_pts], 1.42)
+    # 口: 閉じた細い切れ目 (開くのは表情キー)
+    mid_co, rim_co = [], []
+    for i in range(N):
+        a = 2 * math.pi * i / N
+        x = MOUTH_HW * math.cos(a)
+        rim_co.append(head_point(x, mouth_curve(x) + 0.0007 * math.sin(a)))
+        x2 = 0.082 * math.cos(a)
+        mid_co.append(head_point(x2, M["mouth_t"] + 0.028 * math.sin(a)))
+    punch(0.0, M["mouth_t"], 0.082, 0.028, 1, mid_co, rim_co, 1.3)
+
+    under = [v for v in bm.verts
+             if (v.co.z - chin_u()) / hh < 0.24 and -v.co.y < f0 + 0.27 * hh and not v.is_boundary]
+    for _ in range(18):
+        bmesh.ops.smooth_vert(bm, verts=under, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     uv = bm.loops.layers.uv.new("UVMap")
     for face in bm.faces:
@@ -506,6 +605,11 @@ def build_head(mats):
 
     # 表情キー
     ob.shape_key_add(name="Basis")
+    for name in VOWELS:
+        key = ob.shape_key_add(name=name, from_mix=False)
+        key.value = 0.0
+        for i, v in enumerate(me.vertices):
+            key.data[i].co = v.co + mouth_offset(v.co, name)
     for name, sides in (("Blink", (1, -1)), ("Blink_L", (1,)), ("Blink_R", (-1,))):
         key = ob.shape_key_add(name=name, from_mix=False)
         key.value = 0.0
@@ -522,6 +626,76 @@ def build_head(mats):
     return ob
 
 
+MOUTH_HW = 0.056
+# 母音ごとの (半幅の倍率, 上へ開く量, 下へ開く量, 前へ出す量, 歯を下げる量)  長さは頭の高さ比
+VOWELS = {
+    "A": (0.92, 0.009, 0.040, 0.000, 0.004),
+    "I": (1.18, 0.007, 0.011, 0.000, 0.012),
+    "U": (0.48, 0.008, 0.012, 0.016, 0.000),
+    "E": (1.04, 0.008, 0.023, 0.000, 0.008),
+    "O": (0.62, 0.013, 0.031, 0.010, 0.000),
+}
+
+
+def mouth_curve(x):
+    u = x / 0.078
+    return M["mouth_t"] + 0.006 * u * u - 0.003
+
+
+def mouth_offset(co, name):
+    hh = P.hh()
+    x, t = co.x / hh, (co.z - chin_u()) / hh
+    if -co.y < M["head_axis_f"] * P.H() + 0.2 * hh or abs(x) > 0.14 or abs(t - M["mouth_t"]) > 0.11:
+        return Vector((0, 0, 0))
+    wk, up, down, fwd, _ = VOWELS[name]
+    d = t - mouth_curve(max(-0.078, min(0.078, x)))
+    u = min(abs(x) / MOUTH_HW, 1.0)
+    shape = math.sqrt(max(0.0, 1 - u * u))
+    near = max(0.0, 1 - max(0.0, abs(d) - 0.0015) / (0.05 if d > 0 else 0.085)) ** 1.5
+    side = max(0.0, 1 - max(0.0, abs(x) - MOUTH_HW) / 0.06)
+    dt = (up if d > 0 else -down) * shape * near * side
+    dx = x * (wk - 1) * near * side
+    return Vector((dx * hh, -fwd * hh * near * side * (0.4 + 0.6 * shape), dt * hh))
+
+
+def mouth_parts(mats):
+    """切れ目の奥の口腔、上の歯、舌。開いたときだけ見える"""
+    hh = P.hh()
+    f0 = M["head_axis_f"] * P.H()
+    mt = M["mouth_t"]
+
+    def patch(name, mat, xr, tr, depth, nx=16, nt=10):
+        verts, faces = [], []
+        for j in range(nt):
+            q = j / (nt - 1)
+            for i in range(nx):
+                p = i / (nx - 1) * 2 - 1
+                x = p * xr
+                lo, hi = tr(p)
+                t = lo + (hi - lo) * q
+                verts.append(W(x * hh, f0 + (front_f(t, x) - depth(p, q)) * hh, chin_u() + t * hh))
+        for j in range(nt - 1):
+            for i in range(nx - 1):
+                a = j * nx + i
+                faces.append((a, a + 1, a + nx + 1, a + nx))
+        return new_obj(name, verts, faces, mat)
+
+    cave = patch("mouth_cavity", mats["mouth"], 0.085, lambda p: (mt - 0.065, mt + 0.028),
+                 lambda p, q: 0.012 + 0.05 * (1 - p * p) * math.sin(math.pi * q))
+    teeth = patch("teeth", mats["teeth"], 0.042,
+                  lambda p: (mouth_curve(p * 0.042) + 0.004, mouth_curve(p * 0.042) + 0.018),
+                  lambda p, q: 0.009 + 0.012 * p * p)
+    tongue = patch("tongue", mats["tongue"], 0.040, lambda p: (mt - 0.052, mt - 0.052 + 0.024 * math.sqrt(max(0, 1 - p * p))),
+                   lambda p, q: 0.040 - 0.022 * q)
+    teeth.shape_key_add(name="Basis")
+    for name, v in VOWELS.items():
+        key = teeth.shape_key_add(name=name, from_mix=False)
+        key.value = 0.0
+        for i, vert in enumerate(teeth.data.vertices):
+            key.data[i].co = vert.co + Vector((0, 0, -v[4] * hh))
+    return [cave, teeth, tongue]
+
+
 def lid_curves(x, side):
     """開口の上縁と下縁の高さ t"""
     rim = eye_outline(96, 1.0, side)
@@ -533,7 +707,7 @@ def lid_curves(x, side):
     return out
 
 
-def blink_offset(co, sides, lash=False):
+def blink_offset(co, sides, lash=False, flip=False):
     """上まぶたを下ろし、下まぶたを少し上げて閉じる変位"""
     hh = P.hh()
     x, t = co.x / hh, (co.z - chin_u()) / hh
@@ -550,7 +724,7 @@ def blink_offset(co, sides, lash=False):
         closed = bot + (top - bot) * 0.22
         side_fall = 1.0 if abs(dx) <= 1 else max(0.0, 1 - (abs(dx) - 1) / (limit - 1))
         if lash:  # まつ毛は下りながら細くなる
-            tn = closed + (t - top) * 0.4
+            tn = closed + (t - top) * (-0.35 if flip else 0.4)
             dz = (tn - t) * side_fall
         elif t >= (top + bot) / 2:
             dz = (closed - top) * max(0.0, 1 - max(0.0, t - top) / 0.09) * side_fall
@@ -590,8 +764,8 @@ def eye_parts(mats):
         objs.append(new_obj("eyewhite_" + tag, verts, faces, mats["white"], uvs))
 
         # 虹彩とハイライト: 白目の手前の別の面。開口の外は切る
-        icx, ict = side * M["iris_cx"], M["iris_t"] - 0.004
-        rx, rt = M["iris_w"] / 2 * 0.96, M["iris_h"] / 2 * 0.95
+        icx, ict = side * M["iris_cx"], M["iris_t"]
+        rx, rt = M["iris_vis_w"] / 2 * 1.02, M["iris_vis_h"] / 2
         loop = eye_outline(96, 0.995, side)
         ang_l = np.arctan2((loop[:, 1] - ct) / M["eye_h"], (loop[:, 0] - cx) / M["eye_w"])
         order = np.argsort(ang_l)
@@ -651,25 +825,34 @@ def face_lines(mats):
     lo, hi = upper[0, 0], upper[-1, 0]
     line_x = M["line_cx"] + np.linspace(-1, 1, len(M["line_top"])) * M["line_halfw"]
     lash = []
-    for x in np.linspace(lo - 0.004, hi + 0.028, 36):
-        if x <= hi:
+    for x in np.linspace(lo - 0.014, hi + 0.040, 40):
+        if x < lo:
+            edge = float(upper[0, 1]) - (lo - x) * 0.3
+        elif x <= hi:
             edge = float(np.interp(x, upper[:, 0], upper[:, 1]))
         else:  # 目尻の外は少し下がって消える
             edge = float(upper[-1, 1]) - 0.002 + (x - hi) * 0.5
-        s = (x - lo) / (hi + 0.028 - lo)
-        thick = float(np.interp(s, [0, 0.12, 0.45, 0.8, 0.9, 1.0], [0.002, 0.011, 0.020, 0.025, 0.018, 0.001]))
-        lash.append((x, edge - 0.004, edge + thick))
+        s = (x - lo) / (hi + 0.040 - lo)
+        thick = float(np.interp(s, [-0.06, 0.12, 0.45, 0.75, 0.88, 1.0], [0.002, 0.016, 0.027, 0.031, 0.023, 0.002]))
+        lash.append((x, edge - 0.001, edge + thick))
     objs = ribbon("lash", lash, mats["lash"], 0.0018)
-    # 目尻のはね毛
+    # 毛束: 上まぶたに沿う先細りの曲がった束 (目尻ほど長い)
     for side in (1, -1):
         verts, faces = [], []
-        for dx, dt, lx, lt in ((0.000, -0.002, 0.026, 0.004), (-0.022, 0.012, 0.014, 0.018)):
-            bx = hi + dx
-            bt = float(np.interp(bx, upper[:, 0], upper[:, 1])) + 0.012 + dt * 0.3
+        for s0, length, width, lean in ((0.45, 0.012, 0.012, 0.15), (0.68, 0.018, 0.018, 0.6), (0.86, 0.026, 0.022, 1.05),
+                                        (1.0, 0.028, 0.020, 1.5)):
+            bx = lo + (hi - lo) * s0
+            edge = float(np.interp(bx, upper[:, 0], upper[:, 1]))
+            s1 = (bx - lo) / (hi + 0.040 - lo)
+            top = edge + float(np.interp(s1, [-0.06, 0.12, 0.45, 0.75, 0.88, 1.0], [0.002, 0.016, 0.027, 0.031, 0.023, 0.002]))
+            dx, dt = math.sin(lean * 0.8), math.cos(lean * 0.8)
             a = len(verts)
-            verts += [head_point(side * (bx - 0.020), bt + 0.004, 0.0022), head_point(side * (bx + 0.006), bt - 0.008, 0.0022),
-                      head_point(side * (bx + lx), bt + lt - 0.004, 0.0026)]
-            faces.append((a, a + 1, a + 2))
+            mx, mt_ = bx + dx * length * 0.55, top + dt * length * 0.55
+            tx, tt = bx + dx * length * 1.25, top + dt * length * 0.72
+            verts += [head_point(side * (bx - width / 2), top - 0.008, 0.0021), head_point(side * (bx + width / 2), top - 0.008, 0.0021),
+                      head_point(side * (mx + width * 0.22), mt_ - 0.004, 0.0028), head_point(side * (mx - width * 0.18), mt_, 0.0028),
+                      head_point(side * tx, tt, 0.0032)]
+            faces += [(a, a + 1, a + 2, a + 3), (a + 3, a + 2, a + 4)]
         objs.append(new_obj(f"flick_{side}", verts, faces, mats["lash"]))
     lower = rim[rim[:, 1] < et]
     lower = lower[np.argsort(lower[:, 0])]
@@ -683,7 +866,7 @@ def face_lines(mats):
     brow_x = M["brow_cx"] + np.linspace(-1, 1, len(M["brow_top"])) * M["brow_halfw"]
     brow = []
     for x, b, t in zip(brow_x, M["brow_bot"], M["brow_top"]):
-        mid, half = (b + t) / 2, max((t - b) / 2 * 0.8, 0.0012)
+        mid, half = (b + t) / 2, max((t - b) / 2 * 1.1, 0.0015)
         brow.append((x, mid - half, mid + half))
     objs += ribbon("brow", brow, mats["brow"], 0.0015)
     for ob in objs:
@@ -694,35 +877,57 @@ def face_lines(mats):
                 key.value = 0.0
                 for i, v in enumerate(ob.data.vertices):
                     upper = not ob.name.startswith("lowlash")
-                    key.data[i].co = v.co + blink_offset(v.co, sides, lash=upper) + Vector((0, -0.0015, 0))
+                    key.data[i].co = v.co + blink_offset(v.co, sides, lash=upper,
+                                                         flip=ob.name.startswith("flick")) + Vector((0, -0.0015, 0))
     return objs
 
 
 def ears(mats):
+    """耳: 中央から外周への同心の輪。くぼみ(耳甲介)、対耳輪の高まり、外へ巻く耳輪を持つ"""
     hh = P.hh()
     f0 = M["head_axis_f"] * P.H()
     out = []
+    xmax, fmin, fmax, tmin, tmax = M["ear_box"]
+    tc, half_t = (tmin + tmax) / 2, (tmax - tmin) / 2
+    fc, half_f = (fmin + fmax) / 2, (fmax - fmin) / 2
+    root = float(head_section(tc)[0]) - 0.035
+    N = 40
+    # (中心からの割合, 外への出, 内側の影の濃さ)
+    profile = [(0.18, 0.000, 1.0), (0.36, -0.004, 0.9), (0.52, 0.016, 0.3), (0.66, 0.002, 0.75), (0.80, 0.006, 0.8),
+               (0.90, 0.028, 0.0), (1.00, 0.018, 0.0), (0.97, -0.006, 0.0), (0.60, -0.035, 0.0)]
     for side in (1, -1):
-        rings = []
-        t0 = 0.34
-        w = float(head_section(t0)[0])
-        for d, sc in ((-0.035, 0.75), (0.0, 1.0), (0.028, 0.95), (0.045, 0.6)):
+        rings, shade = [], []
+        for q, depth, dark in profile:
             ring = []
-            for i in range(20):
-                a = 2 * math.pi * i / 20
-                rt, rf = 0.105 * sc, 0.060 * sc * (1 + 0.35 * math.sin(a))
-                f = -0.03 + rf * math.cos(a) + 0.02 * math.sin(a) - d * 0.5
-                flare = 0.030 * sc * (0.5 - 0.5 * math.cos(a))
-                ring.append(W(side * (w - 0.020 + d * 0.7 + flare) * hh, f0 + f * hh, chin_u() + (t0 + rt * math.sin(a)) * hh))
+            for i in range(N):
+                a = 2 * math.pi * i / N  # 0=前, 90°=上
+                c, sn = math.cos(a), math.sin(a)
+                wide = half_f * (1 + 0.15 * sn) * (1 - 0.25 * max(0.0, -sn) ** 2)
+                back = max(0.0, -c)
+                front = max(0.0, c)
+                d = depth
+                if q >= 0.9:  # 前の付け根側は耳輪を寝かせ、耳珠は少し立てる
+                    d = depth * (1 - 0.75 * front ** 2)
+                if 0.5 <= q <= 0.8:
+                    d += 0.016 * front ** 6 * max(0.0, 1 - abs(sn + 0.15) * 1.8)
+                # 後ろの縁が一番外へ開く
+                flare = (xmax - root - 0.012) * q * (0.30 + 0.70 * min(1.0, back + 0.35 * max(0.0, sn))) * (0.68 + 0.32 * sn)
+                f = fc + q * wide * c - 0.030 * q * sn
+                t = tc + q * half_t * sn * (1.0 if sn > 0 else 0.92)
+                ring.append(W(side * (root + d + flare) * hh, f0 + f * hh, chin_u() + t * hh))
+                shade.append(dark)
             rings.append(ring)
-        v, f = loft(rings)
-        ob = new_obj(f"ear_{side}", v, f, mats["skin"])
+        verts, faces = loft(rings, cap_start=True, cap_end=True)
+        shade += [profile[0][2], 0.0]
+        ob = new_obj(f"ear_{side}", verts, faces, mats["bodyskin"])
         recalc(ob)
+        layer = ob.data.color_attributes.new("paint", "FLOAT_COLOR", "POINT")
+        for i, k in enumerate(shade):
+            layer.data[i].color = (1 - 0.14 * k, 1 - 0.38 * k, 1 - 0.40 * k, 1.0)
         out.append(ob)
     return out
 
 
-# ---------------------------------------------------------------- 体
 def build_body(mats):
     H, g = P.H(), P.girth
     ta = META["TORSO_A"]
@@ -738,8 +943,13 @@ def build_body(mats):
     for u in base_u:
         r = [float(smooth_interp(u, us, rad[:, i])) for i in range(len(ta))]
         c = float(smooth_interp(u, us, fc))
-        low = float(np.interp(u, [us[0], us[0] + 0.012, us[0] + 0.035], [0.86, 0.96, 1.0]))
-        half = [(r[i] * math.sin(math.radians(a)) * g * low, r[i] * math.cos(math.radians(a)) * g * low) for i, a in enumerate(ta)]
+        low = float(np.interp(u, [us[0], us[0] + 0.012, us[0] + 0.035], [0.90, 0.97, 1.0]))
+        ks, kf, kb = torso_scale(u)
+        half = []
+        for i, a in enumerate(ta):
+            sn, cs = math.sin(math.radians(a)), math.cos(math.radians(a))
+            kd = kf if cs >= 0 else kb
+            half.append((r[i] * sn * g * low * ks, r[i] * cs * g * low * (ks + (kd - ks) * abs(cs))))
         ring = half + [(-x, f) for x, f in half[-2:0:-1]]
         rings.append([W(x * H, (c + f) * H, float(shift(u)) * H) for x, f in ring])
     # 股の下を丸く閉じる
@@ -750,14 +960,24 @@ def build_body(mats):
     pieces.append(loft(rings))
     for side in (1, -1):  # 首から肩への斜面
         pieces.append(tube([W(side * x * H, f * H, u * H) for x, f, u in
-                            ((0.012, 0.0, 0.822), (0.042, -0.001, 0.808), (0.068, 0.0, 0.801))],
+                            ((0.012, 0.0, 0.822), (0.042 * P.shoulder, -0.001, 0.808),
+                             (0.068 * P.shoulder, 0.0, 0.801))],
                            [0.015 * H * g, 0.0175 * H * g, 0.019 * H * g]))
 
     la = META["LIMB_A"]
     dirs = [(math.cos(math.radians(a)), math.sin(math.radians(a))) for a in la]
     for side in (1, -1):
         cen, lr = np.array(M["leg_cen"]), np.array(M["leg_rad"])
-        cen[:, 0] *= np.interp(np.arange(len(cen)), [0, 9, len(cen) - 1], [g, 1 + (g - 1) * 0.5, 1.0])
+        sv = np.array(META["LEG_S"])
+        ks = np.interp(sv, [0.0, 0.3, 0.72, 0.94, 1.0, 1.15, 1.75, 1.96],
+                       [P.thigh_top, P.thigh_top, P.thigh_knee, P.thigh_knee,
+                        (P.thigh_knee + P.shin) / 2, P.shin, P.shin, (P.shin + 1) / 2])
+        # 太くした分だけ中心を外へ逃がし、骨盤の幅にも追従させる
+        cen[:, 0] *= np.interp(sv, [0, 1, 1.96], [g * P.pelvis, 1 + (g * P.pelvis - 1) * 0.5, 1.0])
+        # 腰・尻を変えたら脚の付け根も合わせて、胴との段をなくす
+        ks = ks * (1 + ((P.hip - 1) * 0.5 + (P.pelvis - 1) * 0.6) * np.interp(sv, [0.0, 0.15, 0.6], [1.0, 0.8, 0.0]))
+        cen[:, 0] += np.maximum(0, ks - 1) * lr.mean(axis=1) * 0.3
+        lr = lr * ks[:, None]
         rings = []
         for dz, dx, sc in ((0.065, -0.006, 0.62), (0.038, -0.001, 0.88)):
             c = cen[0]
@@ -775,7 +995,7 @@ def build_body(mats):
         pieces.append(loft(rings))
 
         # 足: かかと→つま先の断面
-        fl, fw, back, cx = M["foot_len"], M["foot_width"], M["foot_back"], M["foot_cx"]
+        fl, fw, back, cx = M["foot_len"] * P.foot, M["foot_width"] * P.foot, M["foot_back"], cen[-1][0] - 0.001
         rings = []
         for s, wk, hgt in ((0.0, 0.30, 0.030), (0.06, 0.55, 0.052), (0.2, 0.66, 0.072), (0.38, 0.68, 0.062),
                            (0.55, 0.82, 0.044), (0.7, 1.0, 0.030), (0.85, 0.90, 0.022), (0.95, 0.65, 0.017), (1.0, 0.30, 0.011)):
@@ -793,6 +1013,7 @@ def build_body(mats):
         cen, ar = np.array(M["arm_cen"]), np.array(M["arm_rad"])
         ar[0] = ar[1] * 1.05  # 肩の断面は胴を含むので上腕の太さを使う
         rings = []
+        cen[:, 0] += shoulder_dx()
         first = cen[0].copy()
         first[0] -= 0.018
         rings.append([W(side * first[0] * H, (first[1] + ar[0][k] * d[0] * 0.68 * g) * H,
@@ -817,6 +1038,7 @@ def build_body(mats):
     ob.select_set(True)
     ob.data.remesh_voxel_size = 0.0022 * H / 1.6
     bpy.ops.object.voxel_remesh()
+    blend_seams(ob)
     sm = ob.modifiers.new("smooth", "LAPLACIANSMOOTH")
     sm.iterations, sm.lambda_factor, sm.use_volume_preserve = 2, 0.35, True
     bpy.ops.object.modifier_apply(modifier=sm.name)
@@ -828,6 +1050,30 @@ def build_body(mats):
     ob.select_set(False)
     paint(ob)
     return ob
+
+
+def blend_seams(ob):
+    """部品の継ぎ目 (肩・首の付け根・股・尻) をならす"""
+    H = P.H()
+    crotch = M["crotch_u"] * H
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+
+    def band(u, lo, hi):
+        return lo * H < u < hi * H
+
+    shoulder, hips = [], []
+    for v in bm.verts:
+        x, u = abs(v.co.x), v.co.z
+        if x < (0.115 + shoulder_dx()) * H and band(u, 0.755, 0.852):
+            shoulder.append(v)
+        elif -0.062 * H < u - crotch < 0.095 * H and x < 0.25 * H:
+            hips.append(v)
+    for verts, count in ((shoulder, 45), (hips, 70)):
+        for _ in range(count):
+            bmesh.ops.smooth_vert(bm, verts=verts, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    bm.to_mesh(ob.data)
+    bm.free()
 
 
 def paint(ob):
@@ -868,7 +1114,7 @@ def hand(side):
     out = []
 
     def pt(x, f, u):
-        return W(side * x * H, f * H, u * H)
+        return W(side * (x + shoulder_dx()) * H, f * H, u * H)
 
     roots = []
     for name, r in (("Index", 0.0047), ("Middle", 0.0049), ("Ring", 0.0046), ("Little", 0.0040)):
@@ -888,21 +1134,31 @@ def hand(side):
 
 
 # ---------------------------------------------------------------- 髪
-def hair_texture(res=512):
+HAIR_VARIANTS = 4
+
+
+def hair_texture(res=1024):
+    """横に4種類の房を並べた絵。各房は縁が少し濃く、筋とやわらかいツヤを持つ (V=0 毛先, 1 根元)"""
     rng = np.random.default_rng(3)
-    X, V = grid_xy(res, (0, 1), (0, 1))  # V=0 毛先, 1 根元
+    X, V = grid_xy(res, (0, 1), (0, 1))
     img = np.ones((res, res, 4))
     img[..., :3] = HAIR
-    blend(img, np.clip((V - 0.75) / 0.25, 0, 1), HAIR * 0.72, 0.8)
-    blend(img, np.clip((0.35 - V) / 0.35, 0, 1), np.clip(HAIR * 1.35, 0, 1), 0.7)
-    for n, col, amp in ((26, HAIR * 0.6, 0.45), (40, np.clip(HAIR * 1.5, 0, 1), 0.3)):
+    blend(img, np.clip((V - 0.72) / 0.28, 0, 1), HAIR * 0.74, 0.8)
+    blend(img, np.clip((0.40 - V) / 0.40, 0, 1), np.clip(HAIR * 1.32, 0, 1), 0.7)
+    for n, col, amp in ((90, HAIR * 0.62, 0.45), (110, np.clip(HAIR * 1.45, 0, 1), 0.28)):
         for _ in range(n):
-            x, v0, v1, w = rng.random(), rng.random() * 0.6, 0.4 + rng.random() * 0.6, 0.003 + rng.random() * 0.008
-            m = np.clip(1 - np.abs(X - x) / w, 0, 1) * np.clip((V - v0) * 6, 0, 1) * np.clip((v1 - V) * 6, 0, 1)
+            x, v0, v1, w = rng.random(), rng.random() * 0.6, 0.4 + rng.random() * 0.6, 0.001 + rng.random() * 0.004
+            m = np.clip(1 - np.abs(X - x) / w, 0, 1) * np.clip((V - v0) * 5, 0, 1) * np.clip((v1 - V) * 5, 0, 1)
             blend(img, m, col, amp)
-    zig = 0.006 * np.sin(X * 37) + 0.005 * np.sin(X * 91 + 2)
-    ring = np.clip(1 - np.abs(V - 0.70 - zig) / 0.04, 0, 1) * np.clip(np.sin(math.pi * X) * 1.6, 0, 1)
-    blend(img, ring, np.clip(HAIR * 1.4 + 0.18, 0, 1), 0.45)
+    local = (X * HAIR_VARIANTS) % 1.0
+    edge = np.clip((np.abs(local - 0.5) - 0.27) / 0.23, 0, 1)
+    blend(img, edge * np.clip((V - 0.05) * 3, 0, 1), HAIR * 0.66, 0.42)
+    # ツヤ: 房ごとに高さが少し違うぼけた帯。縦の筋で途切れる
+    cell = np.minimum((X * HAIR_VARIANTS).astype(int), HAIR_VARIANTS - 1)
+    centre = np.array([0.725, 0.700, 0.740, 0.712])[cell] + 0.035 * (local - 0.5) ** 2
+    noise = np.interp(X, np.linspace(0, 1, 160), rng.uniform(0.35, 1.0, 160))
+    glow = np.exp(-((V - centre) / 0.055) ** 2) * np.clip(1 - (np.abs(local - 0.5) * 2) ** 3, 0, 1)
+    blend(img, glow * noise, np.clip(HAIR * 1.35 + 0.16, 0, 1), 0.55)
     return image("tex_hair", img)
 
 
@@ -926,36 +1182,39 @@ def hair_shell(theta, t, grow=1.085):
     return x * k, f * k
 
 
-def strand(theta, t_end, width, layer, curl, mat, name, sway=0.0, taper=1.0):
-    """つむじから毛先まで、5列の反った帯を1本作る"""
+def strand(theta, t_end, width, layer, curl, mat, name, sway=0.0, taper=1.0, variant=0, wave=0.0, flick=0.0,
+           thick=0.22):
+    """つむじから毛先まで、5列の反った帯を1本作る。wave は途中のうねり、flick は毛先の横への流れ (rad)"""
     hh = P.hh()
     f0 = M["head_axis_f"] * P.H()
-    rows, cols = 18, 5
+    rows, cols = 22, 5
     grow = 1.085 + layer
     t_top = HAIR_TOP + (grow - 1.085) * 0.5 - 0.004
     centre = []
     for i in range(rows):
         s = i / (rows - 1)
-        a = s ** 1.35  # 頭頂側を細かく
+        a = s ** 1.35
         t = t_top + (t_end - t_top) * a
-        x, f = hair_shell(theta + sway * s * s, t, grow)
-        if t < 0.3:  # 毛先は内巻き
-            k = min((0.3 - t) / 0.5, 1.0)
+        th = theta + sway * s * s + wave * math.sin(math.pi * 2.2 * s) * s + flick * max(0.0, s - 0.6) ** 2 * 6
+        x, f = hair_shell(th, t, grow)
+        if t < 0.3:  # 毛先の内巻き / 外はね
+            k = min((0.3 - t) / 0.5, 1.0) ** 1.5
             x, f = x * (1 + curl * k), f * (1 + curl * k)
         centre.append(Vector((x, f, t)))
     verts, uvs, faces = [], [], []
+    v_lo = min(t_end, 0.2)
     for i, p in enumerate(centre):
         s = i / (rows - 1)
         d = (centre[min(i + 1, rows - 1)] - centre[max(i - 1, 0)]).normalized()
         out = Vector((p.x, p.y, max(0.0, p.z - HAIR_MID) * 0.7)).normalized()
         across = d.cross(out).normalized()
-        wd = width * min(1.0, 0.25 + s * 2.5) * max(0.0, 1 - max(0.0, s - 0.45 * taper) / (1 - 0.45 * taper)) ** 0.75
+        wd = width * min(1.0, 0.25 + s * 2.5) * max(0.0, 1 - max(0.0, s - 0.45 * taper) / (1 - 0.45 * taper)) ** 0.7
         for k in range(cols):
             u = k / (cols - 1) * 2 - 1
-            q = p + across * (u * wd / 2) + out * ((1 - u * u) * wd * 0.18 - abs(u) * 0.004)
+            q = p + across * (u * wd / 2) + out * ((1 - u * u) * wd * thick - abs(u) * 0.004)
             verts.append(W(q.x * hh, f0 + q.y * hh, chin_u() + q.z * hh))
-            v = 1 - (t_top - p.z) / (t_top - min(t_end, 0.2))
-            uvs.append((k / (cols - 1), min(max(v, 0.0), 1.0)))
+            v = 1 - (t_top - p.z) / (t_top - v_lo)
+            uvs.append(((variant % HAIR_VARIANTS + 0.02 + 0.96 * k / (cols - 1)) / HAIR_VARIANTS, min(max(v, 0.0), 1.0)))
     for i in range(rows - 1):
         for k in range(cols - 1):
             a = i * cols + k
@@ -975,51 +1234,65 @@ def build_hair(mats):
     rings, uvs, faces = [], [], []
     for j, tt in enumerate(ts):
         for i in range(n + 1):
-            # 生え際より下は顔を開ける
             lim = float(np.interp(tt, [0.1, 0.7, 0.82, 0.9, 1.1], [86, 66, 35, 0, 0]))
             th = math.radians(lim + (360 - 2 * lim) * i / n)
-            x, f = hair_shell(th, tt, 1.045)
+            x, f = hair_shell(th, tt, 1.04)
             rings.append(W(x * hh, f0 + f * hh, chin_u() + tt * hh))
-            uvs.append((i / n * 4 % 1.0, j / (len(ts) - 1)))
+            uvs.append(((i / n * 9) % 1.0 / HAIR_VARIANTS, j / (len(ts) - 1)))
     for j in range(len(ts) - 1):
         for i in range(n):
             a = j * (n + 1) + i
             faces.append((a, a + 1, a + n + 2, a + n + 1))
     top = len(rings)
     rings.append(W(0, f0, chin_u() + (HAIR_TOP - 0.008) * hh))
-    uvs.append((0.5, 0.97))
+    uvs.append((0.12, 0.97))
     a = (len(ts) - 1) * (n + 1)
     faces += [(a + i, a + i + 1, top) for i in range(n)]
     objs.append(new_obj("hair_shell", rings, faces, mats["hairback"], uvs))
 
-    # 後ろと横の房 (内側の層, 外側の層)
-    for layer, count, width, t_end, spread in ((0.0, 19, 0.22, -0.85, 118), (0.03, 17, 0.17, -0.65, 112)):
+    def add(theta_deg, t_end, width, layer, curl=-0.06, label="back", **kw):
+        kw.setdefault("variant", int(rng.integers(HAIR_VARIANTS)))
+        objs.append(strand(math.radians(theta_deg), t_end, width, layer, curl, mat, f"hair_{label}{len(objs)}", **kw))
+
+    # 後ろと横: 太い房の間に細い房を挟み、長さ・重なり・毛先の向きを散らす
+    for layer, count, base, t_end, spread in ((0.0, 15, 0.25, -0.80, 118), (0.03, 13, 0.19, -0.58, 112)):
         for i in range(count):
-            th = math.radians(180 + (i / (count - 1) * 2 - 1) * spread + rng.uniform(-3, 3))
-            objs.append(strand(th, t_end + rng.uniform(-0.05, 0.05), width, layer + rng.uniform(0, 0.012),
-                               -0.10, mat, f"hair_back{len(objs)}", rng.uniform(-0.06, 0.06)))
-    # 顔の横の房
+            th = 180 + (i / (count - 1) * 2 - 1) * spread + rng.uniform(-5, 5)
+            width = base * rng.uniform(0.7, 1.3)
+            end = t_end + rng.uniform(-0.17, 0.14)
+            add(th, end, width, layer + rng.uniform(0, 0.022), rng.uniform(-0.16, 0.07), sway=rng.uniform(-0.09, 0.09),
+                wave=rng.uniform(-0.035, 0.035), flick=rng.uniform(-0.12, 0.12), taper=rng.uniform(0.85, 1.25))
+            if rng.random() < 0.6:  # 毛先の遊び: 細い束が少し離れて出る
+                add(th + rng.uniform(-7, 7), end + rng.uniform(-0.10, 0.16), width * 0.28, layer + 0.028,
+                    rng.uniform(-0.18, 0.14), sway=rng.uniform(-0.16, 0.16), wave=rng.uniform(-0.05, 0.05),
+                    flick=rng.uniform(-0.22, 0.22), taper=1.2)
+    # 顔まわりの段: 頬の高さ、あご下、胸元の3段
     for side in (1, -1):
-        for th, t_end, width, layer in ((66, -0.45, 0.12, 0.05), (56, 0.05, 0.08, 0.07), (82, -0.70, 0.15, 0.035), (98, -0.75, 0.17, 0.025)):
-            objs.append(strand(side * math.radians(th), t_end, width, layer, -0.08, mat, f"hair_side{len(objs)}", side * 0.04))
-    # 前髪
-    for th, t_end, width, sway in ((-46, 0.30, 0.14, -0.10), (-35, 0.40, 0.15, -0.06), (-25, 0.45, 0.16, 0.0),
-                                   (-15, 0.43, 0.15, 0.05), (-5, 0.46, 0.14, -0.02), (4, 0.39, 0.11, -0.04),
-                                   (12, 0.45, 0.14, 0.02), (22, 0.43, 0.16, -0.02), (32, 0.42, 0.15, 0.06),
-                                   (44, 0.32, 0.14, 0.10)):
-        objs.append(strand(math.radians(th), t_end, width, 0.04 + rng.uniform(0, 0.02), 0.0, mat,
-                           f"hair_bang{len(objs)}", sway, taper=1.3))
+        for th, t_end, width, layer, curl, sway in (
+                (55, 0.22, 0.075, 0.078, -0.10, 0.07), (63, -0.08, 0.11, 0.062, -0.08, 0.05),
+                (60, -0.42, 0.055, 0.070, -0.05, -0.02), (73, -0.38, 0.13, 0.046, -0.07, 0.02),
+                (86, -0.66, 0.17, 0.034, -0.05, 0.0), (100, -0.78, 0.19, 0.022, -0.08, -0.02)):
+            add(side * th, t_end + rng.uniform(-0.04, 0.04), width, layer, curl, "side", sway=side * sway,
+                wave=side * rng.uniform(0.0, 0.03), taper=1.15)
+    # 前髪: 太さと長さを不揃いにし、細い毛を重ねる
+    for th, t_end, width, sway, layer in (
+            (-47, 0.27, 0.11, -0.10, 0.050), (-38, 0.40, 0.17, -0.07, 0.042), (-27, 0.47, 0.11, -0.01, 0.060),
+            (-18, 0.41, 0.19, 0.05, 0.046), (-8, 0.45, 0.10, -0.03, 0.064), (1, 0.38, 0.14, -0.06, 0.052),
+            (10, 0.47, 0.09, 0.01, 0.066), (19, 0.42, 0.18, -0.03, 0.044), (30, 0.45, 0.12, 0.06, 0.060),
+            (39, 0.37, 0.16, 0.05, 0.048), (49, 0.25, 0.09, 0.09, 0.058)):
+        add(th, t_end, width, layer, 0.0, "bang", sway=sway, taper=1.35, thick=0.14)
+    for th, t_end, sway in ((-33, 0.36, 0.08), (-12, 0.38, 0.10), (5, 0.44, 0.07), (25, 0.36, -0.08), (43, 0.31, -0.03)):
+        add(th, t_end, 0.035, 0.074, 0.0, "bang", sway=sway, taper=1.3)
     # つむじから放射状の上の房
     for i in range(20):
-        th = 2 * math.pi * i / 20 + 0.1
-        if abs(math.atan2(math.sin(th), math.cos(th))) < 1.0:
+        th = 360 * i / 20 + 6 + rng.uniform(-5, 5)
+        if abs(math.atan2(math.sin(math.radians(th)), math.cos(math.radians(th)))) < 1.0:
             continue
-        objs.append(strand(th, 0.45 + rng.uniform(-0.08, 0.08), 0.2, 0.05, 0.0, mat, f"hair_top{i}",
-                           rng.uniform(-0.12, 0.12)))
+        add(th, 0.42 + rng.uniform(-0.16, 0.10), rng.uniform(0.12, 0.24), 0.046 + rng.uniform(0, 0.014), 0.0, "top",
+            sway=rng.uniform(-0.14, 0.14), taper=1.1, thick=0.12)
     return objs
 
 
-# ---------------------------------------------------------------- 骨
 def build_rig(body, head_parts):
     H = P.H()
     arm = bpy.data.armatures.new("Armature")
@@ -1030,7 +1303,10 @@ def build_rig(body, head_parts):
 
     def pos(name, side=1):
         p = M["bone_" + name]
-        return Vector(W(side * p[0] * H, p[1] * H, p[2] * H))
+        x = p[0]
+        if any(k in name for k in ("Arm", "Hand", "Thumb", "Index", "Middle", "Ring", "Little")):
+            x += shoulder_dx()
+        return Vector(W(side * x * H, p[1] * H, p[2] * H))
 
     def add(name, head, tail, parent=None):
         b = arm.edit_bones.new(name)
@@ -1085,6 +1361,9 @@ def build():
         "white": toon("eyewhite", shift=-1.0, img=eye_white_texture()),
         "iris": toon("iris", shift=-1.0, img=iris_texture(), alpha=True),
         "hilite": toon("hilite", shift=-1.0, img=hilite_texture(), alpha=True),
+        "mouth": toon("mouth", (0.42, 0.12, 0.13), shift=-1.0),
+        "teeth": toon("teeth", (0.97, 0.94, 0.92), shift=-1.0),
+        "tongue": toon("tongue", (0.86, 0.42, 0.42), shift=-1.0),
         "lash": toon("lash", (0.27, 0.12, 0.11), shift=-1.0),
         "lowlash": toon("lowlash", (0.50, 0.27, 0.24), shift=-1.0),
         "brow": toon("brow", tuple(HAIR * 0.85), shift=-1.0),
@@ -1093,15 +1372,16 @@ def build():
     }
     body = build_body(mats)
     head = build_head(mats)
-    parts = [head] + eye_parts(mats) + face_lines(mats) + ears(mats)
+    parts = [head] + eye_parts(mats) + mouth_parts(mats) + face_lines(mats) + ears(mats)
     hair = build_hair(mats)
     rig = build_rig(body, parts + hair)
     k = P.H() / 1.6
-    outline(body, 0.0008 * k)
-    outline(head, 0.0007 * k)
+    hh, f0 = P.hh(), M["head_axis_f"] * P.H()
+    outline(body, 0.0008 * k, skip=lambda co: co.z > chin_u() - 0.06 * hh and abs(co.x) < 0.3 * hh)
+    outline(head, 0.0007 * k, skip=lambda co: co.z < chin_u() + 0.22 * hh and -co.y < f0 + 0.17 * hh)
     for ob in parts:
         if ob.name.startswith("ear"):
-            outline(ob, 0.0007 * k)
+            outline(ob, 0.00055 * k)
     outline(bpy.data.objects["hair_shell"], 0.0011 * k, (0.16, 0.08, 0.09))
     return body, head, parts, hair, rig
 
@@ -1162,12 +1442,16 @@ def main():
     ap.add_argument("--height", type=float, default=round(M["height_m"], 3))
     ap.add_argument("--girth", type=float, default=1.0)
     ap.add_argument("--head", type=float, default=1.0)
+    for part in P.PARTS:
+        ap.add_argument("--" + part.replace("_", "-"), type=float, default=1.0)
     ap.add_argument("--blend")
     ap.add_argument("--render")
     ap.add_argument("--views", help="描画する視点名 (カンマ区切り)")
     ap.add_argument("--prefix", default="gen")
     a = ap.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
     P.height, P.girth, P.head = a.height, max(a.girth, 0.3), max(a.head, 0.3)
+    for part in P.PARTS:  # 上限は付けない。破綻を防ぐ最小値だけ
+        setattr(P, part, max(getattr(a, part), 0.5))
     bpy.ops.wm.read_factory_settings(use_empty=True)
     body, *_ = build()
     check(body)

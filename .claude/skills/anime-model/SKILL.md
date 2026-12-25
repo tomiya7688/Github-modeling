@@ -10,13 +10,25 @@ description: アニメ調 (VRoid / MMD 風) の女性型キャラ素体を、実
 |---|---|
 | `analyze_vrm.py` | VRM を直接解析し、要約値を `output/gen/measure.json`、説明を `docs/vroid_anatomy.md` に書く |
 | `gen_base.py` | 要約値だけから素体を生成 (`--height --girth --head --blend --render`) |
-| `.claude/skills/anime-model/compare.py` | 参照 VRM と生成物を同じ視点で並べる |
+| `.claude/skills/anime-model/overlay.py` | 髪を外した顔を重ね、外形と目・眉の差を mm で出す (`overlay.png`) |
+| `.claude/skills/anime-model/compare.py` | 参照 VRM と生成物を並べる。表情と耳・あごの確認画像も出す |
+| `.claude/skills/anime-model/params.py` | 部位別の調整値を振って閉じ方と見た目を確かめる |
 
 ```
 python3 -I analyze_vrm.py <vroidフォルダ> output/gen/measure.json docs/vroid_anatomy.md
 blender -b -t 2 --factory-startup --python-exit-code 1 --python gen_base.py -- --blend output/gen/anime_base.blend
+blender -b -t 2 --factory-startup --python-exit-code 1 --python .claude/skills/anime-model/overlay.py -- <参照.vrm> output/gen
 blender -b -t 2 --factory-startup --python-exit-code 1 --python .claude/skills/anime-model/compare.py -- <参照.vrm> output/gen
+blender -b -t 2 --factory-startup --python-exit-code 1 --python .claude/skills/anime-model/params.py -- output/gen
 ```
+
+調整値 (倍率、上限なし・下限 0.5): `--head --shoulder --under --top --waist --pelvis(腰) --hip(尻) --thigh-top --thigh-knee --shin --foot --girth` と `--height` (m)。
+
+## 顔の直し方 (最優先の部位)
+1. overlay.py を回し、表の mm と重ね画像を見る。目分量で数値を回さない。
+2. 順に: 外形 (正面・斜め・横) → 虹彩と白目の見える大きさ → まつ毛・眉 → 口・鼻 → 塗り。
+3. 目の大きさは板ではなく塗られた部分 (`iris_vis_*`) で決める。板の大きさを使うと虹彩が約 1.3 倍になり白目が消える。
+4. 耳の張り出しも解析値 (`ear_box`) を使う。小さいと正面の輪郭が最大 2cm ずれる。
 
 ## 守ること
 - 取り出すのは比率・高さごとの断面・曲線の要約値・組み立て方だけ。頂点座標と画像はコピーしない。テクスチャは numpy で描く。
@@ -33,6 +45,7 @@ blender -b -t 2 --factory-startup --python-exit-code 1 --python .claude/skills/a
 6. 法線: 顔の前面は軸から放射する法線を 75% 混ぜる。影のしきい値は顔 -0.55、体 -0.15。
 7. 体: 胴・脚・腕・足のロフトと指の管をボクセルリメッシュ (2.2mm) → 平滑化 → 削減。あご下の影は頂点色。
 8. 髪: 頭皮を覆う裏髪の殻 + 5列の反った帯。上は楕円のドーム、下は垂直に垂らす。前髪・横・後ろ内外・つむじの層。
+8b. 口: 目と同じやり方で閉じた切れ目を作り、奥に口腔・歯・舌を置く。A/I/U/E/O は切れ目の周りを動かすキー。歯は上に隠し、キーで下ろす。
 9. 骨: humanoid 名で作り、体は自動ウェイト、頭の部品は head 骨の子。
 10. 表情キー: Blink / Blink_L / Blink_R は上下の開口曲線を閉じ線 (下から 22%) で合わせ、同時に前へ出して虹彩を覆う。
 
@@ -51,16 +64,14 @@ blender -b -t 2 --factory-startup --python-exit-code 1 --python .claude/skills/a
 | 頭頂が箱形・つむじに穴 | 頭の断面をそのまま膨らませた。髪の外形はドームを別に定義する |
 | 体型を太らせると腰に段 | 胴の幅だけ広げた。脚の付け根の中心も girth で動かす |
 | 表情キーが最初から効く | 追加後に `key.value = 0.0` を入れる |
+| 閉じたまぶたがくまに見える | まぶたの塗りの影が濃すぎる |
+| あご下が平らな板、後頭部に段 | 輪を同じ高さで閉じた。下面の高さを前後位置で変える (`under_floor`) |
+| 首に黒い砕けた模様 | Solidify の頂点グループで厚み 0 にすると重なって汚れる。透明の材質欄へ割り当てる |
+| 輪郭線を消したい面がある | `outline(..., skip=)` を使う |
 
 ## まだ弱いところ (次に直す)
-- 目の描き込み (色数、虹彩の縁、上まぶたの影) と、まつ毛の毛束。
-- 耳が平板。鼻の横顔が丸い。口の中 (歯・舌) と あいうえお の口の形がない。
-- 髪の房が均一で毛先の抜けや束の大小が少ない。揺れ骨がない。
+- 目の描き込みと二重まぶた・まつ毛の形は実物より単純。閉じ目を斜めから見ると奥の目のまつ毛が少し浮く。
+- 横顔のあご下と首の境に色の段が少し残る。鼻先は実物より丸い。
+- 髪は帯のままで、束の内側の影や透ける毛先がない。揺れ骨がない。
 - 胴はリメッシュのためエッジの流れが整っていない (曲げる前にリトポが必要)。
-- 調整値は身長・太さ・頭だけ。部位別 (胸・腰・腿など) は未対応。
-
-## 顔の輪郭とまつ毛（依頼者指定）
-- 正面の輪郭は片側で必ず2回折れる: こめかみ→頬はほぼ縦 →(口の高さで1回目の折れ)→ あご先へ直線 →(あご先で2回目の折れ)。耳からあごまでの丸い1本曲線は不可。実装は vr_maid.py の shape_jaw。
-- あご〜頬には細い輪郭線とあご下の影。顔本体に Solidify を掛けない (目が壊れる)。下側だけ複製した別オブジェクトにする。
-- 口は小さく、口からあご先は詰める。
-- まつ毛はテクスチャだけだと手抜きに見える。上まぶたの描線の上端から房を立て、表情キーに追従させる。二重の線に根元を置くと点が浮く。
+- 部位の倍率を大きくすると腰と腿の境がふくらむことがある。服はまだない。

@@ -325,6 +325,18 @@ def measure(path):
         r["glint_w"] = np.ptp(np.percentile(pts[s, 0], [2, 98])) / hh
         r["glint_h"] = np.ptp(np.percentile(pts[s, 2], [2, 98])) / hh
 
+    # 虹彩の実際に塗られた大きさ (板より小さい) と耳の外接範囲
+    (name, p), = list(m.prims("Face", "EyeIris"))
+    pts, col = painted(m, p, name, 0.5)
+    pts = pts[pts[:, 0] > 0]
+    r["iris_vis_w"] = np.ptp(pts[:, 0]) / hh
+    r["iris_vis_h"] = np.ptp(pts[:, 2]) / hh
+    ev, ef = m.tris(face_skin[1])
+    ev = ev[np.unique(ef)]
+    ev = ev[ev[:, 0] > 0]
+    r["ear_box"] = np.array([ev[:, 0].max(), ev[:, 1].min() - f0, ev[:, 1].max() - f0,
+                             ev[:, 2].min() - chin, ev[:, 2].max() - chin]) / hh
+
     # まつ毛・二重線・眉: 塗られた部分の列ごとの上下
     for key, label in (("Eyeline", "line"), ("Eyelash", "lash"), ("Brow", "brow")):
         name, p, _ = part(key)
@@ -584,7 +596,7 @@ def write_md(path, s, sp, results, names):
         L.append(f"| {t} | {2 * hr[i][HEAD_A.index(90)]:.3f} | {hr[i][0]:.3f} | {hr[i][-1]:.3f} |")
     L += ["", "## 顔の部品 (長さは頭の高さ比、t はあご先からの高さ)", "| 項目 | 平均 | 幅 |", "|---|---|---|"]
     for label, key in (("目の中心 x", "eye_cx"), ("目の中心 t", "eye_t"), ("目の開口 幅", "eye_w"), ("目の開口 高さ", "eye_h"),
-                       ("虹彩の板 幅", "iris_w"), ("虹彩の板 高さ", "iris_h"), ("虹彩の中心 t", "iris_t"),
+                       ("虹彩の板 幅", "iris_w"), ("虹彩の板 高さ", "iris_h"), ("虹彩の塗り 幅", "iris_vis_w"), ("虹彩の塗り 高さ", "iris_vis_h"), ("虹彩の中心 t", "iris_t"),
                        ("ハイライト 横位置 (虹彩半幅比)", "glint_dx"), ("ハイライト 縦位置 (虹彩半高比)", "glint_du"),
                        ("ハイライト 幅", "glint_w"), ("ハイライト 高さ", "glint_h"),
                        ("眉の中心 x", "brow_cx"), ("眉の半幅", "brow_halfw"), ("まつ毛の半幅", "lash_halfw"),

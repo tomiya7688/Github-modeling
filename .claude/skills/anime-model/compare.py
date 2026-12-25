@@ -3,7 +3,8 @@
     blender -b -t 2 --factory-startup --python-exit-code 1 \
         --python .claude/skills/anime-model/compare.py -- <参照.vrm> <出力フォルダ>
 
-出力: compare_face.png / compare_body.png (上=参照, 下=生成), expressions.png (開き・閉じ目・笑い)
+出力: compare_face.png / compare_body.png (上=参照, 下=生成), expressions.png (開き・閉じ目・笑い・あいうえお)
+      detail.png (髪を外した横と斜めの耳・あご)
 """
 import shutil
 import sys
@@ -18,7 +19,7 @@ import gen_base as gb  # noqa: E402
 
 
 def unlit(mat):
-    """glTF の Principled を、同じ色と透過の発光材質に置き換える"""
+    """Principled を同じ色と透過の発光材質に置き換える (VRM0 は最初から発光材質で読まれ、そのまま使う)"""
     nt = mat.node_tree
     p = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
     if p is None:
@@ -89,8 +90,12 @@ def main():
         for ob in bpy.context.scene.objects:
             if ob.name.startswith("hair"):
                 ob.hide_render = True
+        side = {"face_side": gb.VIEWS["face_side"], "face_34": gb.VIEWS["face_34"], "face_front": gb.VIEWS["face_front"]}
+        gb.render(tmp, "detail", height, views=side)
+        stack([[Path(tmp) / f"detail_{v}.png" for v in side]], out / "detail.png")
         faces = {k: gb.VIEWS[k] for k in ("face_front", "face_34")}
-        states = (("open", []), ("blink", ["Blink"]), ("joy", ["Blink_L", "Joy_mouth"]))
+        states = (("open", []), ("blink", ["Blink"]), ("joy", ["Blink_L", "Joy_mouth"]),
+                  *((v, [v]) for v in gb.VOWELS))
         for name, keys in states:
             for ob in bpy.context.scene.objects:
                 sk = ob.data.shape_keys if ob.type == "MESH" else None
@@ -100,4 +105,5 @@ def main():
         stack([[Path(tmp) / f"{n}_{v}.png" for n, _ in states] for v in faces], out / "expressions.png")
 
 
-main()
+if __name__ == "__main__":
+    main()
