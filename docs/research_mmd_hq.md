@@ -70,14 +70,61 @@
 - Blender Studio Human Base Meshes: CC0 と公開されている (v1.4.1 / Blender 4.2 LTS 以降)。ただし今回の依頼は MMD アニメ調なので、ベースとしての適性は別途判断。
   - 出典: https://www.cgchannel.com/2023/06/download-blender-studios-free-human-base-meshes (2023 年記事, 17 メッシュ含む)
 
-## 6. 未確認・今後の調査候補
+## 6. 追記 (続きの調査)
 
-- MMD 標準モーフ名の完全な一覧 (PMX Editor / MMD 公式 wiki で確認)
+### 6-1. MMD の表情モーフ名・標準ボーン名
+- 標準ボーンは「アニマサ式ミク」(MMD 同梱モデル) から髪・服などを除いた約 64 本とされる。個別の名前の完全な列挙は出典で取れず 未確認。
+  - 出典: https://scrapbox.io/motoso/%E6%A8%99%E6%BA%96%E3%83%9C%E3%83%BC%E3%83%B3 (名前の列挙は無し。「標準ボーンの全設定」(まめピカ) を参照先として挙げている)
+- 描画用リストに「首」「頭」「上半身2」「上半身」「左腕」「右足」が並ぶ。これは描画対象リストであり標準ボーン一覧そのものではない。
+  - 出典: https://gist.github.com/tracebox55/8881942 (検索結果の抜粋のみ、未確認)
+- センター・IK (右足ＩＫ など) が標準に含まれるかは 未確認。
+- 一般的に使われる名前 (未確認。慣習としての記憶ベース): センター, 上半身, 上半身2, 首, 頭, 左肩, 左腕, 左ひじ, 左手首, 左足ＩＫ, 左足, 左ひざ, 左足首 (右も同様)
+- 運用上の注意 (出典は同上): 名前は厳密に統一されていない。モーションを配布・流用する場合は標準・準標準ボーンのみを打つべき。
+- モーフ名: 公式規格なし。日本語名の慣習のみ (出典: https://boggy-venom-2c5.notion.site/MMD-Warudo-335ef6b6bf728075be0af5d11a93eaad)。完全一覧は 未確認。
+
+### 6-2. スフィアマップ・トゥーンの Blender ノード構成 (EEVEE 向け)
+出典: https://github.com/TehMerow/Tutorials/wiki/Toon-Shading-with-Eevee
+- 基本: Principled BSDF を外し、Diffuse BSDF → Shader to RGB に接続する。
+- 方式 A: Shader to RGB → Color Ramp (Interpolation = Constant)、止め位置を手動で置く。
+- 方式 B (作者推奨): Shader to RGB → Map Range (Interpolation = Stepped Linear, Steps = 2 で 3 段 / 1 で 2 段)。From Min / From Max で影の境界を調整。具体的な数値は 未確認。
+- 影の色の合成: MixRGB (Multiply) で「影の Map Range」を Color2、色テクスチャを Color1 に入れ、Factor で影の暗さを調整。
+- ハイライト: 別の Map Range で作り、MixRGB (Screen) で加算。出力は Material Output の Surface (または Emission)。
+- 注意: 色テクスチャを Diffuse の Color に直接つなぐとグレースケール化され影に影響する。Color Ramp の止めは入力値が大きいと左に寄るので、間に Map Range を入れると調整しやすい。
+- 影 (Is Shadow Ray など) の扱いは 未確認 (この記事には無い)。
+- 球面マップ (spa / sph) の Blender での再現: 本文 2 節の提案のまま。ノードの実機検証は未実施。
+
+### 6-3. 揺れ物の剛体・ジョイント設定値の目安
+- 数値の目安は 未確認。見つかったのは以下のみ:
+  - MMD の PMX 物理チュートリアルでは、ボーンから作ったジョイントの初期値は回転 ±10 度、移動制限なし、ばね 0。
+    - 出典: https://art.cleberg.net/post/amenrenet/MMD-PMX-Tutorial-Create-Basic-Physics-Easily-925673930
+  - babylon-mmd: 重力は (0, -98, 0) (= -9.8 × 10) が例。剛体の質量・減衰・反発・摩擦の具体値は記載なし。
+    - 出典: https://noname0310.github.io/babylon-mmd/docs/reference/runtime/apply-physics-to-mmd-models
+  - MMD は Bullet 2.75、babylon-mmd は 3.25 系。拘束の挙動が違うため、拘束が不安定なときは disableOffsetForConstraintFrame = true で 2.75 寄りの挙動にできる (ただし数値的に不安定になりやすい)。
+    - 出典: 同上
+- Blender 側の髪シミュレーション (Hair Dynamics) の剛性・減衰は曲げ剛性・曲げ減衰であり、MMD の移動・回転減衰と同じ意味ではない。
+  - 出典: https://docs.blender.org/manual/ja/3.3/physics/particles/hair/dynamics.html (検索抜粋)
+
+### 6-4. 板に見えないアニメ髪のメッシュ作成手法 (ヘアカード系)
+- 基本: 髪束を平面の細いカード (分割した板) にし、髪テクスチャ (カラー) + 別のグレースケールのアルファで抜く。Blender では Alpha Clip または Hashed を使う。
+  - 出典: https://80.lv/articles/tutorial-create-game-ready-hair-with-hair-cards-in-blender , https://sketchfab.com/blogs/community/tutorial-real-time-fur-hair
+- テクスチャ作成: パーティクルヘアをパッチに生やし、正投影でレンダリングしてアルベドとアルファを作る。
+  - 出典: 同上 (検索抜粋)
+- カードの形: 細長い分割平面。カーブするカードは根元と先端を固定して UV の歪みを抑える。
+  - 出典: https://sidney-eliot.github.io/3d-artists-handbook/mesh/hair
+- カーブ / パーティクルはメッシュに変換 (Convert, または Hair Tool アドオン) してから扱う。
+- 頭への追従: パーティクル修飾子をアーマチュア修飾子より下に置くと、スキニングに追従する。
+- アニメらしさは形状より シェーディング (アルファマスク + カラーランプ) で作る傾向。ただしアニメ髪への適用は 未確認。
+  - 出典: https://trungduyng.substack.com/p/tutorial-blender-anime-foliage-pipeline (森の例)
+- 「板に見えない」工夫 (束の分割、根元の影、先端の細化) の具体的な手順は 未確認。
+
+## 7. 未確認・今後の調査候補
+
+- MMD 標準モーフ名・標準ボーン名の完全な一覧 (まめピカ「標準ボーンの全設定」、PMX Editor で確認)
 - toon01〜10 の画像内容、spa / sph のブレンド式
-- Blender 5.x の Shader ノードでトゥーンを組むときの具体的なノード構成
-- アニメ調の CC0 髪テクスチャ (OpenGameArt の CC0 フィルタで個別確認)
-- Blender 5.x の Cycles / EEVEE における Toon 系のノード名
-- 物理パラメータ (質量・減衰・反発) の日本語解説
+- 影 (Is Shadow Ray) を使ったトゥーン分岐の Blender ノード構成
+- 剛体の質量・減衰・反発・ジョイントばね値の目安 (MMD 向け解説の再検索が必要)
+- アニメ調 CC0 髪テクスチャ (OpenGameArt の CC0 フィルタで個別確認)
+- 物理パラメータの日本語解説
 
 ## 出典 URL 一覧
 - https://boggy-venom-2c5.notion.site/MMD-Warudo-335ef6b6bf728075be0af5d11a93eaad
