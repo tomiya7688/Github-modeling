@@ -1,5 +1,6 @@
 """CC0 VRoid 素体を改造して猫耳メイドの女の子を作る。
-素体: bases/Victoria_Rubin.vrm (顔・体・服) + bases/HairSample_Female.vrm (髪・猫耳)
+素体: bases/Victoria_Rubin.vrm (顔・体・服) + bases/HairSample_Female.vrm (ツインテール・猫耳)
+      + bases/Sendagaya_Shino.vrm (後ろの長い髪)
 実行: blender -b --factory-startup --python-exit-code 1 --python vr_maid.py -- [--quick]
 """
 import bpy, bmesh, math, os, sys, shutil, tempfile, random
@@ -14,6 +15,7 @@ QUICK = "--quick" in ARGS
 random.seed(7)
 
 LIGHT = Vector((0.55, 0.62, 0.55)).normalized()
+SOCK_Z = 0.712
 
 
 def lin(c):
@@ -120,8 +122,8 @@ def paint_onepiece(a):
     u = xx / 2048
     pleat = 0.5 + 0.5 * np.sin(u * 2 * math.pi * 22 + np.sin(u * 2 * math.pi * 5) * 1.2)
     edge = 1745 + 14 * np.abs(np.sin(u * math.pi * 30))  # 裾の波
-    grad = ramp(yy, [(1068, (226, 140, 172)), (1180, (250, 172, 199)), (1500, (255, 190, 212)), (1750, (255, 214, 228))])
-    shade = (1 - 0.13 * np.clip((0.45 - pleat) * 3, 0, 1) * np.clip((yy - 1100) / 300, 0, 1))[..., None]
+    grad = ramp(yy, [(1068, (214, 104, 150)), (1180, (244, 132, 174)), (1500, (255, 158, 194)), (1750, (255, 188, 212))])
+    shade = (1 - 0.3 * np.clip((0.45 - pleat) * 3, 0, 1) * np.clip((yy - 1100) / 300, 0, 1))[..., None]
     col = grad * shade + (1 - shade) * np.array([0.55, 0.3, 0.55], np.float32)
     stripe = (np.abs(yy - 1668) < 11) | (np.abs(yy - 1704) < 4)
     col[stripe] = (1.0, 0.97, 0.98)
@@ -133,6 +135,9 @@ def paint_onepiece(a):
     g = np.clip((lum - 0.6) / 0.4, 0, 1)
     fcol = ramp(g, [(0, (214, 196, 226)), (0.6, (244, 236, 248)), (1, (255, 254, 255))])
     a[..., :3][fr] = fcol[fr]
+    deco = fr & (hue > 18) & (hue < 55) & (sat > 0.3)  # 裾の金飾り
+    a[..., :3][deco] = (0.97, 0.94, 0.98)
+    a[..., 3][deco & (yy > 1850)] = 0.0
     line = sk & (yy >= edge) & (yy < edge + 9)
     a[..., :3][line] = (0.86, 0.62, 0.76)
     return a
@@ -158,13 +163,40 @@ def paint_shoes(a):
     return a
 
 
-def paint_mouth(a):
-    """口の中を明るい桃赤にして暗く見えないようにする"""
+def paint_face(a):
+    """目のくぼみの描き込みと目の下の赤茶色を周囲の肌色で埋め、頬紅は下に淡く描き直す"""
     a = a.copy()
-    hue, sat = hue_sat(a)
-    red = ((hue < 25) | (hue > 320)) & (sat > 0.25)
-    soft = ramp(luma(a), [(0.2, (168, 74, 94)), (0.4, (214, 104, 122)), (0.6, (242, 146, 156))])
-    blend(a, red.astype(np.float32), soft)
+    h, w = a.shape[:2]
+    s = w / 1024
+    yy, xx = np.mgrid[0:h, 0:w] / s
+    mask = np.zeros((h, w), bool)
+    for cx in (355, 669):
+        mask |= (((xx - cx) / 118.0) ** 2 + ((yy - 585) / 92.0) ** 2 < 1) & (yy > 548)
+    skin = np.median(a[int(690 * s):int(720 * s), int(480 * s):int(545 * s), :3].reshape(-1, 3), axis=0)
+    rgb = a[..., :3].copy()
+    rgb[mask] = skin
+    for _ in range(1500):  # 周囲の色を内側へ拡散
+        avg = (np.roll(rgb, 1, 0) + np.roll(rgb, -1, 0) + np.roll(rgb, 1, 1) + np.roll(rgb, -1, 1)) / 4
+        rgb[mask] = avg[mask]
+    # 縁に残る暗さは肌色を下限にして持ち上げる
+    near = np.zeros((h, w), np.float32)
+    for cx in (355, 669):
+        r = np.sqrt(((xx - cx) / 150.0) ** 2 + ((yy - 600) / 110.0) ** 2)
+        near = np.maximum(near, np.clip((1.15 - r) / 0.35, 0, 1) * np.clip((yy - 545) / 25, 0, 1))
+    rgb = rgb + (np.maximum(rgb, skin) - rgb) * near[..., None]
+    for cx in (325, 699):
+        r = ((xx - cx) / 62.0) ** 2 + ((yy - 668) / 26.0) ** 2
+        k = (np.clip(1 - r, 0, 1) ** 1.5 * 0.55)[..., None]
+        rgb = rgb * (1 - k) + np.array([1.0, 0.70, 0.73], np.float32) * k
+    a[..., :3] = rgb
+    return a
+
+
+def paint_eyeline(a):
+    """下まぶた側の帯を消す (目の下の影に見えるため)"""
+    a = a.copy()
+    h = a.shape[0]
+    a[int(h * 119 / 256):, :, 3] = 0
     return a
 
 
@@ -194,9 +226,9 @@ def paint_hair(a):
     lo, hi = np.percentile(lum, 2), np.percentile(lum, 99.5)
     t = np.clip((lum - lo) / max(hi - lo, 1e-3), 0, 1)
     v = np.linspace(0, 1, h)[:, None] * np.ones((1, w))
-    root = ramp(t, [(0, (190, 150, 222)), (0.35, (214, 178, 240)), (0.7, (233, 204, 250)), (1, (253, 241, 255))])
-    mid = ramp(t, [(0, (200, 160, 228)), (0.35, (224, 190, 244)), (0.7, (240, 214, 252)), (1, (255, 246, 255))])
-    tip = ramp(t, [(0, (176, 176, 232)), (0.35, (198, 200, 246)), (0.7, (220, 224, 252)), (1, (244, 247, 255))])
+    root = ramp(t, [(0, (180, 134, 216)), (0.35, (214, 168, 238)), (0.7, (238, 204, 250)), (1, (254, 240, 255))])
+    mid = ramp(t, [(0, (192, 146, 224)), (0.35, (224, 182, 244)), (0.7, (244, 214, 252)), (1, (255, 246, 255))])
+    tip = ramp(t, [(0, (158, 156, 228)), (0.35, (188, 188, 244)), (0.7, (218, 218, 252)), (1, (244, 245, 255))])
     k1 = np.clip((v - 0.15) / 0.3, 0, 1)[..., None]
     k2 = np.clip((v - 0.6) / 0.35, 0, 1)[..., None]
     a[..., :3] = (root * (1 - k1) + mid * k1) * (1 - k2) + tip * k2
@@ -205,7 +237,8 @@ def paint_hair(a):
 
 # ---------------------------------------------------------------- マテリアル
 def toon(name, img=None, color=None, tint=(1, 1, 1), alpha="CLIP", shadow=(0.70, 0.56, 0.74),
-         ao=0.0, rim=0.0, hair_z=None, outline=False, gloss=0.0, cull=False):
+         ao=0.0, rim=0.0, hair_z=None, outline=False, gloss=0.0, cull=False,
+         lit_range=(0.0, 0.45), sock=None):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
@@ -261,19 +294,30 @@ def toon(name, img=None, color=None, tint=(1, 1, 1), alpha="CLIP", shadow=(0.70,
     geo = N("ShaderNodeNewGeometry")
     sep = N("ShaderNodeSeparateXYZ")
     if outline:
-        col = mix(1.0, base, (0.36, 0.22, 0.34), "MULTIPLY")
+        col = mix(1.0, base, (0.22, 0.11, 0.22), "MULTIPLY")
     else:
         dot = N("ShaderNodeVectorMath")
         dot.operation = "DOT_PRODUCT"
         L(geo.outputs["Normal"], dot.inputs[0])
         dot.inputs[1].default_value = LIGHT
-        lit = smooth(dot.outputs["Value"], -0.1, 0.55)
+        lit = smooth(dot.outputs["Value"], *lit_range)
         if ao:
             an = N("ShaderNodeAmbientOcclusion")
             an.inputs["Distance"].default_value = ao
             an.samples = 8
             lit = math_("MINIMUM", lit, smooth(an.outputs["AO"], 0.3, 0.75))
         col = mix(lit, mix(1.0, base, shadow, "MULTIPLY"), base)
+        if sock is not None:
+            # 脚の素の高さ (rest_z) より下を靴下にする。UV に依らないので縁がまっすぐになる
+            at = N("ShaderNodeAttribute")
+            at.attribute_name = "rest_z"
+            white_ = lin((255, 251, 253))
+            sc_ = mix(lit, mix(1.0, white_, lin((212, 196, 232)), "MULTIPLY"), white_)
+            col = mix(math_("LESS_THAN", at.outputs["Fac"], sock), col, sc_)
+            # 口ゴムの細い帯
+            band = math_("MULTIPLY", math_("LESS_THAN", at.outputs["Fac"], sock),
+                         math_("GREATER_THAN", at.outputs["Fac"], sock - 0.011))
+            col = mix(band, col, mix(lit, lin((182, 160, 212)), lin((232, 214, 244))))
         if hair_z is not None:
             # 天使の輪: 頭部の一定の高さに細い毛束状の光
             L(geo.outputs["Position"], sep.inputs[0])
@@ -294,6 +338,10 @@ def toon(name, img=None, color=None, tint=(1, 1, 1), alpha="CLIP", shadow=(0.70,
             L(geo.outputs["Normal"], d2.inputs[0])
             d2.inputs[1].default_value = h
             col = mix(math_("MULTIPLY", smooth(d2.outputs["Value"], 0.93, 0.97), gloss), col, (1.0, 1.0, 1.0))
+    if outline and sock is not None:
+        at = N("ShaderNodeAttribute")
+        at.attribute_name = "rest_z"
+        col = mix(math_("LESS_THAN", at.outputs["Fac"], sock), col, lin((132, 104, 148)))
     em = N("ShaderNodeEmission")
     L(col, em.inputs["Color"])
     tr = N("ShaderNodeBsdfTransparent")
@@ -330,7 +378,8 @@ def add_outline(obj, thickness, only=None):
         src = me.materials[i]
         img = tex_of(src)
         col = None if img else tuple(next(nd for nd in src.node_tree.nodes if nd.type == "RGB").outputs[0].default_value)[:3]
-        me.materials.append(toon(src.name + "_line", img=img, color=col, outline=True))
+        sock = SOCK_Z if "Body_00_SKIN" in src.name else None
+        me.materials.append(toon(src.name + "_line", img=img, color=col, outline=True, sock=sock))
     mod = obj.modifiers.new("outline", "SOLIDIFY")
     mod.thickness = thickness
     mod.offset = 1
@@ -370,7 +419,7 @@ def mesh_obj(name, verts, faces, m, smooth=True, line=0.0007, group=None, arm=No
         mod = o.modifiers.new("arm", "ARMATURE")
         mod.object = arm
     if line:
-        add_outline(o, line)
+        add_outline(o, line * 1.35)
     return o
 
 
@@ -417,6 +466,24 @@ def frill(name, path, outdirs, normals, width, pleats, amp, m, loop=False, group
             verts.append(P[i] + o * (width * t * scallop) + nn * (math.sin(ph) * amp * t ** 0.8 + 0.3 * amp * math.sin(2 * ph) * t * t))
     obj = mesh_obj(name, verts, grid_faces(n, nv, loop=loop), m, group=group, arm=arm, line=0.0006)
     return obj
+
+
+def frill_taper(name, path, outdirs, normals, width, pleats, amp, m, per=8, surf=None):
+    """outdirs の長さで幅を変えられるフリル"""
+    n = pleats * per
+    P, O, Nn = resample(path, n), resample(outdirs, n), resample(normals, n)
+    verts, nv = [], 4
+    for i in range(n):
+        ph = 2 * math.pi * i / per
+        for j in range(nv):
+            t = j / (nv - 1)
+            q = P[i] + O[i] * (width * t) + Nn[i] * (math.sin(ph) * amp * t * O[i].length)
+            if surf and j:  # 服の表面より手前に出す
+                hit = surf.ray_cast(Vector((q.x, 0.8, q.z)), Vector((0, -1, 0)))
+                if hit[0] is not None and q.y > -0.02:
+                    q.y = max(q.y, hit[0].y + 0.004 + 0.004 * t + math.sin(ph) * amp * t * 0.5)
+            verts.append(q)
+    return mesh_obj(name, verts, grid_faces(n, nv), m, line=0.0006)
 
 
 def tube(name, pts, radii, m, seg=12, group=None, arm=None, line=0.0007, cap=True):
@@ -575,24 +642,21 @@ def build():
     names = [m.name for m in body.data.materials]
     hb = next(i for i, n in enumerate(names) if "HairBack" in n)
     tops = next(i for i, n in enumerate(names) if "Tops" in n)
+    cut = 0.112 + 0.22 * 1.34  # 袖ぐりの面: |x| + 0.22 z = cut
+    for sx_ in (1, -1):  # 平面で切ってまっすぐな縁にする
+        fs = [f for f in bm.faces if f.material_index == tops and f.calc_center_median().z > 1.24
+              and f.calc_center_median().x * sx_ > 0.05]
+        geom = fs + list({e for f in fs for e in f.edges}) + list({v for f in fs for v in f.verts})
+        bmesh.ops.bisect_plane(bm, geom=geom, plane_co=(sx_ * 0.112, 0, 1.34), plane_no=(sx_, 0, 0.22))
     dele = [f for f in bm.faces if f.material_index == hb or
-            (f.material_index == tops and 0.232 < abs(f.calc_center_median().x)
-             and f.calc_center_median().z > 1.25)]
+            (f.material_index == tops and f.calc_center_median().z > 1.24
+             and abs(f.calc_center_median().x) + 0.22 * f.calc_center_median().z > cut)]
     bmesh.ops.delete(bm, geom=dele, context="FACES")
-    # 残った袖を肩先のふくらみに絞る
-    for v in bm.verts:
-        if not any(f.material_index == tops for f in v.link_faces):
-            continue
-        x, z = abs(v.co.x), v.co.z
-        if x > 0.13 and z > 1.27 and x < 0.3:
-            axis = Vector((v.co.x, -0.003, 1.375))
-            d = v.co - axis
-            t = max(0.0, min(1.0, (x - 0.135) / 0.097))
-            limit = 0.036 + 0.032 * math.sin(min(t * 1.25, 1.0) * math.pi * 0.93)
-            if t > 0.1 and d.length > 1e-4:
-                L = d.length
-                target = limit if t > 0.5 else min(L, limit + 0.01)
-                v.co = axis + d * (target / L)
+    # 脇で肌が服を抜けないように身頃をわずかに外へ
+    bm.normal_update()
+    moves = [(v, v.normal.copy()) for v in bm.verts if v.co.z > 1.15 and any(f.material_index == tops for f in v.link_faces)]
+    for v, n_ in moves:
+        v.co += n_ * 0.0022
     # スカートをふんわり広げる
     for v in bm.verts:
         if not any(f.material_index == tops for f in v.link_faces):
@@ -605,6 +669,18 @@ def build():
             v.co.z += 0.03 * t * t
     bm.to_mesh(body.data)
     bm.free()
+    # 脚の輪郭が角ばらないよう肌の脚だけ細分化
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    sk_i = next(i for i, m in enumerate(body.data.materials) if "Body_00_SKIN" in m.name)
+    le = [e for e in bm.edges if all(0.1 < v.co.z < 0.93 for v in e.verts)
+          and all(f.material_index == sk_i for f in e.link_faces)]
+    bmesh.ops.subdivide_edges(bm, edges=le, cuts=1, use_grid_fill=True, smooth=0.8)
+    bm.to_mesh(body.data)
+    bm.free()
+    at = body.data.attributes.new("rest_z", "FLOAT", "POINT")
+    at.data.foreach_set("value", [v.co.z for v in body.data.vertices])
+    sculpt_legs(body)
 
     # ---- テクスチャとマテリアル
     head = bone(arm, "J_Bip_C_Head")
@@ -619,7 +695,8 @@ def build():
     shoe = new_img("shoes_maid", paint_shoes(get_px(img_named(body, "Shoes"))))
     iris = new_img("iris_aqua", paint_iris(get_px(img_named(face, "EyeIris"))))
     hair1 = new_img("hair_lav", paint_hair(get_px(img_named(hair, "HAIR_01"))))
-    mouth = new_img("mouth_pink", paint_mouth(get_px(img_named(face, "FaceMouth"))))
+    face_img = new_img("face_clear", paint_face(get_px(img_named(face, "Face_00_SKIN"))))
+    liner = new_img("eyeline_upper", paint_eyeline(get_px(img_named(face, "Eyeline"))))
     ear_in = get_px(img_named(hair, "HAIR_02"))
     ear_in[..., :3] = ramp(luma(ear_in), [(0.75, (232, 148, 180)), (0.97, (255, 210, 226))])
     ear_in = new_img("ear_inner", ear_in)
@@ -632,17 +709,15 @@ def build():
             n = m.name
             img = tex_of(m)
             if "Tops" in n:
-                nm = toon(n, one, shadow=(0.80, 0.70, 0.86), rim=0.15)
+                nm = toon(n, one, shadow=(0.66, 0.52, 0.76), rim=0.1)
             elif "Body_00_SKIN" in n:
-                nm = toon(n, skin, shadow=(0.90, 0.72, 0.74))
+                nm = toon(n, skin, shadow=(0.82, 0.55, 0.55), lit_range=(-0.05, 0.4), sock=SOCK_Z)
             elif "Shoes" in n:
                 nm = toon(n, shoe, gloss=0.5)
             elif "HairBack" in n:
                 continue
             elif "Face_00_SKIN" in n:
-                nm = toon(n, img, shadow=(0.95, 0.78, 0.79), ao=0.02)
-            elif "FaceMouth" in n:
-                nm = toon(n, mouth, ao=0, shadow=(1, 1, 1), cull=True)
+                nm = toon(n, face_img, shadow=(0.97, 0.86, 0.86), lit_range=(-0.75, -0.35))
             elif "EyeIris" in n:
                 nm = toon(n, iris, shadow=(0.85, 0.8, 0.9), ao=0, alpha="BLEND")
             elif "Brow" in n:
@@ -650,7 +725,7 @@ def build():
             elif "Eyelash" in n:
                 nm = toon(n, img, tint=lin((96, 54, 112)), ao=0, alpha="BLEND", shadow=(1, 1, 1))
             elif "Eyeline" in n:
-                nm = toon(n, img, tint=lin((100, 58, 110)), ao=0, alpha="BLEND", shadow=(1, 1, 1))
+                nm = toon(n, liner, tint=lin((100, 58, 110)), ao=0, alpha="BLEND", shadow=(1, 1, 1))
             elif "Highlight" in n or "Extra" in n:
                 nm = toon(n, img, ao=0, alpha="BLEND", shadow=(1, 1, 1))
             else:
@@ -661,7 +736,7 @@ def build():
     bm.from_mesh(face.data) if False else None
     bm.free()
 
-    mh = toon("hair", hair1, shadow=(0.76, 0.66, 0.88), rim=0.35, hair_z=head.z + 0.175)
+    mh = toon("hair", hair1, shadow=(0.72, 0.58, 0.84), rim=0.3, hair_z=head.z + 0.175)
     hair.data.materials[0] = mh
     hair.data.materials[1] = toon("ear_in", ear_in)
     hair.data.materials.append(toon("ear_out", ear_out, rim=0.4))
@@ -678,6 +753,31 @@ def build():
     vg.add(range(len(hair.data.vertices)), 1.0, "REPLACE")
     hair.modifiers.new("arm", "ARMATURE").object = arm
 
+    back_hair = back_hair_object(arm, head)
+
+    # 目を一回り大きく (周りの肌ごと、全シェイプキーに同じ変形)
+    ii = next(i for i, m in enumerate(face.data.materials) if "EyeIris" in m.name)
+    skip = {i for i, m in enumerate(face.data.materials) if "Brow" in m.name or "Mouth" in m.name}
+    skipv = {v for p in face.data.polygons if p.material_index in skip for v in p.vertices}
+    iv = {v for p in face.data.polygons if p.material_index == ii for v in p.vertices}
+    keys = face.data.shape_keys.key_blocks
+    for s_ in (1, -1):
+        q = [keys[0].data[i].co for i in iv if keys[0].data[i].co.x * s_ > 0]
+        c = sum(q, Vector()) / len(q)
+        for k in keys:
+            for i in range(len(face.data.vertices)):
+                b = keys[0].data[i].co
+                if i in skipv or b.x * s_ <= 0 or b.y < 0.03:
+                    continue
+                r = math.hypot((b.x - c.x) / 1.2, b.z - c.z)
+                t = max(0.0, min(1.0, (r - 0.024) / 0.022))
+                w = 1 - t * t * (3 - 2 * t)
+                if w <= 0:
+                    continue
+                co = k.data[i].co
+                co.x += (co.x - c.x) * 0.13 * w
+                co.z += (co.z - c.z) * 0.16 * w
+
     # 眉は細く短く (全シェイプキーに同じ変形)
     bi = next(i for i, m in enumerate(face.data.materials) if "Brow" in m.name)
     bv = sorted({v for p in face.data.polygons if p.material_index == bi for v in p.vertices})
@@ -691,21 +791,15 @@ def build():
                 co.z = c.z + (co.z - c.z) * 0.6 - 0.001
                 co.x = c.x + (co.x - c.x) * 0.9
 
-    # 表情
-    def key(suffix, v):
-        for k in keys:
-            if k.name.endswith(suffix):
-                k.value = v
-                return
-        idx = {"Fcl_MTH_Joy": 26, "Fcl_BRW_Joy": 7, "Fcl_MTH_Fun": 25}[suffix]
-        keys[idx + 1].value = v
-    key("Fcl_MTH_Joy", 0.46)
-    key("Fcl_BRW_Joy", 0.35)
+    # 表情: 口は閉じたまま、口角だけ少し上げる (キー番号は targetNames の順)
+    keys["target_25"].value = 0.35  # Fcl_MTH_Fun
+    keys["target_7"].value = 0.2    # Fcl_BRW_Joy
 
     dress(arm, body, hair, off, head)
 
-    add_outline(body, 0.0008)
-    add_outline(hair, 0.0006)
+    add_outline(body, 0.00105)
+    add_outline(hair, 0.0009)
+    add_outline(back_hair, 0.0009)
 
     pose(arm)
     props(arm)
@@ -733,6 +827,105 @@ def components(me):
     for v in me.vertices:
         comp.setdefault(fd(v.index), []).append(v.index)
     return list(comp.values())
+
+
+def sculpt_legs(body):
+    """太ももの肉付き、膝のくびれ、ふくらはぎのふくらみを高さごとの断面で付ける"""
+    me = body.data
+    skin = {v for p in me.polygons if "Body_00_SKIN" in me.materials[p.material_index].name for v in p.vertices}
+    legs = [me.vertices[i] for i in skin if me.vertices[i].co.z < 0.93]
+    zs = np.linspace(0.14, 0.93, 40)
+    centers = {}
+    for s_ in (1, -1):
+        cx, cy = [], []
+        for z in zs:
+            q = [v.co for v in legs if v.co.x * s_ > 0 and abs(v.co.z - z) < 0.025]
+            cx.append((min(c.x for c in q) + max(c.x for c in q)) / 2)
+            cy.append((min(c.y for c in q) + max(c.y for c in q)) / 2)
+        centers[s_] = (cx, cy)
+    prof_z = [0.15, 0.21, 0.30, 0.43, 0.49, 0.545, 0.59, 0.65, 0.74, 0.84, 0.93]
+    wide = [1.0, 0.93, 0.98, 1.08, 1.07, 0.98, 0.99, 1.05, 1.17, 1.17, 1.0]
+    deep = [1.0, 0.95, 1.0, 1.08, 1.07, 0.99, 1.00, 1.04, 1.13, 1.12, 1.0]
+    gauss = lambda z, m, w: math.exp(-((z - m) / w) ** 2)
+    for v in me.vertices:
+        z = v.co.z
+        if v.index not in skin or not 0.14 < z < 0.93:
+            continue
+        s_ = 1 if v.co.x > 0 else -1
+        cx = float(np.interp(z, zs, centers[s_][0]))
+        cy = float(np.interp(z, zs, centers[s_][1]))
+        dx, dy = v.co.x - cx, v.co.y - cy
+        x = cx + dx * float(np.interp(z, prof_z, wide))
+        y = cy + dy * float(np.interp(z, prof_z, deep))
+        back = min(1.0, max(0.0, -dy / 0.03))
+        front = min(1.0, max(0.0, dy / 0.03))
+        y += -0.008 * gauss(z, 0.455, 0.085) * back + 0.004 * gauss(z, 0.585, 0.03) * front
+        x += s_ * 0.003 * gauss(z, 0.45, 0.08) * (1 if dx * s_ > 0 else 0)
+        v.co.x = s_ * max(x * s_, 0.003)
+        v.co.y = y
+
+
+def back_hair_object(arm, head):
+    """Sendagaya_Shino の後ろ髪を移植して腰まで伸ばし、波打たせる"""
+    S = import_vrm("Sendagaya_Shino")
+    sarm, hair = S["Armature"], S["Hair001"]
+    shead = sarm.matrix_world @ sarm.data.bones["J_Bip_C_Head"].head_local
+    mw = hair.matrix_world.copy()
+    hair.parent = None
+    hair.modifiers.clear()
+    hair.matrix_world = Matrix.Identity(4)
+    hair.data.transform(mw)
+    hair.data.transform(Matrix.Translation(head - shead))
+    for o in S["_all"]:
+        try:
+            if o != hair:
+                bpy.data.objects.remove(o)
+        except ReferenceError:
+            pass
+    me = hair.data
+    z_h = head.z
+    keep = set()
+    for c in components(me):
+        co = [me.vertices[i].co for i in c]
+        if min(p.z for p in co) - z_h < -0.12 and (min(p.y for p in co) + max(p.y for p in co)) / 2 < head.y - 0.005:
+            keep |= set(c)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.index not in keep], context="VERTS")
+    long_e = [e for e in bm.edges if abs(e.verts[0].co.z - e.verts[1].co.z) > 0.018]
+    bmesh.ops.subdivide_edges(bm, edges=long_e, cuts=3, use_grid_fill=True)
+    bm.to_mesh(me)
+    bm.free()
+    rnd = random.Random(11)
+    z0 = z_h - 0.02
+    for c in components(me):
+        K, ph, amp = rnd.uniform(1.8, 2.45), rnd.uniform(0, 6.3), rnd.uniform(0.02, 0.045)
+        jit = rnd.uniform(-0.035, 0.0)
+        fan = rnd.uniform(0.3, 0.9)
+        for i in c:
+            v = me.vertices[i]
+            d = v.co.z - z0
+            if d >= 0:
+                continue
+            t = min(1.0, -d / 0.34)
+            z = z0 + d * (1 + (K - 1) * min(1.0, t * 1.5))
+            x = v.co.x * (1 + fan * t) + amp * math.sin(t * 9 + ph) * t
+            ymax = float(np.interp(z, [0.6, 0.75, 0.9, 1.05, 1.15, 1.32, 1.45], [-0.27, -0.29, -0.23, -0.15, -0.13, -0.12, -0.06]))
+            y = min(v.co.y - 0.02 * t, ymax + jit * t + amp * 0.6 * math.sin(t * 7 + ph) * t)
+            v.co = (x, y, z)
+    img = new_img("back_hair_lav", paint_hair(get_px(tex_of(me.materials[0]))))
+    m = toon("back_hair", img, shadow=(0.70, 0.56, 0.82), rim=0.3)
+    for i in range(len(me.materials)):
+        me.materials[i] = m
+    if hair.name not in bpy.context.collection.all_objects:
+        bpy.context.collection.objects.link(hair)
+    hair.name = "back_hair"
+    for g in list(hair.vertex_groups):
+        hair.vertex_groups.remove(g)
+    hair.vertex_groups.new(name="J_Bip_C_Head").add(range(len(me.vertices)), 1.0, "REPLACE")
+    hair.parent = arm
+    hair.modifiers.new("arm", "ARMATURE").object = arm
+    return hair
 
 
 def shape_hair(hair, off):
@@ -782,7 +975,7 @@ def shape_hair(hair, off):
             return p.copy()
         t = min(1.0, -d.z / 0.29)
         z = tie.z + d.z * (1 + (K - 1) * min(1.0, t * 1.6)) + 0.16 * max(0.0, t - 0.8) ** 1.3
-        fat = 1 + 0.55 * math.sin(min(t * 1.15, 1) * math.pi)
+        fat = 1 + 0.85 * math.sin(min(t * 1.15, 1) * math.pi)
         x = tie.x + d.x * fat + s * (spread * t ** 1.3 + amp * math.sin(t * 8.5 + ph) * t + 0.11 * max(0.0, t - 0.72) ** 1.2)
         y = tie.y + d.y * fat - back * t + amp * 1.1 * math.sin(t * 7.0 + ph * 1.7) * t
         return Vector((x, y, z))
@@ -811,14 +1004,14 @@ def shape_hair(hair, off):
     for n, (verts, s) in enumerate(tails):
         faces = list({f for v in verts for f in v.link_faces})
         copies = []
-        for extra in range(2 if n % 2 == 0 else 1):
+        for extra in range(2):
             d = bmesh.ops.duplicate(bm, geom=faces)
             copies.append([g for g in d["geom"] if isinstance(g, bmesh.types.BMVert)])
         for k, vv in enumerate([verts] + copies):
             K = rnd.uniform(2.0, 3.0) + (0.3 if k else 0)
             ph = rnd.uniform(0, 1.6) + (0 if s > 0 else 0.4) + k * 1.3
-            spread = rnd.uniform(0.09, 0.22) + k * 0.05
-            back = rnd.uniform(0.0, 0.09) + k * 0.02
+            spread = rnd.uniform(0.08, 0.20) + k * 0.04
+            back = rnd.uniform(-0.01, 0.07) + (0.04 if k == 1 else -0.015 if k == 2 else 0)
             amp = rnd.uniform(0.065, 0.10)
             for v in vv:
                 v.co = deform(v.co, s, K, ph, spread, back, amp)
@@ -841,9 +1034,9 @@ def bvh_of(obj, pred=None, mats=None):
 
 
 def dress(arm, body, hair, off, head):
-    white = mat("white", (255, 252, 253), shadow=(0.72, 0.64, 0.86))
-    blue = mat("blue", (190, 229, 244), shadow=(0.66, 0.66, 0.86), rim=0.2)
-    pink = mat("pink", (249, 165, 194), shadow=(0.72, 0.48, 0.68), rim=0.2)
+    white = mat("white", (255, 250, 252), shadow=(0.62, 0.52, 0.80))
+    blue = mat("blue", (158, 217, 242), shadow=(0.52, 0.55, 0.80), rim=0.1)
+    pink = mat("pink", (250, 134, 176), shadow=(0.62, 0.36, 0.62), rim=0.12)
     hotpink = mat("hotpink", (240, 112, 154), shadow=(0.70, 0.40, 0.60), gloss=0.8)
     aqua = mat("aqua", (120, 205, 228), gloss=0.6)
 
@@ -884,8 +1077,8 @@ def dress(arm, body, hair, off, head):
             ring.append(cring(z, th, 0.0065))
     mesh_obj("corset", ring, grid_faces(nu, nv, loop=True), blue)
     for z in (z0, z1):
-        pts = [cring(z, 2 * math.pi * i / nu, 0.0078) for i in range(nu + 1)]
-        tube("corset_edge", pts, 0.0028, white, seg=8)
+        pts = [cring(z, 2 * math.pi * i / nu, 0.0064) for i in range(nu + 1)]
+        tube("corset_edge", pts, 0.0017, white, seg=8, cap=False, line=0)
     for sx in (-0.036, 0.036):
         for z in (1.155, 1.1):
             p = front(sx, z, 0.012)
@@ -898,23 +1091,27 @@ def dress(arm, body, hair, off, head):
         for k in range(16):
             t = k / 15
             z = 1.185 + (1.365 - 1.185) * t
-            x = s * (0.056 + 0.03 * t)
+            x = s * (0.052 + 0.022 * t)
             p = front(x, z, 0.007)
             if p is None:
                 continue
             pts.append(p)
-        hit = anyb.ray_cast(Vector((s * 0.09, -0.005, 1.7)), Vector((0, 0, -1)))
+        hit = anyb.ray_cast(Vector((s * 0.076, -0.005, 1.42)), Vector((0, 0, -1)))
         topz = hit[0].z if hit[0] else 1.4
-        pts.append(Vector((s * 0.09, pts[-1].y * 0.55, min(topz, 1.41) + 0.004)))
-        pts.append(Vector((s * 0.092, -0.005, min(topz, 1.41) + 0.008)))
+        pts.append(Vector((s * 0.076, pts[-1].y * 0.55, min(topz, 1.41) + 0.004)))
+        pts.append(Vector((s * 0.078, -0.005, min(topz, 1.41) + 0.006)))
         verts = []
         for i, p in enumerate(pts):
             for dx in (-0.011, 0, 0.011):
                 verts.append(p + Vector((dx, 0.001 if dx == 0 else 0, 0)))
         mesh_obj("strap", verts, grid_faces(len(pts), 3), blue)
         path = [p + Vector((s * 0.011, -0.001, 0)) for p in pts]
-        frill("strap_frill", path, [Vector((s, 0.05, 0.25))] * len(path), [Vector((0, 1, 0))] * len(path),
-              0.028, 13, 0.006, white)
+        outd = []
+        for i in range(len(path)):
+            t = i / (len(path) - 1)
+            w_ = 0.35 + 0.65 * math.sin(math.pi * min(1.0, t * 1.05)) ** 0.6 if t < 0.95 else 0.3
+            outd.append(Vector((s, 0.0, -0.1)).normalized() * w_)
+        frill_taper("strap_frill", path, outd, [Vector((0, 1, 0))] * len(path), 0.026, 13, 0.006, mat("frill_w", (244, 236, 250), shadow=(0.62, 0.50, 0.82)), surf=anyb)
 
     # ---- エプロン
     skirtb = bvh_of(body, pred=lambda c: abs(c.x) < 0.45, mats=set(tops))
@@ -1013,23 +1210,57 @@ def dress(arm, body, hair, off, head):
     mesh_obj("petticoat", under, grid_faces(nseg, nvp, loop=True), white)
     frill("petti", path, outd, nrm, 0.045, 48, 0.009, white, loop=True)
 
-    # ---- 袖のふくらみの口・手首のカフス
+    # ---- 二の腕のふくらみ袖 (肩は出す)
+    askin = bvh_of(body, pred=lambda c: 0.12 < abs(c.x) < 0.34 and c.z > 1.25,
+                   mats={i for i, m in enumerate(body.data.materials) if "Body_00_SKIN" in m.name})
     for s, side in ((1, "R"), (-1, "L")):
-        for x, rad, group, wid in ((0.227, 0.041, "UpperArm", 0.022), (0.497, 0.027, "LowerArm", 0.022)):
+        a = arm.data.bones[f"J_Bip_{side}_UpperArm"].head_local
+        b = arm.data.bones[f"J_Bip_{side}_LowerArm"].head_local
+
+        def axis(x):
+            t = (x - abs(a.x)) / (abs(b.x) - abs(a.x))
+            return Vector((s * x, a.y + (b.y - a.y) * t + 0.002, a.z + (b.z - a.z) * t - 0.002))
+
+        n, nu_ = 48, 14
+        xa, xb = 0.172, 0.262
+        dirs = [Vector((0, math.cos(2 * math.pi * i / n), math.sin(2 * math.pi * i / n))) for i in range(n)]
+        base_r = []
+        for i in range(n):
+            o_ = axis(0.20)
+            hit = askin.ray_cast(o_, dirs[i], 0.09)
+            base_r.append((hit[0] - o_).length if hit[0] else 0.033)
+        r0 = sum(base_r) / n
+        verts = []
+        for i in range(n):
+            for k in range(nu_):
+                t = k / (nu_ - 1)
+                puff = math.sin(math.pi * min(1.0, t * 1.02)) ** 0.7
+                gather = 0.0022 * math.sin(i / n * 2 * math.pi * 12) * (1 - 0.6 * math.sin(math.pi * t))
+                rr = r0 + 0.004 + 0.02 * puff + gather
+                verts.append(axis(xa + (xb - xa) * t) + dirs[i] * rr)
+        g = f"J_Bip_{side}_UpperArm"
+        mesh_obj("puff", verts, grid_faces(n, nu_, loop=True), white, group=g, arm=arm)
+        path = [axis(xa) + d * (r0 + 0.003) for d in dirs]
+        frill("puff_frill", path, [(d * 0.8 + Vector((-s * 0.7, 0, 0))).normalized() for d in dirs], dirs,
+              0.019, 16, 0.0045, white, loop=True, group=g, arm=arm, per=8)
+
+    # ---- 袖口の帯・手首のカフス
+    for s, side in ((1, "R"), (-1, "L")):
+        for x, rad, group, wid in ((0.262, 0.038, "UpperArm", 0.018), (0.497, 0.027, "LowerArm", 0.022)):
             g = f"J_Bip_{side}_{group}"
             a = arm.data.bones[g].head_local
             b = arm.data.bones[g].tail_local
-            yc = a.y + (0.016 if x > 0.4 else 0.0)
+            yc = a.y + (0.016 if x > 0.4 else 0.002)
             zc = a.z - 0.002
             n = 40
             ringdir = [Vector((0, math.cos(2 * math.pi * i / n), math.sin(2 * math.pi * i / n))) for i in range(n)]
-            x0, x1 = (x - 0.008, x + 0.014) if x < 0.4 else (x - 0.018, x + 0.028)
+            x0, x1 = (x - 0.006, x + 0.014) if x < 0.4 else (x - 0.018, x + 0.028)
             verts = []
             for i in range(n):
                 for xx in (x0, (x0 + x1) / 2, x1):
                     verts.append(Vector((s * xx, yc, zc)) + ringdir[i] * rad)
             mesh_obj("cuff", verts, grid_faces(n, 3, loop=True), blue, group=g, arm=arm)
-            for xx, sgn in ((x0, -1), (x1, 1)):
+            for xx, sgn in (((x0, -1), (x1, 1)) if x > 0.4 else ((x1, 1),)):
                 path = [Vector((s * xx, yc, zc)) + d * (rad - 0.001) for d in ringdir]
                 outd = [(d * 0.8 + Vector((s * sgn * 0.75, 0, 0))).normalized() for d in ringdir]
                 frill("cuff_frill", path, outd, ringdir, wid if x > 0.4 else 0.018, 13, 0.0055, white,
@@ -1064,15 +1295,15 @@ def dress(arm, body, hair, off, head):
 
     # ヘアピン (ハート + ×)
     bhair = bvh_of(hair, mats={0})
-    for x, z, sz, m_, roll in ((0.067, 0.142, 0.022, mat("lilac", (214, 180, 246), gloss=0.9), 0.3),
-                               (-0.07, 0.112, 0.024, hotpink, -0.25)):
+    for x, z, sz, m_, roll in ((0.070, 0.162, 0.021, mat("lilac", (214, 180, 246), gloss=0.9), 0.3),
+                               (-0.076, 0.146, 0.022, hotpink, -0.25)):
         hit = bhair.ray_cast(Vector((x, 0.6, head.z + z)), Vector((0, -1, 0)))
         p = (hit[0] if hit[0] else Vector((x, 0.1, head.z + z))) + Vector((0, 0.012, 0))
         nrm = Vector((x * 4, 1, 0.3))
         heart("pin_heart", p, nrm, sz, m_, roll=roll, group=hg, arm=arm)
-        q = p + Vector((0, -0.002, -0.03))
+        q = p + Vector((0.004 if x > 0 else -0.004, -0.002, -0.027))
         for a in (0.6, -0.6):
-            d = Vector((math.cos(a), 0, math.sin(a))) * 0.022
+            d = Vector((math.cos(a), 0, math.sin(a))) * 0.018
             hb = []
             for t in (-1, -0.5, 0, 0.5, 1):
                 pt = q + d * t
@@ -1137,7 +1368,7 @@ def pose(arm):
             n = f"J_Bip_{side}_Thumb{k}"
             if n in arm.pose.bones:
                 rot_world(arm, n, Q((0, 0, 1), -s * deg))
-    ik(arm, "R", Vector((0.205, 0.125, 1.34)), Vector((0.7, -0.15, -1)), -95)
+    ik(arm, "R", Vector((0.225, 0.12, 1.34)), Vector((0.7, -0.15, -1)), -95)
     ik(arm, "L", Vector((-0.30, 0.045, 0.935)), Vector((-0.8, -0.6, 0.1)), 12)
     rot_world(arm, "J_Bip_R_Hand", Q((0, 1, 0), -12))
     rot_world(arm, "J_Bip_C_Neck", Q((0, 1, 0), 3))
@@ -1175,15 +1406,14 @@ def props(arm):
     heart("candy_in", c + Vector((0, 0.011, -0.002)), Vector((0, 1, 0)), 0.027, mat("candy2", (255, 188, 210), gloss=1.0), depth=0.25, roll=0.45)
 
     # しっぽ (腰の後ろから左手の先へ)
-    hand = pbhead(arm, "J_Bip_L_Middle2")
-    pts = [Vector((-0.02, -0.09, 0.95)), Vector((-0.12, -0.24, 0.78)), Vector((-0.30, -0.17, 0.62)),
-           Vector((-0.43, -0.03, 0.69)), Vector((-0.41, 0.03, 0.85)), hand + Vector((-0.012, 0.0, 0.004)),
-           hand + Vector((0.03, 0.01, 0.055))]
+    pts = [Vector((0.0, -0.09, 1.02)), Vector((-0.02, -0.25, 0.98)), Vector((-0.13, -0.36, 0.80)),
+           Vector((-0.33, -0.32, 0.64)), Vector((-0.45, -0.22, 0.68)), Vector((-0.48, -0.18, 0.86)),
+           Vector((-0.41, -0.16, 0.96))]
     path = bez(pts, 12)
     tm = mat("tail", (88, 66, 108), shadow=(0.6, 0.5, 0.7), rim=0.35)
-    rad = [0.021 - 0.005 * max(0, (i / len(path) - 0.75) * 4) for i in range(len(path))]
+    rad = [0.023 - 0.007 * max(0, (i / len(path) - 0.75) * 4) for i in range(len(path))]
     tube("tail", path, rad, tm, seg=16)
-    for k, sz in ((int(len(path) * 0.36), 0.066), (int(len(path) * 0.68), 0.055)):
+    for k, sz in ((int(len(path) * 0.62), 0.062), (int(len(path) * 0.86), 0.05)):
         bow("tail_bow", path[k] + Vector((0, 0.028, 0)), Vector((0, 1, 0)), sz, pink, tail=1.3, roll=0.25)
 
 
