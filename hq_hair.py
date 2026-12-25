@@ -345,7 +345,7 @@ class _Hair:
         """生え際と頭頂から結び目へ向かう房。ties: {名前: (角度, u)}。"""
         rng = self.rng
         hair_u = lambda a: float(np.interp(a, [0, 45, 75, 100, 130, 180],
-                                           [0.80, 0.73, 0.55, 0.45, 0.23, 0.18]))
+                                           [0.80, 0.73, 0.55, 0.42, 0.14, 0.07]))
         roots = []
         for i in range(34):
             deg = -180 + 360 * (i + 0.5) / 34
@@ -366,6 +366,8 @@ class _Hair:
                 continue
             n = max(7, int(abs(delta) / 22) + 5)
             off += rng.uniform(-0.0015, 0.0015)
+            ridge = rng.choice((-0.004, 0.0, 0.006))          # 房ごとの段差
+            wide = rng.uniform(0.075, 0.105)
             ctrl = []
             for j in range(n):
                 t = j / (n - 1)
@@ -374,10 +376,42 @@ class _Hair:
                 uu = u + (tu - u) * _smooth(t)
                 if t < 0.75:                             # 生え際より下 (顔や首) を通らない
                     uu = max(uu, hair_u(wa))
-                ctrl.append(self.S(min(uu, 0.97), a,
-                                   0.008 if j == 0 else off + 0.004 * math.sin(math.pi * t)))
-            self.lock("wrap_" + key, ctrl, 0.098 * self.h, 0.022 * self.h, PROFILE_WRAP,
+                back = _smooth((wa - 60) / 70)       # 後ろほどふくらませる
+                puff = (0.005 + (0.010 + ridge) * back) * math.sin(math.pi * t) ** 0.8
+                ctrl.append(self.S(min(uu, 0.97), a, 0.008 if j == 0 else off + puff))
+            self.lock("wrap_" + key, ctrl, wide * self.h, 0.030 * self.h, PROFILE_WRAP,
                       n=max(28, n * 4), segs=10, drape=False)
+
+    def nape(self, ties):
+        """後ろ中央の分け目にかぶせる房と、毛流れの束と、首を隠すうなじの房。"""
+        for key, (tdeg, tu) in ties.items():
+            s = 1 if tdeg > 0 else -1
+            # 生え際・頭頂から結び目へ流れる細い束 (後頭部が一枚の面に見えないように)
+            for deg, u, lift in ((178, 0.20, 0.036), (164, 0.34, 0.044), (172, 0.52, 0.048),
+                                 (150, 0.16, 0.038), (158, 0.68, 0.046), (130, 0.30, 0.036)):
+                ctrl = []
+                for j in range(7):
+                    t = j / 6
+                    a = s * deg + (tdeg - s * deg) * t
+                    ctrl.append(self.S(u + (tu - u) * _smooth(t), a,
+                                       0.014 + (lift - 0.022) * math.sin(math.pi * t) ** 0.7))
+                self.lock("wrap_" + key, ctrl, 0.046 * self.h, 0.020 * self.h, PROFILE_WRAP,
+                          n=32, segs=10, drape=False)
+            self.lock("wrap_" + key,
+                      [self.S(0.93, s * 178, 0.030), self.S(0.86, s * 166, 0.042),
+                       self.S(0.80, s * 145, 0.040), self.S(tu, tdeg * 1.08, 0.026)],
+                      0.085 * self.h, 0.030 * self.h, PROFILE_WRAP, n=32, segs=10, drape=False)
+        for i, deg in enumerate((126, 146, 164, 180, 196, 214, 234)):
+            off = 0.016 + 0.004 * (i % 2)
+            side = math.sin(math.radians(deg))
+            self.lock("back_nape",
+                      [self.S(0.50, deg, off - 0.004), self.S(0.26, deg, off), self.S(0.10, deg, off),
+                       self.S(0.02, deg + 7 * side, off) + Vector((0, 0, -0.045 - 0.012 * (i % 3)))],
+                      0.085 * self.h, 0.022 * self.h, PROFILE_LOCK, n=28, segs=10, head_gap=0.010)
+        self.lock("back_nape",                              # 後ろ中央の下の隙間をふさぐ
+                  [self.S(0.62, 180, 0.008), self.S(0.40, 180, 0.015), self.S(0.20, 180, 0.017),
+                   self.S(0.04, 180, 0.016)],
+                  0.095 * self.h, 0.024 * self.h, PROFILE_LOCK, n=28, segs=10, drape=False)
 
     def tail(self, key, tie, path_ctrl, length, radius):
         """結び目から先の房の束。path_ctrl: 中心線の制御点。"""
@@ -547,6 +581,8 @@ def make_hair(body, head, style="straight", color="brown", length=None, *, bangs
             H.bob(length)
         else:
             H.gather(ties)
+            if style == "twintail":
+                H.nape(ties)
             sh = b.params.shoulder
             for key, (deg, u) in ties.items():
                 sx = math.sin(math.radians(deg))
@@ -580,7 +616,7 @@ def make_hair(body, head, style="straight", color="brown", length=None, *, bangs
         for part, locks in H.parts.items():
             made.append(_build_part(f"{name}_{part}", locks, mat))
             made[-1]["hair_part"] = part
-        cap = mb.hair_cap(head, mat, off=0.011, front=0.80, side=0.44, back=0.15,
+        cap = mb.hair_cap(head, mat, off=0.011, front=0.80, side=0.42, back=0.09,
                           name=name + "_cap")
         made.append(cap)
         for ob in made:
