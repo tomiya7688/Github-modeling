@@ -1,0 +1,224 @@
+"""rig.py の検査。blender -b --factory-startup --python-exit-code 1 --python test_rig.py"""
+import os
+import sys
+
+import bpy
+import numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mmd_base as mb
+import hq_body as hq
+import rig
+
+
+def build(cls, **sizes):
+    mb.reset(threads=1)
+    b = cls(pose=mb.A_POSE, **sizes)
+    head = mb.Head(b, mb.face_texture("F", size=128))
+    return b, head
+
+
+def weights(ob):
+    """(頂点数 x 骨) のウェイトと骨名。"""
+    names = [g.name for g in ob.vertex_groups]
+    W = np.zeros((len(ob.data.vertices), len(names)))
+    for v in ob.data.vertices:
+        for g in v.groups:
+            W[v.index, g.group] = g.weight
+    return W, names
+
+
+def check_weights(arm, objects):
+    for ob in objects:
+        W, names = weights(ob)
+        assert len(names), ob.name
+        total = W.sum(1)
+        assert total.min() > 0, (ob.name, "ウェイトの無い頂点", int((total == 0).sum()))
+        assert np.abs(total - 1).max() < 1e-3, (ob.name, total.min(), total.max())
+        assert (W > 0).sum(1).max() <= 4, ob.name
+        assert all(n in arm.data.bones for n in names), (ob.name, names)
+        assert any(m.type == "ARMATURE" and m.object == arm for m in ob.modifiers), ob.name
+
+
+def posed(ob):
+    mod = ob.modifiers.get("Outline")
+    if mod:
+        mod.show_viewport = False
+    bpy.context.view_layer.update()
+    ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    me = ev.to_mesh()
+    co = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("co", co)
+    ev.to_mesh_clear()
+    return co.reshape(-1, 3)
+
+
+def inside(bvh, p):
+    """点がメッシュの中か (3方向の交差回数の多数決)。"""
+    votes = 0
+    for d in (Vector((1, 0.013, 0.007)), Vector((0.011, 1, 0.017)), Vector((0.019, 0.005, 1))):
+        d.normalize()
+        origin, n = Vector(p), 0
+        while True:
+            hit = bvh.ray_cast(origin, d)[0]
+            if hit is None:
+                break
+            n += 1
+            origin = hit + d * 1e-6
+        votes += n % 2
+    return votes >= 2
+
+
+def check_joints(b):
+    bvh = BVHTree.FromObject(b.obj, bpy.context.evaluated_depsgraph_get())
+    J = rig.joints(b)
+    out = [n for n, (head, _, _) in J.items()
+           if n not in ("root", "center") and not inside(bvh, head)]
+    assert not out, ("素体の外にある関節", b.params, out)
+
+
+def check_bend(b, arm):
+    """各関節を曲げると、その骨より先の頂点が動き、離れた頂点は動かない。"""
+    rest = posed(b.obj)
+    assert np.abs(rest - rig._coords(b.obj, b.obj.matrix_world.inverted())).max() < 2e-3 * b.k, \
+        "レストで形が変わる"
+    J = rig.joints(b)
+    for name in rig.DEFORM:
+        rig.reset_pose(arm)
+        head, tail, _ = J[name]
+        axis = (tail - head).orthogonal().normalized()
+        rig.rotate(arm, name, axis, 40)
+        move = np.linalg.norm(posed(b.obj) - rest, axis=1)
+        need = 5 if name.startswith(("thumb", "f_", "toe")) else 100
+        assert (move > 0.002 * b.k).sum() >= need, (name, int((move > 0.002 * b.k).sum()))
+        side = name[-1]
+        if name.startswith(("forearm", "hand", "thumb", "f_", "shin", "foot", "toe")):
+            other = rest[:, 0] * (1 if side == "L" else -1) < -0.02 * b.k
+            assert move[other].max() < 0.004 * b.k, (name, "反対側が動く", move[other].max())
+            assert move[rest[:, 2] > 1.21 * b.k].max() < 0.004 * b.k, (name, "首が動く")
+    rig.reset_pose(arm)
+
+
+def stretch(b, arm, fn):
+    """ポーズを付けたときの辺の伸び (99.5 パーセンタイル)。裂けの目安。"""
+    e = np.empty(len(b.obj.data.edges) * 2, int)
+    b.obj.data.edges.foreach_get("vertices", e)
+    e = e.reshape(-1, 2)
+    length = lambda co: np.linalg.norm(co[e[:, 0]] - co[e[:, 1]], axis=1)
+    rig.reset_pose(arm)
+    a = length(posed(b.obj))
+    fn()
+    r = length(posed(b.obj)) / np.maximum(a, 1e-6)
+    rig.reset_pose(arm)
+    return float(np.percentile(r, 99.5))
+
+
+# ---- 体型を変えても成立 ----
+CASES = [{}, {"height": 1.30, "head": 1.15}, {"height": 1.70, "shoulder": 1.3, "hips": 1.3},
+         {"thigh_upper": 1.4, "thigh_lower": 0.8, "shin": 1.3, "foot": 1.3},
+         {"bust": 1.5, "waist": 0.8, "shoulder": 0.8}]
+for cls in (mb.Body, hq.HQBody):
+    for sizes in CASES:
+        b, head = build(cls, **sizes)
+        check_joints(b)
+        arm = rig.add_rig(b)
+        meshes = [o for o in bpy.context.scene.collection.all_objects if o.type == "MESH"]
+        check_weights(arm, meshes)
+        check_bend(b, arm)
+        for label, fn in (("knee", lambda: rig.bend(arm, "shin.L", (0, 1, 0), 100)),
+                          ("elbow", lambda: rig.bend(arm, "forearm.L", (0, -1, 0), 100)),
+                          ("hip", lambda: rig.bend(arm, "thigh.L", (0, -1, 0), 90)),
+                          ("shoulder", lambda: rig.bend(arm, "upper_arm.L", (0, 0, 1), 110))):
+            r = stretch(b, arm, fn)
+            print(f"STRETCH {cls.__name__} {label} {sizes}: {r:.2f}")
+            assert r < 2.6, (label, r)
+        J = rig.joints(b)
+        assert abs(J["head"][1].z - (b.chin_z + b.head_h * 0.92)) < 1e-5
+        print("OK", cls.__name__, sizes)
+
+# ---- ボーン名の切り替えと IK ----
+b, head = build(mb.Body)
+arm = rig.add_rig(b, scheme="mmd", ik=True)
+for n in ("全ての親", "センター", "上半身", "上半身2", "下半身", "首", "頭", "左肩", "左腕", "左ひじ",
+          "左手首", "右親指０", "右人指１", "左小指３", "左足", "左ひざ", "左足首", "左つま先", "左足ＩＫ"):
+    assert n in arm.data.bones, n
+assert arm.data.bones["上半身"].parent.name == "センター"
+check_weights(arm, [b.obj, head.obj])
+ankle = arm.pose.bones["左足首"].head.copy()
+ik = arm.pose.bones["左足ＩＫ"]
+assert (ankle - ik.head).length < 2e-3, ("レストで IK がずれる", (ankle - ik.head).length)
+rig.rotate(arm, "center", (1, 0, 0), 0)
+ik.matrix = ik.matrix.Translation((0, -0.08, 0.20)) @ ik.matrix
+bpy.context.view_layer.update()
+assert (arm.pose.bones["左足首"].head - ik.head).length < 0.01, (arm.pose.bones["左足首"].head, ik.head)
+knee = arm.pose.bones["左ひざ"].head
+assert knee.y < -0.04, ("ひざは前へ曲がる", knee)
+rig.reset_pose(arm)
+before, _ = weights(b.obj)
+for scheme, expect in (("vrchat", ("Hips", "Spine", "Chest", "LeftUpperArm", "RightLittleDistal")),
+                       ("blender", ("hips", "upper_arm.L", "f_pinky.03.R")),
+                       ("mmd", ("下半身", "右ひじ"))):
+    rig.set_scheme(arm, scheme)
+    assert all(n in arm.data.bones for n in expect), (scheme, [x.name for x in arm.data.bones])
+    check_weights(arm, [b.obj, head.obj])
+    after, _ = weights(b.obj)
+    assert np.allclose(before, after), scheme
+    if scheme == "vrchat":
+        assert arm.data.bones["Hips"].parent is None and "Root" not in arm.data.bones
+print("OK scheme / IK")
+
+# ---- T / A ポーズ ----
+for cls in (mb.Body, hq.HQBody):
+    b, head = build(cls)
+    arm = rig.add_rig(b)
+    rest = posed(b.obj)
+    rig.set_arm_pose(arm, "T")
+    for s, x in rig.SIDES:
+        for stem in ("upper_arm", "forearm"):
+            pb = rig.bone(arm, f"{stem}.{s}")
+            d = (pb.tail - pb.head).normalized()
+            assert d.x * x > 0.999, (stem, s, d)
+        pb = rig.bone(arm, f"hand.{s}")
+        assert (pb.tail - pb.head).normalized().x * x > 0.97, ("手は水平", s)
+        pb = rig.bone(arm, f"hand.{s}")
+        n = (pb.matrix.to_3x3() @ pb.bone.matrix_local.to_3x3().inverted()) @ b.hand_frame(x)[2]
+        assert n.z < -0.98, ("手のひらは下", s, n)
+    rig.set_arm_pose(arm, "A")
+    assert np.abs(posed(b.obj) - rest).max() < 2e-3, "A ポーズはレストと同じ"
+    print("OK T/A", cls.__name__)
+
+# ---- 着せ替え ----
+import girl_maid
+
+for cls in (mb.Body, hq.HQBody):
+    b, head = build(cls)
+    arm = rig.add_rig(b)
+    mb.register_outfit("basic", hq.basic_outfit if cls is hq.HQBody else (
+        lambda body: mb.skin_layer(body, "Inner", mb.toon("In", (240, 240, 250)), 0.3, 1.1)))
+    col = rig.wear(arm, b, "basic")
+    check_weights(arm, list(col.objects))
+    col = rig.wear(arm, b, "maid")
+    check_weights(arm, list(col.objects))
+    skirt = bpy.data.objects["Skirt"]
+    rest = posed(skirt)
+    rig.bend(arm, "thigh.L", (0, -1, 0), 80)
+    move = np.linalg.norm(posed(skirt) - rest, axis=1)
+    assert move.max() > 0.03 and move[rest[:, 2] > 0.90 * b.k].max() < 0.01, "スカートが腿に従う"
+    rig.reset_pose(arm)
+    rig.bend(arm, "upper_arm.L", (0, 0, 1), 90)
+    assert np.linalg.norm(posed(skirt) - rest, axis=1).max() < 1e-3, "腕でスカートが動く"
+    print("OK outfit", cls.__name__)
+
+# ---- UI ----
+b, head = build(hq.HQBody)
+rig.register()
+bpy.context.view_layer.objects.active = b.obj
+assert bpy.ops.mmd.add_rig(scheme="vrchat", ik=True) == {"FINISHED"}
+arm = next(o for o in bpy.context.scene.objects if o.type == "ARMATURE")
+assert rig.body_of(b.obj).__class__ is hq.HQBody
+check_weights(arm, [b.obj, head.obj])
+assert bpy.ops.mmd.arm_pose(style="T") == {"FINISHED"}
+rig.unregister()
+print("ALL OK")
