@@ -355,8 +355,17 @@ def toon(name, color=(255, 255, 255), shadow=None, image=None, edge=0.12, soft=0
     out = N("ShaderNodeOutputMaterial")
     L(em.outputs[0], out.inputs["Surface"])
     m["base_rgb"] = list(color)
+    m["shadow_rgb"] = list(shadow)
     m.diffuse_color = (*lin(color), 1)
     return m
+
+
+def _shade(mat, suffix, depth=1.0):
+    """mat の影色を明部にした材質 (しわや毛の筋の描き込み用)。depth: 影色へ寄せる割合。"""
+    base = tuple(mat.get("base_rgb", (200, 200, 200)))
+    dark = tuple(mat.get("shadow_rgb", base))
+    col = tuple(int(a + (b - a) * depth) for a, b in zip(base, dark))
+    return toon(mat.name + suffix, col, tuple(int(v * 0.88) for v in dark))
 
 
 def outline_material(color=(92, 58, 92)):
@@ -1015,13 +1024,16 @@ def hair_cap(head, mat, off=0.012, front=0.80, side=0.42, back=0.16, name="HairC
 
 
 def strand(points, width, mat, center=None, thick=None, profile=None, n=36, segs=16,
-           name="Strand", twist=0.0, wave=0.0, waves=1.5, phase=0.0, depth_wave=0.0):
+           name="Strand", twist=0.0, wave=0.0, waves=1.5, phase=0.0, depth_wave=0.0,
+           roll=0.0, streak=True):
     """先細りの髪の房。断面は平たいレンズ形で、平らな面が center の外を向く。
 
-    points: 根元→毛先の制御点, width: 最大の半幅(m), thick: 半厚(省略時 width*0.34),
+    points: 根元→毛先の制御点, width: 最大の半幅(m), thick: 半厚(省略時 width*0.46),
     profile: 長さ方向の幅の割合の列, twist: 毛先側のねじれ(rad)。
     wave: 毛先へ向けて大きくなる左右のうねりの幅(m), waves: うねりの回数,
     phase: うねりの位相, depth_wave: 前後方向のうねりの幅(m)。
+    roll: 根元より先の断面を全体に回す角度(rad)。隣の房と向きを変えると板に見えにくい。
+    streak: 太めの房の表面に毛の流れの影線を描く。
     """
     path = catmull([Vector(p) for p in points], n)
     if wave or depth_wave:
@@ -1036,7 +1048,7 @@ def strand(points, width, mat, center=None, thick=None, profile=None, n=36, segs
             path[i] = p + lat * (wave * env * math.sin(a)) + front * (depth_wave * env * math.cos(a))
     profile = profile or [0.45, 0.85, 1.0, 0.92, 0.70, 0.38, 0.02]
     W = [max(0.0003, v) * width for v in catmull(profile, n)]
-    T = thick if thick is not None else width * 0.34
+    T = thick if thick is not None else width * 0.46
     Th = [max(0.00025, v) * T for v in catmull(profile, n)]
     center = Vector(center) if center is not None else path[0] - Vector((0, 0.1, 0))
     rings, prev = [], None
@@ -1051,16 +1063,26 @@ def strand(points, width, mat, center=None, thick=None, profile=None, n=36, segs
             out = -out
         prev = out
         side = t.cross(out).normalized()
-        a = twist * i / (n - 1)
+        u = i / (n - 1)
+        a = twist * u + roll * min(u / 0.35, 1.0)          # 根元は頭に沿わせる
         side, nrm = side * math.cos(a) + out * math.sin(a), out * math.cos(a) - side * math.sin(a)
         ring = []
         for k in range(segs):
             c, s = math.cos(TAU * k / segs), math.sin(TAU * k / segs)
             # 外側を丸く、内側を浅くした断面
-            ring.append(p + side * (W[i] * c) + nrm * (Th[i] * s * (1.0 if s > 0 else 0.45)
+            ring.append(p + side * (W[i] * c) + nrm * (Th[i] * s * (1.0 if s > 0 else 0.75)
                                                        - Th[i] * 0.55 * c * c))
         rings.append(ring)
-    return loft(name, rings, mat)
+    ob = loft(name, rings, mat)
+    if streak and width >= 0.012 and "base_rgb" in mat:
+        ob.data.materials.append(_shade(mat, "Streak", 0.6))
+        for i, poly in enumerate(ob.data.polygons[:(n - 1) * segs]):
+            row, k = divmod(i, segs)
+            u = row / (n - 1)
+            # 外側の面の片寄った位置に1本。中ほどから始めて毛先の手前で消す
+            if k == segs // 8 * 2 - 1 - segs // 16 and 0.32 < u < 0.90:
+                poly.material_index = 1
+    return ob
 
 
 # ====================================================================
@@ -1071,6 +1093,7 @@ def skin_layer(body, name, mat, z_bottom, z_top, off=0.0022, x_max=None):
 
     z_bottom〜z_top (基準高さ) の範囲を切り出す。体型がどう変わっても食い込まない。
     x_max: この |x| (基準単位) より外 (腕や手) を除く。省略時は脚の外側まで。
+    前腕と手は、体の近くに置いたポーズでも切り出さない。
     """
     k = body.k
     if x_max is None:
@@ -1084,8 +1107,13 @@ def skin_layer(body, name, mat, z_bottom, z_top, off=0.0022, x_max=None):
         geom = list(bm.verts) + list(bm.edges) + list(bm.faces)
         bmesh.ops.bisect_plane(bm, geom=geom, plane_co=(0, 0, z * k), plane_no=(0, 0, no),
                                clear_outer=True)
-    bmesh.ops.delete(bm, context="FACES",
-                     geom=[f for f in bm.faces if abs(f.calc_center_median().x) > x_max * k])
+    for sx in (-1, 1):                       # 切り口がまっすぐになるよう先に面を割る
+        geom = list(bm.verts) + list(bm.edges) + list(bm.faces)
+        bmesh.ops.bisect_plane(bm, geom=geom, plane_co=(sx * x_max * k, 0, 0), plane_no=(1, 0, 0))
+    arm = _forearm_test(body, (off + 0.005) * k)
+    doomed = [f for f in bm.faces
+              if abs(f.calc_center_median().x) > x_max * k or arm(f.calc_center_median())]
+    bmesh.ops.delete(bm, context="FACES", geom=doomed)
     me = bpy.data.meshes.new(name)
     bm.to_mesh(me)
     bm.free()
@@ -1097,6 +1125,29 @@ def skin_layer(body, name, mat, z_bottom, z_top, off=0.0022, x_max=None):
     ob = bpy.data.objects.new(name, me)
     bpy.context.scene.collection.objects.link(ob)
     return ob
+
+
+def _forearm_test(body, margin):
+    """点が前腕か手の表面 (余裕 margin) にあるかを返す関数。"""
+    k = body.k
+    capsules = []                                        # (始点, 終点, 半径)
+    for side in (-1, 1):
+        ts = (1.0, 1.25, 1.5, 1.75, 2.0)
+        for t0, t1 in zip(ts, ts[1:]):
+            r = max(body.arm_radius(t0), body.arm_radius(t1))
+            capsules.append((body.arm_point(side, t0)[0], body.arm_point(side, t1)[0], r))
+        wrist, d, _, _ = body.hand_frame(side)
+        capsules.append((wrist, wrist + d * (0.095 * k), 0.040 * k))
+
+    def test(p):
+        for a, b, r in capsules:
+            ab = b - a
+            t = min(max((p - a).dot(ab) / ab.length_squared, 0.0), 1.0)
+            if (p - a - ab * t).length < r + margin:
+                return True
+        return False
+
+    return test
 
 
 def frill(path, down, mat, length=0.03, waves=20, amp=0.008, normal=None, closed=False,
@@ -1185,6 +1236,7 @@ def bow(pos, size, mat, normal=(0, -1, 0), up=(0, 0, 1), tails=True, tail_len=1.
     up = Vector(up)
     up = (up - nr * up.dot(nr)).normalized()
     rt = up.cross(nr).normalized()
+    fold = _shade(mat, "Crease")
     out = []
     for s in (-1, 1):
         rings = []
@@ -1201,11 +1253,23 @@ def bow(pos, size, mat, normal=(0, -1, 0), up=(0, 0, 1), tails=True, tail_len=1.
             ring = []
             for k in range(24):
                 a = TAU * k / 24
-                crease = 1 - 0.55 * math.exp(-(math.sin(a) / 0.3) ** 2) * (1 - u) * (math.cos(a) == 0)
-                ring.append(c + up * (hh * math.sin(a)) * crease
-                            + nr * (tt * math.cos(a) * (1 - 0.6 * math.exp(-(math.sin(a) / 0.35) ** 2) * (1 - u))))
+                # しわの影の面が先細りになるように、隣の頂点を溝へ寄せる
+                near = {1: 2, 23: 22, 11: 10, 13: 14}.get(k)
+                if near is not None:
+                    a += TAU * (near - k) / 24 * min(1.0, u / 0.66)
+                # 結び目から扇状に伸びる2本のしわ (30度と-30度の位置をへこませる)
+                groove = math.exp(-((abs(math.sin(a)) - 0.5) / 0.16) ** 2)
+                pinch = 1 - 0.7 * groove * max(0.0, 1 - u / 0.75)
+                ring.append(c + up * (hh * math.sin(a)) + nr * (tt * math.cos(a) * pinch))
             rings.append(ring)
-        out.append(loft(name, rings, mat))
+        ob = loft(name, rings, mat)
+        ob.data.materials.append(fold)
+        for i, poly in enumerate(ob.data.polygons[:15 * 24]):
+            row, k = divmod(i, 24)
+            # 正面と背面の溝に影色。先へ行くほど細くなって消える
+            if k in (1, 10, 13, 22) and row < 10:
+                poly.material_index = 1
+        out.append(ob)
     if tails:
         for s in (-1, 1):
             out.append(ribbon([pos - nr * size * 0.02,
@@ -1346,7 +1410,8 @@ def check(objects=None):
     out = {}
     for o in objects or [o for o in bpy.context.scene.collection.all_objects if o.type == "MESH"]:
         mod = o.modifiers.get("Outline")
-        if mod:
+        shown = mod.show_viewport if mod else False
+        if shown:
             mod.show_viewport = False
             dg = bpy.context.evaluated_depsgraph_get()
         ev = o.evaluated_get(dg)
@@ -1356,7 +1421,7 @@ def check(objects=None):
         bad = sum(not e.is_manifold for e in bm.edges)
         bm.free()
         ev.to_mesh_clear()
-        if mod:
+        if shown:
             mod.show_viewport = True
         if bad:
             out[o.name] = bad

@@ -10,6 +10,7 @@ from mathutils import Vector
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import mmd_base as mb
+from girl_blue_gothic_common import bvh, push_out
 
 V = Vector
 TAU = math.tau
@@ -176,16 +177,37 @@ def back_hair(b, head, mats, zend=0.70, drift=0.0, spread=1.0, seed=0, wave=0.02
             sx = math.sin(math.radians(deg)) * spread
             back = 0.050 * abs(f) ** 1.5
             z_e = ze + 0.09 * abs(f) + rng.uniform(-0.07, 0.06)
+            # 房を1つおきに前後へずらし、断面の向きも変えて、横から板に見えないようにする
+            stagger = (-1) ** i * 0.014
             y3 = 0.108 + yoff - back + rng.uniform(-0.008, 0.008)
             pts = [S(0.94 - 0.03 * layer, deg, 0.010), S(0.66, deg, 0.022 - 0.008 * layer),
                    S(0.30, deg, 0.024 - 0.008 * layer),
                    b.p(sx * 0.135, y3, 1.160),
-                   b.p(sx * (0.160 + puff * 0.5) + drift * 0.15, y3 + 0.022 + puff, 1.020),
-                   b.p(sx * (0.200 + puff) + drift * 0.50, y3 + 0.030 + puff, 0.860),
-                   b.p(sx * 0.235 + drift + rng.uniform(-0.03, 0.03), y3 + 0.015, z_e)]
+                   b.p(sx * (0.160 + puff * 0.5) + drift * 0.15, y3 + 0.022 + puff + stagger, 1.020),
+                   b.p(sx * (0.200 + puff) + drift * 0.50, y3 + 0.030 + puff - stagger, 0.860),
+                   b.p(sx * 0.235 + drift + rng.uniform(-0.03, 0.03), y3 + 0.015 + 2 * stagger, z_e)]
             mb.strand(pts, (w + rng.uniform(-0.006, 0.006)) * b.hk, mats[(i + layer) % len(mats)],
                       center=c, thick=0.011, profile=LOCK, n=56, wave=wave, waves=1.9,
-                      phase=i * 0.55 + layer, depth_wave=wave * 0.7, name="Back")
+                      phase=i * 0.55 + layer, depth_wave=wave * 0.7,
+                      roll=0.55 * math.sin(i * 2.4 + layer), name="Back")
+
+
+def clear_skirt(b, hair, outfit):
+    """後ろ髪の毛先がスカートを突き抜けないよう外へ押し出す。服を着せた後に呼ぶ。"""
+    skirt = [o for o in bpy.data.collections["Outfit_" + outfit].objects
+             if o.name.split(".")[0] == "Skirt"]
+    strands = [o for o in hair.objects if o.name.split(".")[0] in ("Back", "Wind")]
+    push_out(strands, skirt, margin=0.008, z_max=0.93 * b.k)
+    # 裾より下まで伸びる毛先は、裾の後ろ側より奥に置く (脚の間から覗かないように)
+    tree = bvh(skirt)
+    hem = min((o.matrix_world @ v.co).z for o in skirt for v in o.data.vertices) + 0.012
+    for ob in strands:
+        for v in ob.data.vertices:
+            if v.co.z < hem:
+                hit = tree.ray_cast(V((v.co.x, 1.0, hem)), V((0, -1, 0)))[0]
+                if hit is not None and v.co.y < hit.y + 0.008:
+                    v.co.y = hit.y + 0.008
+        ob.data.update()
 
 
 def side_locks(b, head, mat, ends=(1.02, 1.02), thin=None):

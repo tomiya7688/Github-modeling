@@ -228,6 +228,7 @@ def build():
     with mb.group("Acc"):
         ornaments(b, head, materials())
     mb.wear(b, "white")
+    gc.clear_skirt(b, col, "white")
     mb.outline_all()
     return b, head
 

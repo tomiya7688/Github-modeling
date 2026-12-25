@@ -205,8 +205,8 @@ def face_texture(name, st, skin):
         c.stroke(brow[:3], [0.004, 0.006, 0.002], tuple(int(v * 0.8) for v in st.brow), 0.5)
         # 頬
         if st.blush:
-            bx, bz = side * (st.eye_dx + 0.050), st.eye_z - 0.168 * k
-            c.soft(bx, bz, 0.115, 0.044, (255, 122, 130), 0.42 * st.blush)
+            bx, bz = side * (st.eye_dx + 0.028), st.eye_z - 0.168 * k
+            c.soft(bx, bz, 0.090, 0.042, (255, 122, 130), 0.42 * st.blush)
             for j in (-1, 0, 1):
                 x = bx + j * 0.026
                 c.stroke([(x - 0.006, bz - 0.014), (x + 0.008, bz + 0.012)], [0.0032, 0.0032],

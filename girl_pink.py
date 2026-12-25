@@ -258,6 +258,7 @@ def build():
     with mb.group("Acc"):
         phone(b)
     mb.wear(b, "pink")
+    gc.clear_skirt(b, col, "pink")
     mb.outline_all()
     return b, head
 

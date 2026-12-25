@@ -241,7 +241,8 @@ def hairdo(b, head, hair, hair2, hair3):
                    b.p(sx * 0.290 + flow + 0.03 * math.sin(i * 2.6), 0.215 - 0.08 * abs(f), zend)],
                   (0.034 + 0.014 * (i % 2)) * hk, (hair, hair2, hair3, hair2)[i % 4], center=c,
                   thick=0.013, profile=[0.45, 0.85, 1.0, 0.98, 0.85, 0.55, 0.02], n=72,
-                  wave=0.034, waves=2.0, phase=i * 0.95, depth_wave=0.016)
+                  wave=0.034, waves=2.0, phase=i * 0.95, depth_wave=0.016,
+                  roll=0.50 * math.sin(i * 2.4))
     for s in (-1, 1):                                  # 宙になびく細い毛束
         for j, (z, x, y) in enumerate(((0.90, 0.30, 0.06), (0.56, 0.34, 0.10))):
             mb.strand([S(0.62, s * (92 + 14 * j), 0.018), S(0.20, s * (96 + 14 * j), 0.028),
