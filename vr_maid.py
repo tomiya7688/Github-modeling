@@ -238,7 +238,7 @@ def paint_hair(a):
 # ---------------------------------------------------------------- マテリアル
 def toon(name, img=None, color=None, tint=(1, 1, 1), alpha="CLIP", shadow=(0.70, 0.56, 0.74),
          ao=0.0, rim=0.0, hair_z=None, outline=False, gloss=0.0, cull=False,
-         lit_range=(0.0, 0.45), sock=None):
+         lit_range=(0.0, 0.45), sock=None, neck=None):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
@@ -338,6 +338,12 @@ def toon(name, img=None, color=None, tint=(1, 1, 1), alpha="CLIP", shadow=(0.70,
             L(geo.outputs["Normal"], d2.inputs[0])
             d2.inputs[1].default_value = h
             col = mix(math_("MULTIPLY", smooth(d2.outputs["Value"], 0.93, 0.97), gloss), col, (1.0, 1.0, 1.0))
+    if neck is not None and not outline:
+        # あご下の影: 顔と首の境目を出す
+        at = N("ShaderNodeAttribute")
+        at.attribute_name = "rest_z"
+        f = smooth(at.outputs["Fac"], neck - 0.034, neck - 0.012)
+        col = mix(f, col, mix(1.0, col, lin((236, 188, 190)), "MULTIPLY"))
     if outline and sock is not None:
         at = N("ShaderNodeAttribute")
         at.attribute_name = "rest_z"
@@ -368,6 +374,183 @@ def toon(name, img=None, color=None, tint=(1, 1, 1), alpha="CLIP", shadow=(0.70,
     o = N("ShaderNodeOutputMaterial")
     L(ms.outputs[0], o.inputs["Surface"])
     return m
+
+
+def chin_z(face):
+    """顔の肌のいちばん下 (あご先) の高さ。"""
+    idx = {i for i, m in enumerate(face.data.materials) if "Face_00" in m.name or "Face_00_SKIN" in m.name}
+    return min(face.data.vertices[v].co.z for p in face.data.polygons if p.material_index in idx
+               for v in p.vertices if abs(face.data.vertices[v].co.x) < 0.012)
+
+
+def shape_jaw(face):
+    """顔の輪郭を片側 2 回折れにする: こめかみ→(口の高さで折れ)→あご先へ直線→あご先。"""
+    me = face.data
+    keys = me.shape_keys.key_blocks
+    base = [k.co.copy() for k in keys[0].data]
+    skin = {v for p in me.polygons if "Face_00_SKIN" in me.materials[p.material_index].name for v in p.vertices}
+    z0 = chin_z(face)
+    zs = np.arange(0.0, 0.1001, 0.008)
+    now = [max((abs(base[i].x) for i in skin if abs(base[i].z - z0 - z) < 0.006), default=0.015) for z in zs]
+    # (あご先からの高さ, 半幅)。折れ目はこの点の並び
+    want_z = [0.0, 0.004, 0.032, 0.040, 0.066, 0.092, 0.101]
+    want_w = [0.012, 0.019, 0.068, 0.078, 0.096, float(np.interp(0.092, zs, now)), float(now[-1])]
+    for i in range(len(base)):
+        co = base[i]
+        h = co.z - z0
+        if not -0.004 < h < 0.092:
+            continue
+        w = float(np.interp(h, zs, now))
+        t = min(max((abs(co.x) / w - 0.30) / 0.65, 0.0), 1.0)
+        t = t * t * (3 - 2 * t)
+        ratio = float(np.interp(h, want_z, want_w)) / w
+        dx = co.x * (ratio - 1) * t
+        for k in keys:
+            k.data[i].co.x += dx
+    for i, v in enumerate(me.vertices):
+        v.co = keys[0].data[i].co
+
+
+def add_jawline(face, thickness, arm=None):
+    """口より下のあごと頬の輪郭線。顔の複製から下側の肌だけ残して外へ押し出し、裏面だけ描く。
+    顔本体に Solidify を掛けると厚み 0 の面が重なって目の周りが壊れるので、別オブジェクトにする。"""
+    z0 = chin_z(face)
+    idx = {i for i, m in enumerate(face.data.materials) if "Face_00_SKIN" in m.name}
+    ob = face.copy()
+    ob.data = face.data.copy()
+    ob.name = "Jawline"
+    bpy.context.scene.collection.objects.link(ob)
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    bmesh.ops.delete(bm, context="FACES", geom=[f for f in bm.faces if f.material_index not in idx
+                                               or f.calc_center_median().z > z0 + 0.036])
+    bmesh.ops.delete(bm, context="VERTS", geom=[v for v in bm.verts if not v.link_faces])
+    bm.to_mesh(ob.data)
+    bm.free()
+    me = ob.data
+    push = [v.normal * thickness for v in me.vertices]
+    for k in me.shape_keys.key_blocks:
+        for i, d in enumerate(push):
+            k.data[i].co += d
+    me.flip_normals()
+    line = toon("jawline", color=lin((168, 104, 104)), outline=True)
+    me.materials.clear()
+    me.materials.append(line)
+    for p in me.polygons:
+        p.material_index = 0
+    return ob
+
+
+def shape_mouth(face):
+    """口を小さくし、口からあご先までを詰める (全シェイプキーに同じ変形)。"""
+    me = face.data
+    keys = me.shape_keys.key_blocks
+    base = [k.co.copy() for k in keys[0].data]
+    mouth = {v for p in me.polygons if "Mouth" in me.materials[p.material_index].name for v in p.vertices}
+    mz = float(np.median([base[i].z for i in mouth]))
+    front = max(base[i].y for i in range(len(base)) if abs(base[i].x) < 0.01 and abs(base[i].z - mz) < 0.006)
+    z0 = chin_z(face)
+    for i, co in enumerate(base):
+        r2 = (co.x / 0.030) ** 2 + ((co.z - mz) / 0.018) ** 2
+        near = math.exp(-r2 * r2) * min(max((co.y - front + 0.045) / 0.02, 0.0), 1.0)
+        dx = -co.x * 0.30 * near
+        t = min(max((mz - co.z) / (mz - z0), 0.0), 1.0) if z0 - 0.004 < co.z < mz else 0.0
+        dz = (mz - co.z) * 0.14 * t
+        for k in keys:
+            k.data[i].co.x += dx
+            k.data[i].co.z += dz
+    for i, v in enumerate(me.vertices):
+        v.co = keys[0].data[i].co
+
+
+LASH_TEX = {}
+
+
+def add_lashes(face):
+    """上まぶたの縁に沿って、先の細いまつ毛の房を立てる。表情キーは根元の頂点の動きを写す。"""
+    me = face.data
+    keys = me.shape_keys.key_blocks
+    base = [k.co.copy() for k in keys[0].data]
+    # まつ毛と目の線の「絵が描かれている場所」を面上で拾う (頂点だけだと二重の線に根元が付く)
+    uv = me.uv_layers.active.data
+    pts = []   # (位置, 近い頂点)
+    grid = [(i / 8, j / 8) for i in range(9) for j in range(9 - i)]
+    me.calc_loop_triangles()
+    cache = {}
+    for tri in me.loop_triangles:
+        img = LASH_TEX.get(tri.material_index)
+        if img is None:
+            continue
+        if tri.material_index not in cache:
+            cache[tri.material_index] = get_px(img)[..., 3]
+        al = cache[tri.material_index]
+        h, w = al.shape
+        for u_, v_ in grid:
+            bc = (1 - u_ - v_, u_, v_)
+            tc = [sum(uv[l].uv[k] * c for l, c in zip(tri.loops, bc)) for k in (0, 1)]
+            if al[int((1 - tc[1] % 1) * (h - 1)), int(tc[0] % 1 * (w - 1))] < 0.6:
+                continue
+            p = sum((base[i] * c for i, c in zip(tri.vertices, bc)), Vector())
+            pts.append((p, tri.vertices[max(range(3), key=lambda n: bc[n])]))
+    iris = {v for p in me.polygons if "EyeIris" in me.materials[p.material_index].name for v in p.vertices}
+    xmax = max(abs(base[i].x) for i in iris) + 0.006   # これより外の線は髪の下なので房を付けない
+    verts, faces, roots = [], [], []
+    for s_ in (1, -1):
+        zc = sum(base[i].z for i in iris) / len(iris)
+        q = [(p, r) for p, r in pts if p.x * s_ > 0 and abs(p.x) < xmax and p.z > zc]
+        x0, x1 = min(abs(p.x) for p, _ in q), max(abs(p.x) for p, _ in q)
+
+        def lid(t):
+            x = x0 + (x1 - x0) * t
+            near = sorted((e for e in q if abs(abs(e[0].x) - x) < 0.0018), key=lambda e: e[0].z)
+            if not near:
+                return None
+            groups = [[near[0]]]
+            for e in near[1:]:
+                if e[0].z - groups[-1][-1][0].z > 0.0012:
+                    groups.append([])
+                groups[-1].append(e)
+            return max(groups, key=len)[-1]   # いちばん太い線 (まつ毛) の上端
+
+        # (まぶた上の位置 0=目頭 1=目尻, 長さ, 根元の幅)
+        for t, ln, wd in ((0.42, 0.0045, 0.0022), (0.55, 0.0060, 0.0028), (0.67, 0.0075, 0.0034),
+                          (0.78, 0.0092, 0.0040), (0.88, 0.0105, 0.0046), (0.96, 0.0100, 0.0042)):
+            r = lid(t)
+            if r is None:
+                continue
+            p, r = r
+            p = p + Vector((0, 0.0012, -0.0008))
+            tip_dir = Vector((s_ * (0.25 + 0.85 * t), 0.30, 1.0 - 0.35 * t)).normalized()
+            side = Vector((s_ * 1.0, 0, -0.15)).normalized() * wd * 0.5
+            n0 = len(verts)
+            mid = p + tip_dir * ln * 0.55
+            tip = p + tip_dir * ln + Vector((s_ * ln * 0.30, 0, -ln * 0.05))
+            verts += [p - side, p + side, mid + side * 0.45, mid - side * 0.45, tip]
+            faces += [(n0, n0 + 1, n0 + 2, n0 + 3), (n0 + 3, n0 + 2, n0 + 4)]
+            roots += [r] * 5
+    lm = bpy.data.meshes.new("Lashes")
+    lm.from_pydata([tuple(v) for v in verts], [], faces)
+    ob = bpy.data.objects.new("Lashes", lm)
+    bpy.context.scene.collection.objects.link(ob)
+    ob.matrix_world = face.matrix_world.copy()
+    lm.materials.append(toon("lashes", color=lin((74, 38, 82)), shadow=(1, 1, 1)))
+    for n, k in enumerate(keys):
+        sk = ob.shape_key_add(name=k.name, from_mix=False)
+        if n:
+            for i, r in enumerate(roots):
+                sk.data[i].co = verts[i] + (k.data[r].co - base[r])
+            sk.value = k.value
+    for g in face.vertex_groups:
+        nv = ob.vertex_groups.new(name=g.name)
+        for i, r in enumerate(roots):
+            for ge in me.vertices[r].groups:
+                if ge.group == g.index:
+                    nv.add([i], ge.weight, "REPLACE")
+    ob.parent = face.parent
+    for m in face.modifiers:
+        if m.type == "ARMATURE":
+            ob.modifiers.new("arm", "ARMATURE").object = m.object
+    return ob
 
 
 def add_outline(obj, thickness, only=None):
@@ -711,7 +894,7 @@ def build():
             if "Tops" in n:
                 nm = toon(n, one, shadow=(0.66, 0.52, 0.76), rim=0.1)
             elif "Body_00_SKIN" in n:
-                nm = toon(n, skin, shadow=(0.82, 0.55, 0.55), lit_range=(-0.05, 0.4), sock=SOCK_Z)
+                nm = toon(n, skin, shadow=(0.82, 0.55, 0.55), lit_range=(-0.05, 0.4), sock=SOCK_Z, neck=chin_z(face))
             elif "Shoes" in n:
                 nm = toon(n, shoe, gloss=0.5)
             elif "HairBack" in n:
@@ -798,6 +981,12 @@ def build():
     dress(arm, body, hair, off, head)
 
     add_outline(body, 0.00105)
+    shape_mouth(face)
+    shape_jaw(face)
+    add_jawline(face, 0.0009)
+    LASH_TEX.update({i: tex_of(m) for i, m in enumerate(face.data.materials)
+                     if "Eyeline" in m.name or "Eyelash" in m.name})
+    add_lashes(face)
     add_outline(hair, 0.0009)
     add_outline(back_hair, 0.0009)
 
@@ -843,9 +1032,10 @@ def sculpt_legs(body):
             cx.append((min(c.x for c in q) + max(c.x for c in q)) / 2)
             cy.append((min(c.y for c in q) + max(c.y for c in q)) / 2)
         centers[s_] = (cx, cy)
+    # 腿から膝へはなだらかに細くする (膝の上をくびれさせない)
     prof_z = [0.15, 0.21, 0.30, 0.43, 0.49, 0.545, 0.59, 0.65, 0.74, 0.84, 0.93]
-    wide = [1.0, 0.93, 0.98, 1.08, 1.07, 0.98, 0.99, 1.05, 1.17, 1.17, 1.0]
-    deep = [1.0, 0.95, 1.0, 1.08, 1.07, 0.99, 1.00, 1.04, 1.13, 1.12, 1.0]
+    wide = [1.0, 0.95, 1.01, 1.13, 1.14, 1.15, 1.18, 1.22, 1.24, 1.19, 1.0]
+    deep = [1.0, 0.97, 1.02, 1.11, 1.11, 1.11, 1.13, 1.16, 1.18, 1.13, 1.0]
     gauss = lambda z, m, w: math.exp(-((z - m) / w) ** 2)
     for v in me.vertices:
         z = v.co.z
