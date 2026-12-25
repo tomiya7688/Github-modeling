@@ -1,0 +1,11 @@
+# 参考画像・依頼者の素材・生成物の一時ファイル
+refs/
+refs_research/
+assets_cc0/
+*ghost*
+*Ghost*
+output/*.png
+output/*.blend
+__pycache__/
+*.blend1
+*.zip
