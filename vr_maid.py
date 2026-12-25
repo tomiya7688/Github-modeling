@@ -393,10 +393,13 @@ def shape_jaw(face):
     zs = np.arange(0.0, 0.1001, 0.008)
     now = [max((abs(base[i].x) for i in skin if abs(base[i].z - z0 - z) < 0.006), default=0.015) for z in zs]
     # (あご先からの高さ, 半幅)。折れ目はこの点の並び
-    # 折れ目は残し、角を少し丸めて、折れと折れの間は外へふくらませる
-    want_z = [0.0, 0.004, 0.012, 0.022, 0.032, 0.040, 0.052, 0.066, 0.092, 0.101]
-    want_w = [0.012, 0.024, 0.044, 0.066, 0.080, 0.089, 0.101, 0.106,
+    # 角で折らない。あご先は丸く幅を持たせ、頬の下がふくらんだまま口の高さへ曲がっていく
+    want_z = [-0.004, 0.0, 0.003, 0.008, 0.016, 0.026, 0.038, 0.052, 0.070, 0.092, 0.101]
+    want_w = [0.010, 0.015, 0.023, 0.033, 0.049, 0.064, 0.078, 0.090, 0.101,
               float(np.interp(0.092, zs, now)), float(now[-1])]
+    fine = np.arange(-0.012, 0.112, 0.001)
+    k_ = np.exp(-0.5 * (np.arange(-6, 7) / 2.5) ** 2)
+    curve = np.convolve(np.pad(np.interp(fine, want_z, want_w), 6, mode="edge"), k_ / k_.sum(), mode="valid")
     for i in range(len(base)):
         co = base[i]
         h = co.z - z0
@@ -405,19 +408,30 @@ def shape_jaw(face):
         w = float(np.interp(h, zs, now))
         t = min(max((abs(co.x) / w - 0.22) / 0.70, 0.0), 1.0)
         t = t * t * (3 - 2 * t)
-        ratio = float(np.interp(h, want_z, want_w)) / w
+        ratio = float(np.interp(h, fine, curve)) / w
         dx = co.x * (ratio - 1) * t
         for k in keys:
             k.data[i].co.x += dx
     # 頬を前にもふっくら (斜めから見た張り)
     for i in range(len(base)):
         co = base[i]
-        r2 = ((abs(co.x) - 0.046) / 0.024) ** 2 + ((co.z - z0 - 0.042) / 0.022) ** 2
+        r2 = ((abs(co.x) - 0.040) / 0.022) ** 2 + ((co.z - z0 - 0.048) / 0.022) ** 2
         if r2 < 4 and co.y > 0:
             for k in keys:
-                k.data[i].co.y += 0.0075 * math.exp(-r2)
+                k.data[i].co.y += 0.0040 * math.exp(-r2)
     for i, v in enumerate(me.vertices):
         v.co = keys[0].data[i].co
+
+
+def open_side_hair(hair, face):
+    """目より下の横髪を外へ逃がし、頬の丸みが隠れないようにする。"""
+    z0 = chin_z(face)
+    for v in hair.data.vertices:
+        co = v.co
+        if co.y <= 0.0 or not 0.035 < abs(co.x) < 0.13 or co.z > z0 + 0.085:
+            continue
+        t = min((z0 + 0.085 - co.z) / 0.045, 1.0)
+        co.x += math.copysign(0.022 * t * t * (3 - 2 * t), co.x)
 
 
 def add_jawline(face, thickness, arm=None):
@@ -992,6 +1006,7 @@ def build():
     add_outline(body, 0.00105)
     shape_mouth(face)
     shape_jaw(face)
+    open_side_hair(hair, face)
     add_jawline(face, 0.0009)
     LASH_TEX.update({i: tex_of(m) for i, m in enumerate(face.data.materials)
                      if "Eyeline" in m.name or "Eyelash" in m.name})
