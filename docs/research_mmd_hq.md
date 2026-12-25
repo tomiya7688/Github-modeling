@@ -117,6 +117,42 @@
   - 出典: https://trungduyng.substack.com/p/tutorial-blender-anime-foliage-pipeline (森の例)
 - 「板に見えない」工夫 (束の分割、根元の影、先端の細化) の具体的な手順は 未確認。
 
+## 6-5. blender_mmd_tools ソースから抽出した日本語⇔英語対応 (3 回目の調査)
+取得元: https://raw.githubusercontent.com/MMD-Blender/blender_mmd_tools/main/mmd_tools/translations.py , .../mmd_tools/core/bone.py , .../mmd_tools/core/morph.py , .../mmd_tools/core/model.py
+注: translations.py の対応は「部分文字列の置換」であり、完全なボーン名の辞書ではない。抽出は WebFetch の要約経由 (原文の全行確認は未実施)。
+
+| 日本語 | 英語 | 種別 | 出典ファイル |
+|---|---|---|---|
+| 全ての親 | ParentNode (model.py では Root) | ボーン | translations.py / model.py |
+| 操作中心 | ControlNode | ボーン | translations.py |
+| センター | Center | ボーン | translations.py |
+| 上半身 | UpperBody | ボーン | translations.py |
+| 下半身 | LowerBody | ボーン | translations.py |
+| 首 | Neck | ボーン | translations.py |
+| 頭 | Head | ボーン | translations.py |
+| 顔 | Face | ボーン | translations.py |
+| 両目 / 目 | Eyes / Eye | ボーン | translations.py |
+| 腰 | Waist | ボーン | translations.py |
+| 肩 | Shoulder | ボーン | translations.py |
+| 鎖骨 | Clavicle | ボーン | translations.py |
+| 腕 / うで | Arm | ボーン | translations.py |
+| ひじ / 肘 | Elbow | ボーン | translations.py |
+| 手首 | Wrist | ボーン | translations.py |
+| 手 | Hand | ボーン | translations.py |
+| 親指 / 人指 / 中指 / 薬指 / 小指 | Thumb / IndexFinger / MiddleFinger / RingFinger / LittleFinger | ボーン | translations.py |
+| 足 | Leg | ボーン | translations.py |
+| ひざ | Knee | ボーン | translations.py |
+| 足首 | Ankle | ボーン | translations.py |
+| つま | Toe | ボーン | translations.py |
+| 左肩 / 左腕 / 左ひじ / 左手首 (右も同様) | (英訳なし。日本語名で照合) | ボーン | core/bone.py |
+| 左腕捩 / 左手捩 / 左肩P / 左ダミー (右も同様) | (英訳なし) | 準標準ボーン | core/bone.py |
+| 表情 | Facial | 表示枠 | model.py |
+| 眉 / 舌 / 涙 / 泣き / 照れ / 怒 / 汗 など | Eyebrow / Tongue / Tears / Cry / Blush / Anger / Sweat など | モーフ関連の語 (断片) | translations.py |
+| (カテゴリ) | MOUTH / EYEBROW / EYE | モーフ分類 | core/morph.py |
+
+- 取れなかった項目 (未確認): 上半身2, 左足ＩＫ / 右足ＩＫ, 足ＩＫ, 左足, 左ひざ, 左足首, グルーブ, 足D、表情モーフの個別名 (まばたき, あ い う え お, 笑い, 怒り, ウィンク など)。
+- 表情モーフの個別名は mmd_tools のソースには無く、ボーン名も英訳を持たない。標準名の完全一覧は引き続き 未確認。
+
 ## 7. 未確認・今後の調査候補
 
 - MMD 標準モーフ名・標準ボーン名の完全な一覧 (まめピカ「標準ボーンの全設定」、PMX Editor で確認)
