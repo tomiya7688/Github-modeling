@@ -153,6 +153,25 @@
 - 取れなかった項目 (未確認): 上半身2, 左足ＩＫ / 右足ＩＫ, 足ＩＫ, 左足, 左ひざ, 左足首, グルーブ, 足D、表情モーフの個別名 (まばたき, あ い う え お, 笑い, 怒り, ウィンク など)。
 - 表情モーフの個別名は mmd_tools のソースには無く、ボーン名も英訳を持たない。標準名の完全一覧は引き続き 未確認。
 
+## 6-6. 表情モーフの個別名 (4 回目の調査)
+
+| 日本語 (MMD) | 英語 / 対応 | 出典 |
+|---|---|---|
+| まばたき | blink 系 (BLINK_L / BLINK_R が VRM 側の名前) | 検索抜粋: https://booth.pm/en/items/3696116 (「まばたき」「あ」〜「お」を表情選択に使う記述) / https://www.animaze.us/manual/vrmavatar/vrmanimations (VRM の BLINK_L, BLINK_R, A, E, I, O, U 等) |
+| あ い う え お | A / I / U / E / O (VRM の母音表情) | 同上 (Booth / Animaze) |
+| ウィンク / ウィンク右 | blink_L / blink_R 相当 (英訳は未確認) | 検索抜粋: https://docs.warudo.app/docs/tutorials/3d-primer (Warudo 文書の MMD モーフ名一覧) |
+| 笑い / にこり / 怒り / 困る / 真面目 | JOY / ANGRY / SORROW 相当 (英訳は未確認。ARKit の直接対応は無し) | 検索抜粋: 同上 (Warudo)。VRM 側の名前は https://www.animaze.us/manual/vrmavatar/vrmanimations |
+| 口角上げ | (英訳未確認) | 検索抜粋: 同上 (Warudo) |
+
+- MMD と VRM / ARKit の完全な対応表は見つからず 未確認。VRM 標準表情は NEUTRAL, JOY, FUN, ANGRY, SORROW, SURPRISED, BLINK_L, BLINK_R, A, E, O, U, I (出典: Animaze マニュアル)。
+- 対応ツール (ソース確認は未実施。README の要約のみ):
+  - VRC ARKit BlendShape Generator (limit7412, MIT, Unity): MMD のシェイプキーから ARKit (PerfectSync) 用キーを非破壊生成。マッピング設定あり。 出典: https://booth.pm/en/items/7937591
+  - MMD BlendShape 双方向翻訳器 (Unity, MIT): 日本語 / MMD 英語 / VRChat 名を相互変換。 出典: https://booth.pm/ja/items/8339916
+  - Copy to MMD Visemes (ShyWolf42): 英語の母音キーを MMD の日本語名へ対応付け。 出典: https://github.com/ShyWolf42/Copy-to-MMD-Visemes
+  - elijah-atkins/ARKitBlendshapeHelper: 名前は見えたが中身は未確認。 出典: https://github.com/elijah-atkins/ARKitBlendshapeHelper
+- 注意: Warudo 文書 (https://boggy-venom-2c5.notion.site/MMD-Warudo-335ef6b6bf728075be0af5d11a93eaad) は取得時に本文が空で、上の名前は検索抜粋 (モーフ一覧の断片) に基づく。原文は未確認。
+- カテゴリ (目 / 口 / 眉 / その他) の公的な分類表は 未確認。scrapbox の blend_shape 記事には無し (https://scrapbox.io/motoso/blend_shape)。
+
 ## 7. 未確認・今後の調査候補
 
 - MMD 標準モーフ名・標準ボーン名の完全な一覧 (まめピカ「標準ボーンの全設定」、PMX Editor で確認)
