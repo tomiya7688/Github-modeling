@@ -148,3 +148,4 @@ description: このプロジェクトで Blender のモデルやスクリプト�
 - 読み込み: 拡張子を .glb にして import_scene.gltf。VRM0 は Blender では +Y が正面。透過は cycles.transparent_max_bounces=32。
 - 約150本の骨と42個の表情キーが入っている。
 - CC0 は埋め込みメタと取得元の説明で確認。公式ページは 403 で未確認 (https://vroid.pixiv.help/hc/en-us/articles/4402614652569)。確認が取れるまで公開リポジトリに入れるのはスクリプトと画像以外の素体由来ファイルなし。素体と派生 .blend は入れない。
+- 軽量化は Decimate より mb.loft の格子を間引くほうが形が崩れない。厚みを外すと白地に白のフリルは輪郭線が出ず消える。
