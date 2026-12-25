@@ -382,6 +382,9 @@ def soft_ellipse(X, T, cx, ct, rx, rt, soft=1.0):
     return np.clip((1 - d) / soft + 0.5, 0, 1)
 
 
+UNDER_UV = (0.985, 0.02)
+
+
 def face_texture(res=1024):
     X, T = grid_xy(res, (-TEX_W / 2, TEX_W / 2), (0, 1))
     img = np.ones((res, res, 4))
@@ -389,7 +392,7 @@ def face_texture(res=1024):
     blend(img, soft_ellipse(X, T, 0, 0.34, 0.30, 0.34, 1.6), (1.0, 0.915, 0.86), 0.75)
     ecx, et = M["eye_cx"], M["eye_t"]
     mt = M["mouth_t"]
-    mw = 0.078
+    mw = 0.060
     for s in (-1, 1):
         blend(img, soft_ellipse(X, T, s * 0.205, 0.27, 0.10, 0.055, 1.6) * np.clip((0.30 - np.abs(X)) / 0.07, 0, 1),
               (0.98, 0.66, 0.62), 0.28)
@@ -407,10 +410,11 @@ def face_texture(res=1024):
     u = X / mw
     curve = mt + 0.006 * u * u - 0.003
     line = np.clip(1.6 - np.abs(T - curve) / 0.0028, 0, 1) * np.clip((1 - np.abs(u)) * 4, 0, 1)
-    blend(img, soft_ellipse(X, T, 0, mt - 0.017, 0.048, 0.016, 1.5), (0.95, 0.62, 0.60), 0.4)
+    blend(img, soft_ellipse(X, T, 0, mt - 0.017, 0.038, 0.015, 1.5), (0.95, 0.62, 0.60), 0.4)
     blend(img, line, (0.62, 0.27, 0.25), 0.95)
     blend(img, soft_ellipse(X, T, 0, mt - 0.012, 0.012, 0.005, 1.0), (1.0, 0.93, 0.9), 0.55)
     blend(img, np.clip((0.04 - T) / 0.05, 0, 1), (0.93, 0.72, 0.66), 0.35)
+    img[(X > 0.40) & (T < 0.06), :3] = SKIN * (0.975, 0.89, 0.885)  # あご裏の影色 (UNDER_UV)
     return image("tex_face", img)
 
 
@@ -470,6 +474,51 @@ def hilite_texture(res=256):
 
 
 # ---------------------------------------------------------------- 頭
+def jaw_profile():
+    """正面の輪郭 (高さ t, 半幅)。折れは口の高さとあご先の 2 回で、間の区間は外へ軽くふくらむ"""
+    t = np.linspace(0.0, 0.37, 371)
+    w = np.interp(t, [0.0, 0.010, 0.135, 0.37], [0.006, 0.036, 0.272, 0.338])
+    for lo, hi, bulge in ((0.010, 0.135, 0.014), (0.135, 0.37, 0.016)):
+        u = np.clip((t - lo) / (hi - lo), 0, 1)
+        w += bulge * 4 * u * (1 - u)
+    # 角は少しだけ丸める (両端はそのまま)
+    soft = np.convolve(np.pad(w, 9, mode="reflect", reflect_type="odd"), np.ones(19) / 19, mode="valid")
+    return t, soft
+
+
+JAW_T, JAW_W = jaw_profile()
+
+
+def shape_jaw(bm, hh):
+    """下半分の外側を横に寄せ、正面の投影が JAW の折れ線になるようにする"""
+    def rel(v):
+        return v.co.x / hh, (v.co.z - chin_u()) / hh
+
+    # 今の輪郭の半幅は、辺と水平面の交点から取る (頂点の区間最大だと段になる)
+    e = np.array([[*rel(a), *rel(b)] for a, b in (ed.verts for ed in bm.edges)])
+    x0, t0, x1, t1 = e.T
+    zs = np.arange(0.0, 0.4601, 0.0025)
+    now = []
+    for z in zs:
+        m = (t0 - z) * (t1 - z) <= 0
+        q = np.clip((z - t0[m]) / np.where(t1[m] == t0[m], 1, t1[m] - t0[m]), 0, 1)
+        now.append(np.abs(x0[m] + (x1[m] - x0[m]) * q).max(initial=0.012))
+    top = float(np.interp(0.45, zs, now))
+    want = np.interp(zs, np.append(JAW_T, 0.45), np.append(JAW_W, top))
+    for v in bm.verts:
+        x, t = rel(v)
+        if not -0.01 < t < 0.45:
+            continue
+        w = float(np.interp(t, zs, now))
+        k = min(max((abs(x) / w - 0.20) / 0.75, 0.0), 1.0)
+        v.co.x *= 1 + (float(np.interp(t, zs, want)) / w - 1) * k * k * (3 - 2 * k)
+    # 頬の肉: 斜めから見て前にも張るように、口の少し上の外寄りを前へ出す
+    for v in bm.verts:
+        x, t = rel(v)
+        if -v.co.y > M["head_axis_f"] * P.H() + 0.1 * hh:
+            v.co.y -= 0.018 * hh * math.exp(-((abs(x) - 0.19) / 0.07) ** 2 - ((t - 0.20) / 0.085) ** 2)
+
+
 def build_head(mats):
     hh = P.hh()
     f0 = M["head_axis_f"] * P.H()
@@ -567,14 +616,16 @@ def build_head(mats):
         a = 2 * math.pi * i / N
         x = MOUTH_HW * math.cos(a)
         rim_co.append(head_point(x, mouth_curve(x) + 0.0007 * math.sin(a)))
-        x2 = 0.082 * math.cos(a)
+        x2 = 0.068 * math.cos(a)
         mid_co.append(head_point(x2, M["mouth_t"] + 0.028 * math.sin(a)))
-    punch(0.0, M["mouth_t"], 0.082, 0.028, 1, mid_co, rim_co, 1.3)
+    punch(0.0, M["mouth_t"], 0.068, 0.028, 1, mid_co, rim_co, 1.3)
 
     under = [v for v in bm.verts
-             if (v.co.z - chin_u()) / hh < 0.24 and -v.co.y < f0 + 0.27 * hh and not v.is_boundary]
+             if (v.co.z - chin_u()) / hh < 0.24 and not v.is_boundary
+             and (-v.co.y < f0 + 0.27 * hh or (abs(v.co.x) > 0.09 * hh and v.co.z > chin_u() + 0.03 * hh))]
     for _ in range(18):
         bmesh.ops.smooth_vert(bm, verts=under, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    shape_jaw(bm, hh)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     uv = bm.loops.layers.uv.new("UVMap")
     for face in bm.faces:
@@ -626,7 +677,7 @@ def build_head(mats):
     return ob
 
 
-MOUTH_HW = 0.056
+MOUTH_HW = 0.044
 # 母音ごとの (半幅の倍率, 上へ開く量, 下へ開く量, 前へ出す量, 歯を下げる量)  長さは頭の高さ比
 VOWELS = {
     "A": (0.92, 0.009, 0.040, 0.000, 0.004),
@@ -638,7 +689,7 @@ VOWELS = {
 
 
 def mouth_curve(x):
-    u = x / 0.078
+    u = x / 0.060
     return M["mouth_t"] + 0.006 * u * u - 0.003
 
 
@@ -648,7 +699,7 @@ def mouth_offset(co, name):
     if -co.y < M["head_axis_f"] * P.H() + 0.2 * hh or abs(x) > 0.14 or abs(t - M["mouth_t"]) > 0.11:
         return Vector((0, 0, 0))
     wk, up, down, fwd, _ = VOWELS[name]
-    d = t - mouth_curve(max(-0.078, min(0.078, x)))
+    d = t - mouth_curve(max(-0.060, min(0.060, x)))
     u = min(abs(x) / MOUTH_HW, 1.0)
     shape = math.sqrt(max(0.0, 1 - u * u))
     near = max(0.0, 1 - max(0.0, abs(d) - 0.0015) / (0.05 if d > 0 else 0.085)) ** 1.5
@@ -815,6 +866,40 @@ def ribbon(name, pts, mat, lift=0.0012, sides=(1, -1)):
                 faces.append((a, a + 3, a + 4, a + 1))
         out.append(new_obj(f"{name}_{'L' if side > 0 else 'R'}", verts, faces, mat))
     return out
+
+
+def jaw_line(head, mats):
+    """あごの下縁 (正面で見える下の輪郭) に沿う線。反転ハルは下面の折り重なりで途切れるので別に引く"""
+    hh, f0 = P.hh(), M["head_axis_f"] * P.H()
+    co = [v.co for v in head.data.vertices]
+    e = np.array([[*co[a], *co[b]] for a, b in (ed.vertices for ed in head.data.edges)])
+    a, b = e[:, :3], e[:, 3:]
+    front = (-a[:, 1] > f0) & (-b[:, 1] > f0)
+    xs = np.linspace(-0.279, 0.279, 121)
+    depth = []  # 下の縁の奥行き。頂点そのままだと前後に暴れるので、左右を合わせて強く均す
+    for x in xs * hh:
+        m = front & ((a[:, 0] - x) * (b[:, 0] - x) <= 0) & (a[:, 0] != b[:, 0])
+        q = (x - a[m, 0]) / (b[m, 0] - a[m, 0])
+        hit = a[m] + (b[m] - a[m]) * q[:, None]
+        low = hit[hit[:, 2] < chin_u() + 0.3 * hh]
+        depth.append(low[np.argmin(low[:, 2]), 1])
+    depth = (np.array(depth) + np.array(depth)[::-1]) / 2
+    depth = np.convolve(np.pad(depth, 7, mode="edge"), np.ones(15) / 15, mode="valid")
+    r = 0.00042 * P.H() / 1.6
+    # 高さは shape_jaw の折れ線そのもの。線が面に埋もれないよう半径ぶん下と前へ出す
+    pts = np.stack([xs * hh, depth - 0.7 * r, chin_u() + np.interp(np.abs(xs), JAW_W, JAW_T) * hh - 0.5 * r], axis=1)
+    radii = r * np.clip((1.04 - np.abs(np.linspace(-1, 1, len(pts)))) / 0.16, 0.2, 1.0)
+    verts, faces = tube(pts, radii, 8)
+    # 線より後ろのあご裏は首と同じ影の色にする (顔テクスチャの隅の影色へ UV を寄せる)
+    uv = head.data.uv_layers.active.data
+    for p in head.data.polygons:
+        x, t = p.center.x / hh, (p.center.z - chin_u()) / hh
+        if t < np.interp(abs(x), JAW_W, JAW_T) + 0.035 and abs(x) < 0.26 and p.normal.z < -0.25 and -p.center.y < -np.interp(x * hh, xs * hh, depth) - 0.004 * hh:
+            for i in p.loop_indices:
+                uv[i].uv = UNDER_UV
+    ob = new_obj("jaw_line", verts, faces, mats["jawline"])
+    recalc(ob)
+    return ob
 
 
 def face_lines(mats):
@@ -1364,6 +1449,7 @@ def build():
         "mouth": toon("mouth", (0.42, 0.12, 0.13), shift=-1.0),
         "teeth": toon("teeth", (0.97, 0.94, 0.92), shift=-1.0),
         "tongue": toon("tongue", (0.86, 0.42, 0.42), shift=-1.0),
+        "jawline": toon("jawline", (0.55, 0.32, 0.29), shift=-1.0),
         "lash": toon("lash", (0.27, 0.12, 0.11), shift=-1.0),
         "lowlash": toon("lowlash", (0.50, 0.27, 0.24), shift=-1.0),
         "brow": toon("brow", tuple(HAIR * 0.85), shift=-1.0),
@@ -1373,12 +1459,16 @@ def build():
     body = build_body(mats)
     head = build_head(mats)
     parts = [head] + eye_parts(mats) + mouth_parts(mats) + face_lines(mats) + ears(mats)
+    parts.append(jaw_line(head, mats))
     hair = build_hair(mats)
     rig = build_rig(body, parts + hair)
     k = P.H() / 1.6
     hh, f0 = P.hh(), M["head_axis_f"] * P.H()
     outline(body, 0.0008 * k, skip=lambda co: co.z > chin_u() - 0.06 * hh and abs(co.x) < 0.3 * hh)
-    outline(head, 0.0007 * k, skip=lambda co: co.z < chin_u() + 0.22 * hh and -co.y < f0 + 0.17 * hh)
+    # 下向きの面 (あご裏) と口まわりは線を出さない。あごの下縁は jaw_line が引く
+    under = {tuple(v.co) for v in head.data.vertices if v.normal.z < -0.6 and v.co.z < chin_u() + 0.13 * hh}
+    outline(head, 0.0007 * k, skip=lambda co: tuple(co) in under or (
+        abs(co.x) < 0.09 * hh and chin_u() + 0.08 * hh < co.z < chin_u() + 0.2 * hh))
     for ob in parts:
         if ob.name.startswith("ear"):
             outline(ob, 0.00055 * k)
