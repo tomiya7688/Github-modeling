@@ -1121,6 +1121,7 @@ def build():
     keys["target_25"].value = 0.0 if RAW else 0.35  # Fcl_MTH_Fun
     keys["target_7"].value = 0.0 if RAW else 0.2    # Fcl_BRW_Joy
 
+    enlarge_bust(body)
     dress(arm, body, hair, off, head)
 
     add_outline(body, 0.00105)
@@ -1179,8 +1180,8 @@ def sculpt_legs(body):
         centers[s_] = (cx, cy)
     # 腿から膝へはなだらかに細くする (膝の上をくびれさせない)
     prof_z = [0.15, 0.21, 0.30, 0.43, 0.49, 0.545, 0.59, 0.65, 0.74, 0.84, 0.93]
-    wide = [1.0, 0.95, 1.01, 1.13, 1.14, 1.15, 1.18, 1.22, 1.24, 1.19, 1.0]
-    deep = [1.0, 0.97, 1.02, 1.11, 1.11, 1.11, 1.13, 1.16, 1.18, 1.13, 1.0]
+    wide = [1.0, 0.91, 0.94, 1.03, 1.04, 1.05, 1.07, 1.11, 1.13, 1.10, 1.0]
+    deep = [1.0, 0.93, 0.95, 1.02, 1.02, 1.02, 1.04, 1.06, 1.08, 1.06, 1.0]
     gauss = lambda z, m, w: math.exp(-((z - m) / w) ** 2)
     for v in me.vertices:
         z = v.co.z
@@ -1198,6 +1199,27 @@ def sculpt_legs(body):
         x += s_ * 0.003 * gauss(z, 0.45, 0.08) * (1 if dx * s_ > 0 else 0)
         v.co.x = s_ * max(x * s_, 0.003)
         v.co.y = y
+
+
+BUST = 0.030          # 胸の前への盛り (m)。元絵のシルエットに合わせる
+
+
+def enlarge_bust(body):
+    """服を着せる前に胸の前側を盛る (飾りは後から面に沿って置かれるので追従する)。"""
+    def fall(t):
+        t = min(max(t, 0.0), 1.0)
+        return (1 - t * t) ** 2
+
+    for v in body.data.vertices:
+        co = v.co
+        if co.y <= 0.0 or abs(co.x) > 0.16:
+            continue
+        ex = (abs(co.x) - 0.052) / 0.078
+        ez = (co.z - 1.255) / (0.062 if co.z < 1.255 else 0.10)
+        k = fall(math.sqrt(ex * ex + ez * ez)) * min(co.y / 0.04, 1.0)
+        co.y += BUST * k
+        co.x += math.copysign(0.006 * k, co.x)
+        co.z -= 0.006 * k
 
 
 def back_hair_object(arm, head):
