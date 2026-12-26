@@ -390,12 +390,25 @@ def shape_jaw(face):
     base = [k.co.copy() for k in keys[0].data]
     skin = {v for p in me.polygons if "Face_00_SKIN" in me.materials[p.material_index].name for v in p.vertices}
     z0 = chin_z(face)
-    zs = np.arange(0.0, 0.1001, 0.008)
-    now = [max((abs(base[i].x) for i in skin if abs(base[i].z - z0 - z) < 0.006), default=0.015) for z in zs]
+    # 今の輪郭の半幅は、肌の辺を高さで切った交点から測る (頂点を区切って測ると段ができる)
+    zs = np.arange(0.0, 0.1011, 0.002)
+    edges = [(a, b) for p in me.polygons if "Face_00_SKIN" in me.materials[p.material_index].name
+             for a, b in p.edge_keys]
+
+    def width(z):
+        best = 0.012
+        for a, b in edges:
+            p, q = base[a], base[b]
+            if (p.z - z) * (q.z - z) <= 0 and p.z != q.z:
+                u = (z - p.z) / (q.z - p.z)
+                best = max(best, abs(p.x + (q.x - p.x) * u))
+        return best
+
+    now = [width(z0 + max(z, 0.001)) for z in zs]
     # (あご先からの高さ, 半幅)。折れ目はこの点の並び
     # 角で折らない。あご先は丸く幅を持たせ、頬の下がふくらんだまま口の高さへ曲がっていく
     want_z = [-0.004, 0.0, 0.003, 0.008, 0.016, 0.026, 0.038, 0.052, 0.070, 0.092, 0.101]
-    want_w = [0.010, 0.015, 0.023, 0.033, 0.049, 0.064, 0.078, 0.090, 0.101,
+    want_w = [0.005, 0.009, 0.017, 0.029, 0.048, 0.064, 0.078, 0.090, 0.101,
               float(np.interp(0.092, zs, now)), float(now[-1])]
     fine = np.arange(-0.012, 0.112, 0.001)
     k_ = np.exp(-0.5 * (np.arange(-6, 7) / 2.5) ** 2)
@@ -412,13 +425,22 @@ def shape_jaw(face):
         dx = co.x * (ratio - 1) * t
         for k in keys:
             k.data[i].co.x += dx
-    # 頬を前にもふっくら (斜めから見た張り)
-    for i in range(len(base)):
-        co = base[i]
-        r2 = ((abs(co.x) - 0.040) / 0.022) ** 2 + ((co.z - z0 - 0.048) / 0.022) ** 2
-        if r2 < 4 and co.y > 0:
-            for k in keys:
-                k.data[i].co.y += 0.0040 * math.exp(-r2)
+    # 頬からあごの面をならす (段や凹みを消す)。全シェイプキーに同じ移動量を足す
+    nb = {i: set() for i in skin}
+    for a, b in edges:
+        nb[a].add(b)
+        nb[b].add(a)
+    region = [i for i in skin if -0.004 < base[i].z - z0 < 0.085 and abs(base[i].x) > 0.022 and nb[i]]
+    before = {i: keys[0].data[i].co.copy() for i in skin}
+    cur = {i: c.copy() for i, c in before.items()}
+    for it in range(24):
+        f = 0.55 if it % 2 == 0 else -0.57      # Taubin: 縮ませずにならす
+        new = {i: cur[i] + (sum((cur[j] for j in nb[i]), Vector()) / len(nb[i]) - cur[i]) * f for i in region}
+        cur.update(new)
+    for i in region:
+        d = cur[i] - before[i]
+        for k in keys:
+            k.data[i].co += d
     for i, v in enumerate(me.vertices):
         v.co = keys[0].data[i].co
 
@@ -446,7 +468,7 @@ def add_jawline(face, thickness, arm=None):
     bm = bmesh.new()
     bm.from_mesh(ob.data)
     bmesh.ops.delete(bm, context="FACES", geom=[f for f in bm.faces if f.material_index not in idx
-                                               or f.calc_center_median().z > z0 + 0.036])
+                                               or f.calc_center_median().z > z0 + 0.072])
     bmesh.ops.delete(bm, context="VERTS", geom=[v for v in bm.verts if not v.link_faces])
     bm.to_mesh(ob.data)
     bm.free()
