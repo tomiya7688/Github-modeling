@@ -266,10 +266,12 @@ def head_section(t):
     top_front = float(smooth_interp(t, HT, hr[:, 0]))
     dome = [top_front * max(0.0, 1 - s * s) ** 0.3 for s in FS]
     fr = [a * (1 - k) + b * k for a, b in zip(fr, dome)]
-    if t < 0.06:  # あご先は小さく丸める
+    if t < 0.06 and not PRESET:  # あご先は小さく丸める
         w = min(w, 0.46 * math.sqrt(max(t, 0.0) + 0.0001))
     sk = np.array(M["skull_back"])
     back = [float(smooth_interp(t, HT, sk[:, i])) for i in range(sk.shape[1])]
+    if PRESET and t < 0.006:
+        w *= 0.3
     if t > 0.98:
         q = max(0.0, (1 - t) / 0.02) ** 0.55
         w, fr, back = w * q, [v * q for v in fr], [v * q for v in back]
@@ -349,7 +351,7 @@ def eye_depth(x, t, side):
     et = np.interp(a, a0, loop[:, 1], period=2 * math.pi)
     rho = min(1.0, math.hypot(dx, dt) / max(math.hypot(ex, et), 1e-6))
     edge = np.interp(a, a0, M["eye_loop_depth"], period=2 * math.pi)
-    centre = np.mean(M["eye_loop_depth"]) - 0.03
+    centre = np.mean(M["eye_loop_depth"]) - (PRESET["dish"] if PRESET else 0.03)
     return float(centre + (edge - centre) * rho ** 2.2)
 
 
@@ -615,7 +617,7 @@ def build_head(mats):
     for i in range(N):
         a = 2 * math.pi * i / N
         x = MOUTH_HW * math.cos(a)
-        rim_co.append(head_point(x, mouth_curve(x) + 0.0007 * math.sin(a)))
+        rim_co.append(head_point(x, mouth_curve(x) + (0.00005 if PRESET else 0.0007) * math.sin(a)))
         x2 = 0.068 * math.cos(a)
         mid_co.append(head_point(x2, M["mouth_t"] + 0.028 * math.sin(a)))
     punch(0.0, M["mouth_t"], 0.068, 0.028, 1, mid_co, rim_co, 1.3)
@@ -623,9 +625,10 @@ def build_head(mats):
     under = [v for v in bm.verts
              if (v.co.z - chin_u()) / hh < 0.24 and not v.is_boundary
              and (-v.co.y < f0 + 0.27 * hh or (abs(v.co.x) > 0.09 * hh and v.co.z > chin_u() + 0.03 * hh))]
-    for _ in range(18):
+    for _ in range(3 if PRESET else 18):
         bmesh.ops.smooth_vert(bm, verts=under, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
-    shape_jaw(bm, hh)
+    if not PRESET:  # 素顔の再現では断面をそのまま使い、輪郭を削り直さない
+        shape_jaw(bm, hh)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     uv = bm.loops.layers.uv.new("UVMap")
     for face in bm.faces:
@@ -689,6 +692,9 @@ VOWELS = {
 
 
 def mouth_curve(x):
+    if PRESET:
+        pts = PRESET["mouth_xt"]
+        return float(np.interp(x, [a for a, _ in pts], [b for _, b in pts]))
     u = x / 0.060
     return M["mouth_t"] + 0.006 * u * u - 0.003
 
@@ -998,16 +1004,34 @@ def ears(mats):
                 # 後ろの縁が一番外へ開く
                 flare = (xmax - root - 0.012) * q * (0.30 + 0.70 * min(1.0, back + 0.35 * max(0.0, sn))) * (0.68 + 0.32 * sn)
                 f = fc + q * wide * c - 0.030 * q * sn
-                t = tc + q * half_t * sn * (1.0 if sn > 0 else 0.92)
+                t = tc + q * half_t * sn * (1.0 if sn > 0 else (PRESET["ear_low"] if PRESET else 0.92))
                 ring.append(W(side * (root + d + flare) * hh, f0 + f * hh, chin_u() + t * hh))
                 shade.append(dark)
             rings.append(ring)
+        if PRESET:
+            flat = np.array([v for r in rings for v in r])
+            et, ex = (flat[:, 2] - chin_u()) / hh, np.abs(flat[:, 0]) / hh
+            grid = np.linspace(et.min(), et.max(), 14)
+            step = grid[1] - grid[0]
+            have = np.array([ex[np.abs(et - g) < step].max(initial=root) for g in grid])
+            want = np.interp(grid, [a for a, _ in PRESET["ear"]], [b for _, b in PRESET["ear"]])
+            gain = np.clip((want - root) / np.maximum(have - root, 0.01), 0.6, 1.8)
+
+            def fit(v):
+                x, t = abs(v[0]) / hh, (v[2] - chin_u()) / hh
+                if x <= root:
+                    return v
+                return (math.copysign((root + (x - root) * float(np.interp(t, grid, gain))) * hh, v[0]), v[1], v[2])
+
+            rings = [[fit(v) for v in r] for r in rings]
         verts, faces = loft(rings, cap_start=True, cap_end=True)
         shade += [profile[0][2], 0.0]
         ob = new_obj(f"ear_{side}", verts, faces, mats["bodyskin"])
         recalc(ob)
         layer = ob.data.color_attributes.new("paint", "FLOAT_COLOR", "POINT")
         for i, k in enumerate(shade):
+            if PRESET:
+                k = min(k * 1.35, 1.0)
             layer.data[i].color = (1 - 0.14 * k, 1 - 0.38 * k, 1 - 0.40 * k, 1.0)
         out.append(ob)
     return out
@@ -1163,6 +1187,17 @@ def blend_seams(ob):
 
 def paint(ob):
     """肌の塗り層: あご下の影 (色は線形)"""
+    if PRESET:  # 首は目標の首の色、胸へ向けて明るくする
+        layer = ob.data.color_attributes.new("paint", "FLOAT_COLOR", "POINT")
+        hh = P.hh()
+        base = np.array(PRESET["chest"])
+        for i, v in enumerate(ob.data.vertices):
+            k = min(max((v.co.z - chin_u()) / hh + 0.42, 0.0) / 0.4, 1.0) * max(0.0, 1.0 - (v.co.x / (0.4 * hh)) ** 2)
+            side = min(abs(v.co.x) / (0.14 * hh), 1.0) ** 2
+            neck = np.array(PRESET["neck"]) * (1 - side * (1 - np.array((0.965, 0.90, 0.89))))
+            c = base * (1 - k) + neck * k
+            layer.data[i].color = (*((c / base) ** 2.2), 1.0)
+        return
     layer = ob.data.color_attributes.new("paint", "FLOAT_COLOR", "POINT")
     hh = P.hh()
     for i, v in enumerate(ob.data.vertices):
@@ -1378,6 +1413,531 @@ def build_hair(mats):
     return objs
 
 
+# ---------------------------------------------------------------- 目標ごとのプリセット (素顔の再現)
+# 形の数値は face_presets.json (make_preset.py が作る断面と曲線の要約値)。
+# 描き込みと髪は、同じカメラの正面 600px の描画から読んだ座標で持つ。
+#   eye: 画面左の目の拡大枠の座標 (px600 = (160 + u/6, 250 + v/6))
+#   face: 600px の (列, 行)。hair: 600px の 2 倍の (列, 行)
+def _c(r, g, b):
+    return (r / 255, g / 255, b / 255)
+
+
+PRESETS = {
+    "face1": {
+        "skin": [(0.0, _c(255, 243, 229)), (0.2, _c(255, 243, 231)), (0.45, _c(255, 240, 226)), (1.0, _c(255, 232, 214))],
+        "edge": _c(253, 224, 208), "neck": _c(250, 205, 186), "chest": _c(253, 219, 205),
+        "blush": [(201, 361, 45, 34, _c(255, 196, 198), 1.0)],
+        "nose": ([(299, 367), (303, 372), (301, 374)], 1.3, _c(236, 190, 172)),
+        "mouth": [(266, 408), (270, 410.4), (278, 410.8), (300, 410.5), (322, 410.8), (329, 410), (333, 408)],
+        "mouth_col": _c(205, 120, 100), "lipdot": (299, 419, 5.0, 3.2), "lipshade": _c(252, 214, 200),
+        "white": [(-1.0, _c(245, 243, 245)), (0.1, _c(236, 231, 238)), (0.55, _c(214, 202, 216)), (1.0, _c(190, 172, 192))],
+        "dish": 0.016, "ear_low": 1.04, "ear": [(0.17, 0.27), (0.20, 0.33), (0.25, 0.39), (0.30, 0.442), (0.42, 0.443), (0.46, 0.41), (0.49, 0.36)],
+        "iris_px": (420, 389, 141, 196),
+        "iris_grad": [(240, _c(36, 46, 100)), (320, _c(40, 64, 112)), (400, _c(58, 98, 140)), (460, _c(82, 150, 180)),
+                      (545, _c(110, 195, 212))],
+        "iris_rim": (_c(45, 55, 105), 0.10),
+        # (中心u, 中心v, 半径u, 半径v, 回転°, 色, 濃さ, ぼけ)
+        "iris_shapes": [(425, 478, 108, 112, 0, _c(88, 165, 195), 0.75, 0.03), (420, 522, 56, 46, 0, _c(142, 216, 225), 0.95, 0.04),
+                        (428, 394, 56, 88, 0, _c(36, 60, 104), 0.92, 0.04), (432, 463, 32, 16, 0, _c(92, 138, 145), 0.9, 0.1)],
+        "hilite": [(322, 328, 42, 58, 14, _c(150, 245, 205), 1.0, 0.08), (322, 328, 34, 50, 14, (1, 1, 1), 1.0, 0.08),
+                   (485, 472, 17, 38, -32, _c(160, 244, 252), 1.0, 0.1)],
+        "eye_polys": [  # (点列, 色, 不透明度, ぼけpx)
+            ([(150, 335), (162, 292), (195, 252), (255, 204), (325, 175), (400, 163), (462, 174), (522, 206), (558, 245),
+              (578, 325), (552, 300), (515, 268), (445, 240), (370, 240), (305, 265), (250, 298), (212, 345), (196, 392),
+              (206, 425)], _c(66, 42, 30), 1.0, 1.2),
+            ([(175, 305), (215, 262), (290, 225), (375, 208), (450, 215), (505, 240), (540, 275), (480, 245), (400, 232),
+              (320, 250), (255, 285), (215, 330), (196, 385), (170, 380)], _c(42, 18, 16), 0.9, 4),
+            ([(122, 380), (168, 345), (160, 338), (196, 318), (222, 345), (195, 398)], _c(72, 20, 22), 1.0, 1),
+            ([(205, 262), (255, 250), (300, 268), (262, 272)], _c(92, 22, 32), 1.0, 1),
+            ([(232, 222), (285, 238), (330, 258), (280, 255)], _c(92, 22, 32), 1.0, 1),
+            ([(325, 200), (345, 205), (372, 245), (355, 240)], _c(98, 26, 34), 0.9, 1),
+            ([(510, 215), (548, 232), (570, 250), (540, 245)], _c(66, 42, 30), 1.0, 1),
+        ],
+        "eye_lines": [  # (折れ線, 太さpx, 色, 不透明度)
+            ([(192, 418), (240, 488), (300, 535), (345, 548)], 7, _c(196, 128, 112), 0.6),
+            ([(345, 549), (430, 532), (515, 500)], 5, _c(226, 160, 148), 0.5),
+        ],
+        "fold": [([(375, 124), (452, 121), (520, 140), (588, 172), (622, 203)], 11, _c(226, 170, 156), 0.55)],
+        "brow": ([(170, -55), (215, -82), (290, -100), (370, -102), (430, -88), (500, -55), (525, -35), (470, -55),
+                  (380, -74), (290, -76), (215, -66)], _c(194, 186, 148), 0.8),
+        "lash_col": _c(66, 42, 30),
+        "tufts": [(235, 260, -55, -18, 12), (200, 300, -58, -2, 13), (190, 345, -62, 24, 12), (290, 222, -34, -12, 9),
+                  (505, 225, 40, -8, 9), (540, 260, 36, 12, 8)],
+        "soft": [(425, 140, 200, 55, _c(246, 196, 182), 0.35), (330, 575, 150, 30, _c(255, 205, 195), 0.3)],
+        "hair": {
+            "grad": [(1.2, _c(240, 239, 206)), (0.5, _c(238, 236, 200)), (0.4, _c(236, 223, 199)), (0.15, _c(241, 199, 189)),
+                     (-0.2, _c(238, 186, 190)), (-0.7, _c(236, 184, 190))],
+            "bang_tint": _c(216, 221, 188), "streak": (_c(214, 206, 170), _c(252, 252, 226)),
+            "top": 31, "halfw": [(80, 466), (96, 446), (120, 396), (150, 338), (200, 288), (280, 244), (400, 218), (520, 214),
+                      (640, 224), (760, 238), (880, 248), (1000, 246), (1100, 262)],
+            "back_end": 1120,
+            # 前髪: 房の下端 (左端, 右端) と上の付け根の列
+            "bangs": [((333, 592), (378, 560), 340), ((376, 566), (422, 546), 385), ((418, 549), (474, 534), 430),
+                      ((470, 537), (530, 525), 480), ((524, 527), (634, 515), 560), ((628, 516), (700, 521), 660),
+                      ((716, 524), (802, 546), 760), ((796, 546), (852, 578), 830)],
+            # 房: 左の縁と右の縁 (上から下)
+            "locks": [
+                ([(225, 380), (217, 520), (225, 700), (250, 900), (295, 1100), (335, 1165)],
+                 [(352, 380), (336, 560), (338, 700), (345, 860), (338, 1000), (345, 1110)], 0.035),
+                ([(820, 380), (856, 560), (862, 700), (850, 860), (852, 1000), (850, 1110)],
+                 [(965, 380), (968, 520), (960, 700), (945, 900), (910, 1100), (870, 1160)], 0.02),
+                ([(262, 500), (262, 700), (285, 900), (305, 1060)], [(300, 500), (300, 700), (330, 900), (322, 1060)], 0.055),
+            ],
+            # 毛先の外はね (点列, 太さ)
+            "strays": [([(262, 940), (228, 1045), (135, 1092)], 18), ([(935, 940), (975, 1055), (1085, 1090)], 18)],
+            "pony": [(42, 920, 945), (55, 875, 1020), (80, 858, 1074), (110, 880, 1116), (160, 928, 1150), (220, 965, 1180),
+                     (300, 985, 1215), (400, 995, 1235), (480, 998, 1240), (600, 985, 1215), (720, 962, 1180), (850, 932, 1118),
+                     (950, 920, 1076), (1045, 940, 1048)],
+            "ribbon": [[(748, 88), (820, 130), (880, 250), (918, 300), (915, 600), (922, 990)],
+                       [(792, 62), (880, 120), (920, 215), (940, 330), (958, 600), (975, 990)]],
+            "ribbon_col": _c(102, 192, 160),
+        },
+    },
+    "face4": {
+        "skin": [(0.0, _c(247, 223, 206)), (0.2, _c(247, 227, 213)), (0.45, _c(247, 222, 206)), (1.0, _c(244, 208, 188))],
+        "edge": _c(243, 204, 186), "neck": _c(236, 180, 157), "chest": _c(237, 192, 173),
+        "blush": [(205, 365, 34, 26, _c(247, 208, 196), 0.6)],
+        "nose": ([(298, 366), (300, 376), (301, 384)], 1.6, _c(214, 152, 132)),
+        "shade": [(306, 372, 9, 16, _c(237, 196, 178), 0.55)],
+        "mouth": [(277, 421), (281, 422.6), (290, 422.4), (300, 422.6), (310, 422.4), (319, 422), (323, 421)],
+        "mouth_col": _c(196, 108, 88), "lipdot": (299, 431, 4.2, 3.6), "lipshade": _c(240, 196, 178),
+        "white": [(-1.0, _c(254, 253, 253)), (0.2, _c(248, 244, 243)), (0.6, _c(232, 224, 224)), (1.0, _c(198, 180, 184))],
+        "dish": 0.016, "ear_low": 0.92, "ear": [(0.17, 0.27), (0.20, 0.30), (0.25, 0.40), (0.30, 0.452), (0.42, 0.453), (0.46, 0.42), (0.49, 0.37)],
+        "iris_px": (412, 394, 127, 165),
+        "iris_grad": [(250, _c(40, 36, 62)), (330, _c(58, 58, 84)), (420, _c(56, 54, 78)), (480, _c(70, 40, 44)),
+                      (560, _c(120, 36, 20))],
+        "iris_rim": (_c(30, 14, 16), 0.09),
+        "iris_shapes": [(410, 462, 98, 52, 0, _c(92, 136, 158), 0.8, 0.5), (410, 515, 82, 72, 0, _c(228, 62, 32), 0.9, 0.25),
+                        (410, 505, 52, 76, 0, _c(255, 188, 70), 1.0, 0.3), (412, 530, 46, 30, 0, _c(255, 130, 36), 0.8, 0.4),
+                        (406, 488, 34, 38, 0, _c(255, 226, 120), 0.9, 0.5), (415, 388, 31, 46, 0, _c(32, 22, 22), 1.0, 0.1),
+                        (322, 318, 44, 12, -48, _c(52, 22, 210), 1.0, 0.25), (356, 286, 34, 9, -24, _c(52, 22, 210), 0.9, 0.3)],
+        "hilite": [(314, 364, 46, 27, -35, _c(190, 200, 60), 1.0, 0.1), (322, 358, 43, 23, -35, (1, 1, 1), 1.0, 0.08)],
+        "eye_polys": [
+            ([(82, 362), (128, 302), (188, 251), (262, 214), (340, 204), (424, 221), (500, 250), (562, 291), (604, 336),
+              (582, 340), (598, 355), (545, 345), (500, 318), (440, 292), (370, 282), (300, 290), (245, 305), (200, 345),
+              (186, 390), (180, 418), (140, 428), (100, 434), (140, 405), (98, 408), (138, 388), (68, 372), (135, 350)],
+             _c(80, 18, 18), 1.0, 1.2),
+            ([(140, 345), (200, 290), (280, 262), (370, 255), (450, 272), (520, 305), (440, 285), (350, 275), (270, 285),
+              (205, 320), (180, 370), (130, 395)], _c(46, 6, 8), 0.95, 3),
+            ([(120, 312), (175, 285), (150, 320)], _c(80, 18, 18), 1.0, 1),
+        ],
+        "eye_lines": [
+            ([(186, 420), (230, 500), (290, 545), (345, 558)], 7, _c(188, 112, 98), 0.7),
+            ([(345, 558), (440, 536), (510, 502), (540, 470)], 5, _c(214, 150, 134), 0.5),
+        ],
+        "fold": [([(430, 172), (500, 186), (560, 214), (602, 250)], 12, _c(206, 134, 118), 0.55)],
+        "brow": ([(96, 52), (180, 22), (280, 10), (380, 20), (465, 42), (540, 70), (590, 104), (545, 82), (470, 64),
+                  (380, 46), (280, 36), (180, 37)], _c(26, 36, 92), 1.0),
+        "lash_col": _c(80, 18, 18),
+        "tufts": [(200, 290, -60, -30, 15), (178, 335, -90, 12, 16), (182, 380, -80, 28, 13), (170, 415, -70, 14, 10),
+                  (270, 232, -34, -14, 9), (520, 280, 48, -6, 10), (560, 310, 46, 14, 9)],
+        "soft": [(400, 165, 230, 70, _c(233, 172, 156), 0.45), (330, 590, 170, 35, _c(240, 180, 164), 0.35)],
+        "hair": {
+            "grad": [(1.2, _c(16, 26, 44)), (0.62, _c(20, 31, 52)), (0.42, _c(5, 9, 20)), (0.3, _c(16, 25, 44)),
+                     (-0.6, _c(20, 32, 52))],
+            "bang_tint": None, "streak": (_c(8, 14, 28), _c(30, 46, 72)),
+            "top": 27, "halfw": [(80, 438), (96, 412), (120, 382), (150, 350), (200, 310), (280, 264), (400, 226), (520, 212),
+                      (640, 194), (760, 166), (880, 122), (1000, 118), (1100, 102), (1360, 74)],
+            "back_end": 1330,
+            "bangs": [((424, 556), (493, 550), 420), ((535, 551), (631, 537), 560), ((653, 548), (674, 545), 645),
+                      ((689, 553), (721, 547), 690), ((724, 560), (838, 550), 760), ((831, 664), (892, 662), 830)],
+            "locks": [
+                ([(232, 380), (215, 540), (205, 700), (232, 900), (262, 1100), (300, 1220)],
+                 [(400, 345), (352, 480), (346, 700), (352, 790), (362, 980), (368, 1200)], 0.03),
+                ([(880, 400), (884, 560), (852, 700), (846, 840), (826, 1000), (818, 1190)],
+                 [(940, 400), (945, 540), (930, 700), (905, 900), (870, 1060), (835, 1210)], 0.045),
+            ],
+            "strays": [([(178, 800), (140, 890), (25, 978)], 9), ([(978, 452), (1030, 620), (1072, 760), (1062, 862)], 10)],
+            "clip": ((250, 655), _c(38, 186, 232)),
+        },
+    },
+}
+PRESET = None  # 適用中のプリセット (dict)
+
+
+def apply_preset(name):
+    """目標の要約値で平均値を置き換える。以後の build() はその素顔を作る"""
+    global PRESET, HT, FS, MOUTH_HW
+    data = json.loads((ROOT / "face_presets.json").read_text(encoding="utf-8"))
+    d = data["targets"][name]
+    M.update({k: v for k, v in d.items() if k not in ("height_m", "chin_u")})
+    HT, FS = data["HEAD_T"], data["FRONT_S"]
+    META["HEAD_T"], META["FRONT_S"] = HT, FS
+    PRESET = dict(PRESETS[name], name=name)
+    P.height = d["height_m"]
+    pts = [px2xt(c, r) for c, r in PRESET["mouth"]]
+    MOUTH_HW = max(x for x, _ in pts) * 0.86
+    PRESET["mouth_xt"] = pts
+
+
+def px2xt(col, row):
+    """正面 600px の描画の座標 → (x, t) (頭の高さ比)"""
+    H, hh = P.height, M["head_h"] * P.height
+    px = VIEWS["face_front"][2] * H / 600
+    z = VIEWS["face_front"][1] * H + (300 - row) * px
+    return (col - 300) * px / hh, (z - (H - hh)) / hh
+
+
+def ramp(T, stops):
+    """T の値ごとに色を線形補間する (stops は (値, 色) の列)"""
+    s = sorted(stops)
+    return np.stack([np.interp(T, [a for a, _ in s], [c[i] for _, c in s]) for i in range(3)], axis=-1)
+
+
+def poly_mask(X, Y, pts, feather=1.0):
+    """多角形の内側を 1 にするマスク (feather は縁のぼけ幅、座標の単位)"""
+    pts = np.array(pts, float)
+    inside = np.zeros(X.shape, bool)
+    dist = np.full(X.shape, 1e9)
+    for (x0, y0), (x1, y1) in zip(pts, np.roll(pts, -1, axis=0)):
+        if y0 != y1:
+            cross = ((y0 > Y) != (y1 > Y)) & (X < (x1 - x0) * (Y - y0) / (y1 - y0) + x0)
+            inside ^= cross
+        dist = np.minimum(dist, seg_dist(X, Y, x0, y0, x1, y1))
+    return np.clip(0.5 + np.where(inside, dist, -dist) / max(feather, 1e-9), 0, 1)
+
+
+def seg_dist(X, Y, x0, y0, x1, y1):
+    dx, dy = x1 - x0, y1 - y0
+    k = np.clip(((X - x0) * dx + (Y - y0) * dy) / max(dx * dx + dy * dy, 1e-12), 0, 1)
+    return np.hypot(X - x0 - k * dx, Y - y0 - k * dy)
+
+
+def line_mask(X, Y, pts, width, taper=True):
+    d = np.full(X.shape, 1e9)
+    n = len(pts) - 1
+    for i, ((x0, y0), (x1, y1)) in enumerate(zip(pts, pts[1:])):
+        w = 0.65 if taper and n > 2 and i in (0, n - 1) else 1.0
+        d = np.minimum(d, seg_dist(X, Y, x0, y0, x1, y1) / w)
+    return np.clip(1 - (d - width * 0.3) / (width * 0.5), 0, 1)
+
+
+def rot_ellipse(U, V, cu, cv, ru, rv, deg, soft):
+    a = math.radians(deg)
+    x = (U - cu) * math.cos(a) + (V - cv) * math.sin(a)
+    y = -(U - cu) * math.sin(a) + (V - cv) * math.cos(a)
+    d = np.sqrt((x / ru) ** 2 + (y / rv) ** 2)
+    return np.clip((1 - d) / max(soft, 0.02) + 0.5, 0, 1)
+
+
+def preset_face_texture(res=1536):
+    S = PRESET
+    X, T = grid_xy(res, (-TEX_W / 2, TEX_W / 2), (0, 1))
+    img = np.ones((res, res, 4))
+    img[..., :3] = ramp(T, S["skin"])
+    # 600px の列・行で描く
+    px = (px2xt(301, 300)[0] - px2xt(300, 300)[0])
+    C = 300 + X / px
+    R = 300 - (T - px2xt(300, 300)[1]) / px
+    hw = np.interp(T, HT, M["face_halfw"])
+    blend(img, np.clip((np.abs(X) / np.maximum(hw, 0.05) - 0.62) / 0.38, 0, 1) * np.clip((T - 0.05) / 0.1, 0, 1),
+          S["edge"], 0.6)
+    for c, r, rc, rr, col, amt in S["blush"]:
+        for cc in (c, 600 - c):
+            d = np.sqrt(((C - cc) / rc) ** 2 + ((R - r) / rr) ** 2)
+            blend(img, np.clip(1.35 - d, 0, 1) ** 1.3, col, amt)
+    for u, v, ru, rv, col, amt in S["soft"]:  # まぶた (目の拡大枠の座標)
+        for flip in (False, True):
+            c, r = 160 + u / 6, 250 + v / 6
+            d = np.sqrt(((C - (600 - c if flip else c)) / (ru / 6)) ** 2 + ((R - r) / (rv / 6)) ** 2)
+            blend(img, np.clip(1.2 - d, 0, 1), col, amt)
+    for c, r, rc, rr, col, amt in S.get("shade", []):
+        blend(img, np.clip(1.2 - np.sqrt(((C - c) / rc) ** 2 + ((R - r) / rr) ** 2), 0, 1), col, amt)
+    pts, w, col = S["nose"]
+    blend(img, line_mask(C, R, pts, w * 1.6), col, 0.55)
+    mouth = S["mouth"]
+    low = [(c, r + 9) for c, r in mouth]
+    blend(img, line_mask(C, R, low[2:-2], 9), S["lipshade"], 0.22)
+    blend(img, line_mask(C, R, mouth, 5.0), S["mouth_col"], 0.22)
+    blend(img, line_mask(C, R, mouth, 1.25), S["mouth_col"], 0.85)
+    for end in (mouth[0], mouth[-1]):
+        blend(img, np.clip(1 - np.hypot(C - end[0], R - end[1]) / 4.5, 0, 1), S["mouth_col"], 0.45)
+    c, r, rc, rr = S["lipdot"]
+    blend(img, rot_ellipse(C, R, c, r, rc, rr, 0, 0.35), (1.0, 0.99, 0.97), 0.95)
+    # 二重の線 (目の拡大枠の座標)。左右とも画面左の目を鏡に写す
+    for pts, w, col, amt in S["fold"]:
+        pc = [(160 + u / 6, 250 + v / 6) for u, v in pts]
+        for line in (pc, [(600 - c, r) for c, r in pc]):
+            blend(img, line_mask(C, R, line, w / 6), col, amt)
+    return image("tex_face", img)
+
+
+def preset_eye_white(res=256):
+    X, T = grid_xy(res, (-1, 1), (-1, 1))
+    img = np.ones((res, res, 4))
+    img[..., :3] = ramp(T + 0.3 * X * X, PRESET["white"])
+    return image("tex_eyewhite", img)
+
+
+def preset_iris(res=768):
+    S = PRESET
+    X, Y = grid_xy(res, (-1, 1), (-1, 1))
+    cu, cv, ru, rv = S["iris_px"]
+    U, V = cu + X * ru, cv - Y * rv
+    img = np.zeros((res, res, 4))
+    img[..., :3] = ramp(V, S["iris_grad"])
+    for su, sv, a, b, deg, col, amt, soft in S["iris_shapes"]:
+        blend(img, rot_ellipse(U, V, su, sv, a, b, deg, soft), col, amt)
+    R = np.sqrt(X * X + Y * Y)
+    col, w = S["iris_rim"]
+    blend(img, np.clip((R - (1 - w * 1.6)) / w, 0, 1), col, 0.9)
+    img[..., 3] = np.clip((1.0 - R) / 0.012, 0, 1)
+    return image("tex_iris", img)
+
+
+def preset_hilite(res=768):
+    S = PRESET
+    X, Y = grid_xy(res, (-1, 1), (-1, 1))
+    cu, cv, ru, rv = S["iris_px"]
+    U, V = cu + X * ru, cv - Y * rv
+    img = np.zeros((res, res, 4))
+    for su, sv, a, b, deg, col, amt, soft in S["hilite"]:
+        m = rot_ellipse(U, V, su, sv, a, b, deg, soft) * amt
+        blend(img, m, col)
+        img[..., 3] = np.maximum(img[..., 3], m)
+    return image("tex_hilite", img)
+
+
+def rgba_over(img, mask, color, amount=1.0):
+    """透明な下地に色を重ねる"""
+    a = np.clip(mask * amount, 0, 1)
+    out = a + img[..., 3] * (1 - a)
+    k = (a / np.maximum(out, 1e-6))[..., None]
+    img[..., :3] = img[..., :3] * (1 - k) + np.array(color) * k
+    img[..., 3] = out
+
+
+def preset_eye_decals(mats):
+    """まつ毛・二重線・眉を、透過つきの絵を顔の表面に沿う面に貼って作る"""
+    S = PRESET
+    out = []
+    for tag, box, lift in (("lash", (90, 80, 660, 580), 0.0019), ("brow", (60, -130, 620, 130), 0.0016)):
+        u0, v0, u1, v1 = box
+        res = (900, int(900 * (v1 - v0) / (u1 - u0)))
+        U, V = np.meshgrid(np.linspace(u0, u1, res[0]), np.linspace(v1, v0, res[1]))
+        img = np.zeros((res[1], res[0], 4))
+        if tag == "lash":
+            img[..., :3] = S["lash_col"]
+            for pts, w, col, amt in S["eye_lines"]:
+                rgba_over(img, line_mask(U, V, pts, w), col, amt)
+            for pts, col, amt, soft in S["eye_polys"]:
+                rgba_over(img, poly_mask(U, V, pts, soft * 2), col, amt)
+            dark = tuple(c * 0.55 for c in S["lash_col"])
+            for u, v, du, dv, w in S["tufts"]:  # 根元が太く先が細い毛
+                mid = (u + du * 0.55, v + dv * 0.45)
+                rgba_over(img, line_mask(U, V, [(u, v), mid], w, False), dark, 0.9)
+                rgba_over(img, line_mask(U, V, [mid, (u + du, v + dv)], w * 0.45, False), dark, 0.9)
+        else:
+            _, col, amt = S["brow"]
+            xs = M["brow_cx"] + np.linspace(-1, 1, len(M["brow_top"])) * M["brow_halfw"]
+            col0, row0 = 300, 300 + px2xt(300, 300)[1] / (px2xt(301, 300)[0])
+
+            def uvp(x, t):
+                c, r = col0 - x / px2xt(301, 300)[0], row0 - t / px2xt(301, 300)[0]
+                return ((c - 160) * 6, (r - 250) * 6)
+
+            mid, half = (np.array(M["brow_top"]) + M["brow_bot"]) / 2, (np.array(M["brow_top"]) - M["brow_bot"]) / 2 * 0.9
+            pts = [uvp(x, t) for x, t in zip(xs, mid + half)] + [uvp(x, t) for x, t in zip(xs, mid - half)][::-1]
+            img[..., :3] = col
+            rgba_over(img, poly_mask(U, V, pts, 4), col, amt)
+        mat = toon(tag + "_decal", shift=-1.0, img=image("tex_" + tag, img), alpha=True)
+        nx, ny = 33, 25
+        for side in (-1, 1):
+            verts, uvs, faces = [], [], []
+            for j in range(ny):
+                v = v1 + (v0 - v1) * j / (ny - 1)
+                for i in range(nx):
+                    u = u0 + (u1 - u0) * i / (nx - 1)
+                    x, t = px2xt(160 + u / 6, 250 + v / 6)
+                    verts.append(head_point(x if side < 0 else -x, t, lift))
+                    uvs.append((i / (nx - 1), j / (ny - 1)))
+            for j in range(ny - 1):
+                for i in range(nx - 1):
+                    a = j * nx + i
+                    f = (a, a + 1, a + nx + 1, a + nx)
+                    faces.append(f if side < 0 else f[::-1])
+            ob = new_obj(f"{tag}_{'R' if side < 0 else 'L'}", verts, faces, mat, uvs)
+            if tag == "lash":
+                ob.shape_key_add(name="Basis")
+                for name, sides in (("Blink", (1, -1)), ("Blink_L", (1,)), ("Blink_R", (-1,))):
+                    key = ob.shape_key_add(name=name, from_mix=False)
+                    key.value = 0.0
+                    for i, vert in enumerate(ob.data.vertices):
+                        key.data[i].co = vert.co + blink_offset(vert.co, sides, lash=True) + Vector((0, -0.0015, 0))
+            out.append(ob)
+    return out
+
+
+HAIR_T0, HAIR_T1 = -1.2, 1.2  # 髪の絵の縦が表す高さ t の範囲
+
+
+def preset_hair_texture(bang=False, lock=False, res=1024):
+    """色は高さで決まる。細い筋を重ねる"""
+    h = PRESET["hair"]
+    rng = np.random.default_rng(3)
+    X, V = grid_xy(res, (0, 1), (0, 1))
+    T = HAIR_T0 + V * (HAIR_T1 - HAIR_T0)
+    img = np.ones((res, res, 4))
+    img[..., :3] = ramp(T, h["grad"])
+    if bang and h["bang_tint"]:
+        blend(img, np.clip((0.75 - T) / 0.25, 0, 1), h["bang_tint"], 0.85)
+    for n, col, amp in ((70, h["streak"][0], 0.3), (50, h["streak"][1], 0.3)):  # 太めの束の濃淡
+        for _ in range(n):
+            x, w = rng.random(), 0.006 + rng.random() * 0.016
+            blend(img, np.clip(1 - np.abs(X - x) / w, 0, 1) * np.clip((V - rng.random() * 0.5) * 3, 0, 1), col, amp)
+    for n, col, amp in ((170, h["streak"][0], 0.55), (140, h["streak"][1], 0.5)):
+        for _ in range(n):
+            x, v0, v1, w = rng.random(), rng.random() * 0.8, 0.3 + rng.random() * 0.7, 0.0008 + rng.random() * 0.0022
+            m = np.clip(1 - np.abs(X - x) / w, 0, 1) * np.clip((V - v0) * 8, 0, 1) * np.clip((v1 - V) * 8, 0, 1)
+            blend(img, m, col, amp)
+    if bang or lock:  # 房の縁を少し濃く、中央に毛の流れ
+        local = (X * 4) % 1.0
+        blend(img, np.clip((np.abs(local - 0.5) - 0.34) / 0.16, 0, 1), h["streak"][0], 0.55)
+        blend(img, np.clip(1 - np.abs(local - 0.42) / 0.012, 0, 1) * np.clip((0.9 - V) * 4, 0, 1), h["streak"][0], 0.5)
+    return image("tex_hair_bang" if bang else "tex_hair_lock" if lock else "tex_hair", img)
+
+
+def preset_hair(mats):
+    """目標の輪郭線から髪を作る: 後ろの殻、前髪の房、顔まわりの房、付属品"""
+    h = PRESET["hair"]
+    hh, f0 = P.hh(), M["head_axis_f"] * P.H()
+    xt = lambda p: px2xt(p[0] / 2, p[1] / 2)
+    t_top = px2xt(300, h["top"])[1]
+    widths = sorted([(xt((c, r))[1], abs(xt((c, r))[0])) for r, c in h["halfw"]] + [(t_top, 0.02)])
+    mid = 0.62
+
+    def halfw(t):
+        return float(smooth_interp(t, [a for a, _ in widths], [b for _, b in widths]))
+
+    def dome(t):
+        return min(1.0, halfw(t) / halfw(mid)) if t > mid else 1.0
+
+    def surf_f(x, t, grow=0.0):
+        """髪の表面の前向きの奥行き。顔の面より必ず外にする"""
+        rx = max(halfw(t), 1e-4)
+        q = min(abs(x) / rx, 1.0)
+        f = (0.43 * dome(t) + grow) * math.sqrt(max(0.0, 1 - q ** 2.4))
+        if 0.02 < t < 0.95:
+            w = head_section(t)[0]
+            if abs(x) < w:
+                f = max(f, front_f(t, x) + 0.022 + grow)
+        return f
+
+    def P3(x, f, t):
+        return W(x * hh, f0 + f * hh, chin_u() + t * hh)
+
+    def hash_u(name):
+        return sum(map(ord, name)) % 4
+
+    def uv(x, t, k=1.7):
+        return ((x * k) % 1.0, (t - HAIR_T0) / (HAIR_T1 - HAIR_T0))
+
+    objs = []
+    mat = mats["hair"]
+    # 後ろの殻: 上は全周のドーム、下は顔の前を開ける
+    t_end = xt((600, h["back_end"]))[1]
+    ts = np.concatenate([np.linspace(t_end, mid, 30), np.linspace(mid, t_top, 16)[1:]])
+    n = 72
+    verts, uvs, faces = [], [], []
+    for j, t in enumerate(ts):
+        lim = float(np.interp(t, [0.40, mid, 0.74, 0.86, 0.96], [90, 56, 36, 16, 0]))
+        for i in range(n + 1):
+            th = math.radians(lim + (360 - 2 * lim) * i / n)
+            c = math.cos(th)
+            # 毛先: 細い束ごとに先を尖らせて長さを変える
+            tip = (0.08 * abs(math.sin(i * 0.8 + 0.7 * math.sin(i * 0.31))) ** 0.6 + 0.02 * (i % 3)) * max(0.0, 1 - j / 14)
+            tt = t + tip
+            taper = 1 - 0.10 * max(0.0, 1 - j / 9) ** 2
+            x = halfw(tt) * taper * math.copysign(abs(math.sin(th)) ** 0.85, math.sin(th))
+            f = (0.43 if c > 0 else 0.50) * math.copysign(abs(c) ** 0.85, c) * dome(tt) - 0.02
+            if c > 0 and 0.02 < tt < 0.95 and abs(x) < head_section(tt)[0]:
+                f = max(f, front_f(tt, x) + 0.012)
+            verts.append(P3(x, f, tt))
+            uvs.append(((i / n * 3) % 1.0, (tt - HAIR_T0) / (HAIR_T1 - HAIR_T0)))
+    for j in range(len(ts) - 1):
+        for i in range(n):
+            a = j * (n + 1) + i
+            faces.append((a, a + 1, a + n + 2, a + n + 1))
+    objs.append(new_obj("hair_back", verts, faces, mats["hairback"], uvs))
+
+    def sheet(name, left, right, grow, material, cols=7, flat_f=None, belly=0.012):
+        """left/right: (x, t) の列 (上から下)。上端より上はつむじへ自動で絞る"""
+        def edge(pts, t):
+            ps = sorted((b, a) for a, b in pts)
+            if t > ps[-1][0]:
+                return pts[0][0] * (dome(t) / max(dome(ps[-1][0]), 1e-4) if flat_f is None else 1.0)
+            if len(ps) > 3:
+                return float(smooth_interp(t, [a for a, _ in ps], [b for _, b in ps]))
+            return float(np.interp(t, [a for a, _ in ps], [b for _, b in ps]))
+
+        hi = max(left[0][1], right[0][1]) if flat_f is not None else t_top - 0.004
+        lo_l, lo_r = left[-1][1], right[-1][1]
+        rows = 34
+        verts, uvs, faces = [], [], []
+        for j in range(rows):
+            s = j / (rows - 1)
+            for i in range(cols):
+                u = i / (cols - 1)
+                lo = lo_l + (lo_r - lo_l) * u
+                t = hi + (lo - hi) * s
+                a, b = edge(left, t), edge(right, t)
+                x = a + (b - a) * u
+                f = surf_f(x, t, grow) if flat_f is None else flat_f
+                f += belly * 4 * u * (1 - u) * min(1.0, 4 * (1 - s))
+                verts.append(P3(x, f, t))
+                if material in (mats["bang"], mats["lock"]):  # 絵の 1 区画を房 1 本に使う
+                    uvs.append(((hash_u(name) + u * 0.999) / 4, (t - HAIR_T0) / (HAIR_T1 - HAIR_T0)))
+                else:
+                    uvs.append(uv(x, t))
+        for j in range(rows - 1):
+            for i in range(cols - 1):
+                a = j * cols + i
+                faces.append((a, a + 1, a + cols + 1, a + cols))
+        ob = new_obj(name, verts, faces, material, uvs)
+        objs.append(ob)
+        return ob
+
+    for k, (l, r, root) in enumerate(h["bangs"]):
+        lx, rx = xt(l), xt(r)
+        cx = px2xt(root / 2, 300)[0]
+        half = (rx[0] - lx[0]) / 2
+        left = [(cx - half * 1.05, 0.72), ((cx - half + lx[0]) / 2 - 0.004, 0.56), lx]
+        right = [(cx + half * 1.05, 0.72), ((cx + half + rx[0]) / 2 + 0.004, 0.56), rx]
+        sheet(f"hair_bang{k}", left, right, 0.024 + 0.004 * (k % 3), mats["bang"])
+    for k, (l, r, grow) in enumerate(h["locks"]):
+        sheet(f"hair_lock{k}", [xt(p) for p in l], [xt(p) for p in r], grow, mats["lock"])
+    # 前髪の上を覆う頭頂の房 (前へ流れる)
+    for k in range(9):
+        a, b = -0.40 + 0.089 * k, -0.40 + 0.089 * (k + 1) + 0.012
+        sheet(f"hair_top{k}", [(a, 0.74), (a * 1.02, 0.66)], [(b, 0.74), (b * 1.02, 0.66)],
+              0.012 + 0.003 * (k % 2), mat, cols=5)
+    for k, (pts, wd) in enumerate(h.get("strays", [])):
+        line = [xt(p) for p in pts]
+        half = wd * 0.0012
+        sheet(f"hair_stray{k}", [(x - half, t) for x, t in line],
+              [(x + half * (0.2 if i == len(line) - 1 else 1), t) for i, (x, t) in enumerate(line)], 0, mat,
+              cols=3, flat_f=0.04 if pts[0][1] > 850 else -0.05, belly=0)
+    if "pony" in h:
+        l = [xt((a, row)) for row, a, _ in h["pony"]]
+        r = [xt((b, row)) for row, _, b in h["pony"]]
+        sheet("hair_pony", l, r, 0, mat, cols=15, flat_f=-0.16, belly=0.10)
+        sheet("hair_pony2", l, r, 0, mat, cols=15, flat_f=-0.16, belly=-0.10)
+        rl, rr = [[xt(p) for p in side] for side in h["ribbon"]]
+        sheet("hair_ribbon", rl, rr, 0, toon("ribbon", h["ribbon_col"], (0.85, 0.85, 0.9), -0.2), cols=3,
+              flat_f=0.33, belly=0)
+    if "clip" in h:
+        (c, r), col = h["clip"]
+        cm = toon("clip", col, (0.7, 0.75, 0.85), -0.2)
+        cf = surf_f(*xt((c, r)), 0.11) + 0.04
+        for k, (dc, dr) in enumerate(((36, 40), (-20, 58))):
+            a, b = xt((c - dc, r - dr)), xt((c + dc, r + dr))
+            n_ = np.array([-(b[1] - a[1]), b[0] - a[0]])
+            n_ = n_ / np.linalg.norm(n_) * 0.022
+            sheet(f"hair_clip{k}", [(a[0] - n_[0], a[1] - n_[1]), (b[0] - n_[0], b[1] - n_[1])],
+                  [(a[0] + n_[0], a[1] + n_[1]), (b[0] + n_[0], b[1] + n_[1])], 0, cm, cols=3, flat_f=cf + 0.004 * k, belly=0)
+    return objs
+
+
 def build_rig(body, head_parts):
     H = P.H()
     arm = bpy.data.armatures.new("Armature")
@@ -1456,23 +2016,45 @@ def build():
         "hair": toon("hair", shade=(0.72, 0.60, 0.68), shift=0.1, img=hair_img),
         "hairback": toon("hairback", shade=(0.72, 0.60, 0.68), shift=0.2, img=hair_img),
     }
+    if PRESET:  # 目標は影のない描画なので、影はごく薄くする
+        soft = (0.985, 0.94, 0.945)
+        back = preset_hair_texture()
+        mats.update({
+            "bodyskin": toon("bodyskin", PRESET["chest"], soft, -0.5, attr="paint"),
+            "skin": toon("skin", PRESET["chest"], soft, -0.5),
+            "face": toon("face", shade=soft, shift=-0.6, img=preset_face_texture()),
+            "white": toon("eyewhite", shift=-1.0, img=preset_eye_white()),
+            "iris": toon("iris", shift=-1.0, img=preset_iris(), alpha=True),
+            "hilite": toon("hilite", shift=-1.0, img=preset_hilite(), alpha=True),
+            "hair": toon("hair", shade=(0.94, 0.93, 0.95), shift=-0.2, img=back),
+            "hairback": toon("hairback", shade=(0.9, 0.88, 0.92), shift=0.0, img=back),
+            "bang": toon("hairbang", shade=(0.94, 0.93, 0.95), shift=-0.2, img=preset_hair_texture(bang=True)),
+            "lock": toon("hairlock", shade=(0.94, 0.93, 0.95), shift=-0.2, img=preset_hair_texture(lock=True)),
+        })
     body = build_body(mats)
     head = build_head(mats)
-    parts = [head] + eye_parts(mats) + mouth_parts(mats) + face_lines(mats) + ears(mats)
-    parts.append(jaw_line(head, mats))
-    hair = build_hair(mats)
+    lines = preset_eye_decals(mats) if PRESET else face_lines(mats)
+    parts = [head] + eye_parts(mats) + mouth_parts(mats) + lines + ears(mats)
+    if PRESET:
+        hair = preset_hair(mats)
+    else:
+        parts.append(jaw_line(head, mats))
+        hair = build_hair(mats)
     rig = build_rig(body, parts + hair)
     k = P.H() / 1.6
     hh, f0 = P.hh(), M["head_axis_f"] * P.H()
-    outline(body, 0.0008 * k, skip=lambda co: co.z > chin_u() - 0.06 * hh and abs(co.x) < 0.3 * hh)
+    if not PRESET:
+        outline(body, 0.0008 * k, skip=lambda co: co.z > chin_u() - 0.06 * hh and abs(co.x) < 0.3 * hh)
     # 下向きの面 (あご裏) と口まわりは線を出さない。あごの下縁は jaw_line が引く
     under = {tuple(v.co) for v in head.data.vertices if v.normal.z < -0.6 and v.co.z < chin_u() + 0.13 * hh}
-    outline(head, 0.0007 * k, skip=lambda co: tuple(co) in under or (
-        abs(co.x) < 0.09 * hh and chin_u() + 0.08 * hh < co.z < chin_u() + 0.2 * hh))
+    if not PRESET:  # 目標の素顔に輪郭線はない
+        outline(head, 0.0007 * k, skip=lambda co: tuple(co) in under or (
+            abs(co.x) < 0.09 * hh and chin_u() + 0.08 * hh < co.z < chin_u() + 0.2 * hh))
     for ob in parts:
-        if ob.name.startswith("ear"):
+        if ob.name.startswith("ear") and not PRESET:
             outline(ob, 0.00055 * k)
-    outline(bpy.data.objects["hair_shell"], 0.0011 * k, (0.16, 0.08, 0.09))
+    if not PRESET:
+        outline(bpy.data.objects["hair_shell"], 0.0011 * k, (0.16, 0.08, 0.09))
     return body, head, parts, hair, rig
 
 
@@ -1529,7 +2111,8 @@ def check(body):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--height", type=float, default=round(M["height_m"], 3))
+    ap.add_argument("--preset", choices=sorted(PRESETS), help="目標の素顔の再現 (face_presets.json)")
+    ap.add_argument("--height", type=float)
     ap.add_argument("--girth", type=float, default=1.0)
     ap.add_argument("--head", type=float, default=1.0)
     for part in P.PARTS:
@@ -1539,7 +2122,10 @@ def main():
     ap.add_argument("--views", help="描画する視点名 (カンマ区切り)")
     ap.add_argument("--prefix", default="gen")
     a = ap.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
-    P.height, P.girth, P.head = a.height, max(a.girth, 0.3), max(a.head, 0.3)
+    P.height, P.girth, P.head = round(M["height_m"], 3), max(a.girth, 0.3), max(a.head, 0.3)
+    if a.preset:
+        apply_preset(a.preset)
+    P.height = a.height or P.height
     for part in P.PARTS:  # 上限は付けない。破綻を防ぐ最小値だけ
         setattr(P, part, max(getattr(a, part), 0.5))
     bpy.ops.wm.read_factory_settings(use_empty=True)
