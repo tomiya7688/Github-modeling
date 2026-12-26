@@ -1066,9 +1066,9 @@ def build():
     vg.add(range(len(hair.data.vertices)), 1.0, "REPLACE")
     hair.modifiers.new("arm", "ARMATURE").object = arm
 
-    if RAW:
-        swap_bangs(arm, hair, head, mh)
-    back_hair = back_hair_object(arm, head)
+    sys.path.insert(0, ROOT)
+    import maid_hair                                                    # 髪は maid_hair.py の房に差し替える
+    back_hair = maid_hair.build(sys.modules[__name__], arm, hair, face, body, head)
 
     # 目を一回り大きく (周りの肌ごと、全シェイプキーに同じ変形)
     ii = next(i for i, m in enumerate(face.data.materials) if "EyeIris" in m.name)
@@ -1137,6 +1137,7 @@ def build():
     add_outline(back_hair, 0.0009)
 
     pose(arm)
+    maid_hair.finish(sys.modules[__name__], arm)
     props(arm)
     return arm
 
