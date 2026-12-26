@@ -9,7 +9,12 @@ from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(ROOT, "output", "vr_maid")
+OUT = os.environ.get("MAID_OUT") or os.path.join(ROOT, "output", "vr_maid")
+# 目の形: a=つり目寄り (従来) / b=丸いたれ目 / c=b に大きい瞳と光
+EYE = os.environ.get("MAID_EYE", "a")
+# 素顔モード: "1" = Victoria_Rubin / "4" = Sendagaya_Shino の顔を形を変えずに使う (変えるのは色だけ)。空なら従来の改造顔
+RAW = os.environ.get("MAID_FACE", "")
+RAW_OWNER = {"1": "Victoria_Rubin", "4": "Sendagaya_Shino"}.get(RAW)
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 QUICK = "--quick" in ARGS
 random.seed(7)
@@ -216,6 +221,10 @@ def paint_iris(a):
         heart = ((x * x + y * y - 1) ** 3 - x * x * y ** 3) < 0
         heart &= a[..., 3] > 0.5
         a[..., :3][heart] = (1.0, 0.55, 0.78)
+        if EYE == "c":
+            for hx, hy, rx, ry in ((cx - 34, 222, 30, 36), (cx + 34, 286, 12, 12), (cx + 20, 305, 6, 6)):
+                dot = ((xx - hx) / rx) ** 2 + ((yy - hy) / ry) ** 2 < 1
+                a[..., :3][dot & (a[..., 3] > 0.5)] = (1.0, 1.0, 1.0)
     return a
 
 
@@ -569,6 +578,9 @@ def add_lashes(face):
             side = Vector((s_ * 1.0, 0, -0.15)).normalized() * wd * 0.5
             n0 = len(verts)
             mid = p + tip_dir * ln * 0.55
+            if EYE != "a":
+                ln *= 0.6
+                mid = p + tip_dir * ln * 0.55
             tip = p + tip_dir * ln + Vector((s_ * ln * 0.30, 0, -ln * 0.05))
             verts += [p - side, p + side, mid + side * 0.45, mid - side * 0.45, tip]
             faces += [(n0, n0 + 1, n0 + 2, n0 + 3), (n0 + 3, n0 + 2, n0 + 4)]
@@ -833,11 +845,84 @@ def bow(name, center, normal, w, m, tail=1.0, roll=0.0, group=None, arm=None, kn
 
 
 # ---------------------------------------------------------------- 本体
+def owner_part(arm, owner, part):
+    """別の土台の部品を、頭の位置を合わせて持ってくる。"""
+    S = import_vrm(owner)
+    sarm, ob = S["Armature"], S[part]
+    d = (arm.matrix_world @ arm.data.bones["J_Bip_C_Head"].head_local
+         - sarm.matrix_world @ sarm.data.bones["J_Bip_C_Head"].head_local)
+    mw = ob.matrix_world.copy()
+    ob.parent = None
+    ob.modifiers.clear()
+    ob.matrix_world = Matrix.Identity(4)
+    for_keys = ob.data.shape_keys.key_blocks if ob.data.shape_keys else []
+    ob.data.transform(Matrix.Translation(d) @ mw, shape_keys=bool(for_keys))
+    for o in S["_all"]:
+        try:
+            if o != ob:
+                bpy.data.objects.remove(o)
+        except ReferenceError:
+            pass
+    if ob.name not in bpy.context.collection.all_objects:
+        bpy.context.collection.objects.link(ob)
+    return ob
+
+
+def swap_face(arm, old, owner):
+    new = owner_part(arm, owner, "Face")
+    bpy.data.objects.remove(old)
+    new.parent = arm
+    new.modifiers.new("arm", "ARMATURE").object = arm
+    return new
+
+
+def swap_bangs(arm, hair, head, material):
+    """メイドの髪の前髪を消し、素顔の持ち主の前髪に差し替える。"""
+    def front(me):
+        out = []
+        for c in components(me):
+            co = [me.vertices[i].co for i in c]
+            cy = sum(p.y for p in co) / len(co) - head.y
+            cx = sum(p.x for p in co) / len(co)
+            if cy > 0.035 and abs(cx) < 0.085 and max(p.z for p in co) - head.z > 0.07:
+                out.append(set(c))
+        return set().union(*out) if out else set()
+
+    def keep_only(ob, verts, invert):
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        bm.verts.ensure_lookup_table()
+        dele = [v for v in bm.verts if (v.index in verts) == invert]
+        bmesh.ops.delete(bm, geom=dele, context="VERTS")
+        bm.to_mesh(ob.data)
+        bm.free()
+
+    keep_only(hair, front(hair.data), True)
+    bangs = owner_part(arm, RAW_OWNER, "Hair001")
+    keep_only(bangs, front(bangs.data), False)
+    bangs.data.materials.clear()
+    bangs.data.materials.append(material)
+    for p in bangs.data.polygons:
+        p.material_index = 0
+    bangs.name = "Bangs"
+    bangs.parent = arm
+    vg = bangs.vertex_groups.get("J_Bip_C_Head") or bangs.vertex_groups.new(name="J_Bip_C_Head")
+    for g in list(bangs.vertex_groups):
+        if g.name != "J_Bip_C_Head":
+            bangs.vertex_groups.remove(g)
+    vg = bangs.vertex_groups["J_Bip_C_Head"]
+    vg.add(range(len(bangs.data.vertices)), 1.0, "REPLACE")
+    bangs.modifiers.new("arm", "ARMATURE").object = arm
+    add_outline(bangs, 0.0009)
+
+
 def build():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     V = import_vrm("Victoria_Rubin")
     H = import_vrm("HairSample_Female")
     arm, face, body = V["Armature"], V["Face"], V["Body"]
+    if RAW_OWNER and RAW_OWNER != "Victoria_Rubin":
+        face = swap_face(arm, face, RAW_OWNER)
     harm, hair = H["Armature"], H["Hair001"]
     bone = lambda a, n: a.matrix_world @ a.data.bones[n].head_local
     off = bone(arm, "J_Bip_C_Head") - bone(harm, "J_Bip_C_Head")
@@ -945,7 +1030,7 @@ def build():
             elif "HairBack" in n:
                 continue
             elif "Face_00_SKIN" in n:
-                nm = toon(n, face_img, shadow=(0.97, 0.86, 0.86), lit_range=(-0.75, -0.35))
+                nm = toon(n, img if RAW else face_img, shadow=(0.97, 0.86, 0.86), lit_range=(-0.75, -0.35))
             elif "EyeIris" in n:
                 nm = toon(n, iris, shadow=(0.85, 0.8, 0.9), ao=0, alpha="BLEND")
             elif "Brow" in n:
@@ -953,7 +1038,7 @@ def build():
             elif "Eyelash" in n:
                 nm = toon(n, img, tint=lin((96, 54, 112)), ao=0, alpha="BLEND", shadow=(1, 1, 1))
             elif "Eyeline" in n:
-                nm = toon(n, liner, tint=lin((100, 58, 110)), ao=0, alpha="BLEND", shadow=(1, 1, 1))
+                nm = toon(n, img if RAW else liner, tint=lin((100, 58, 110)), ao=0, alpha="BLEND", shadow=(1, 1, 1))
             elif "Highlight" in n or "Extra" in n:
                 nm = toon(n, img, ao=0, alpha="BLEND", shadow=(1, 1, 1))
             else:
@@ -981,6 +1066,8 @@ def build():
     vg.add(range(len(hair.data.vertices)), 1.0, "REPLACE")
     hair.modifiers.new("arm", "ARMATURE").object = arm
 
+    if RAW:
+        swap_bangs(arm, hair, head, mh)
     back_hair = back_hair_object(arm, head)
 
     # 目を一回り大きく (周りの肌ごと、全シェイプキーに同じ変形)
@@ -989,7 +1076,7 @@ def build():
     skipv = {v for p in face.data.polygons if p.material_index in skip for v in p.vertices}
     iv = {v for p in face.data.polygons if p.material_index == ii for v in p.vertices}
     keys = face.data.shape_keys.key_blocks
-    for s_ in (1, -1):
+    for s_ in (() if RAW else (1, -1)):
         q = [keys[0].data[i].co for i in iv if keys[0].data[i].co.x * s_ > 0]
         c = sum(q, Vector()) / len(q)
         for k in keys:
@@ -1005,12 +1092,23 @@ def build():
                 co = k.data[i].co
                 co.x += (co.x - c.x) * 0.13 * w
                 co.z += (co.z - c.z) * 0.16 * w
+                if EYE != "a":
+                    co.z += (co.z - c.z) * 0.14 * w                  # 縦に大きく
+                    co.z -= (co.x - c.x) * s_ * 0.13 * w             # 目尻を下げる
+                    co.z -= 0.0025 * w                               # 少し下げて幼い配置に
+        if EYE == "c":
+            for k in keys:
+                for i in iv:
+                    if keys[0].data[i].co.x * s_ > 0:
+                        co = k.data[i].co
+                        co.x = c.x + (co.x - c.x) * 1.10
+                        co.z = c.z - 0.0025 + (co.z - c.z + 0.0025) * 1.10
 
     # 眉は細く短く (全シェイプキーに同じ変形)
     bi = next(i for i, m in enumerate(face.data.materials) if "Brow" in m.name)
     bv = sorted({v for p in face.data.polygons if p.material_index == bi for v in p.vertices})
     keys = face.data.shape_keys.key_blocks
-    for s_ in (1, -1):
+    for s_ in (() if RAW else (1, -1)):
         side = [i for i in bv if keys[0].data[i].co.x * s_ > 0]
         c = sum((keys[0].data[i].co for i in side), Vector()) / len(side)
         for k in keys:
@@ -1020,19 +1118,20 @@ def build():
                 co.x = c.x + (co.x - c.x) * 0.9
 
     # 表情: 口は閉じたまま、口角だけ少し上げる (キー番号は targetNames の順)
-    keys["target_25"].value = 0.35  # Fcl_MTH_Fun
-    keys["target_7"].value = 0.2    # Fcl_BRW_Joy
+    keys["target_25"].value = 0.0 if RAW else 0.35  # Fcl_MTH_Fun
+    keys["target_7"].value = 0.0 if RAW else 0.2    # Fcl_BRW_Joy
 
     dress(arm, body, hair, off, head)
 
     add_outline(body, 0.00105)
-    shape_mouth(face)
-    shape_jaw(face)
-    open_side_hair(hair, face)
-    add_jawline(face, 0.0009)
-    LASH_TEX.update({i: tex_of(m) for i, m in enumerate(face.data.materials)
-                     if "Eyeline" in m.name or "Eyelash" in m.name})
-    add_lashes(face)
+    if not RAW:
+        shape_mouth(face)
+        shape_jaw(face)
+        open_side_hair(hair, face)
+        add_jawline(face, 0.0009)
+        LASH_TEX.update({i: tex_of(m) for i, m in enumerate(face.data.materials)
+                         if "Eyeline" in m.name or "Eyelash" in m.name})
+        add_lashes(face)
     add_outline(hair, 0.0009)
     add_outline(back_hair, 0.0009)
 
