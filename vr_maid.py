@@ -5,7 +5,7 @@
 """
 import bpy, bmesh, math, os, sys, shutil, tempfile, random
 import numpy as np
-from mathutils import Vector, Matrix
+from mathutils import Vector, Matrix, Quaternion
 from mathutils.bvhtree import BVHTree
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -1617,14 +1617,17 @@ def dress(arm, body, hair, off, head):
             zc = a.z - 0.002
             n = 40
             ringdir = [Vector((0, math.cos(2 * math.pi * i / n), math.sin(2 * math.pi * i / n))) for i in range(n)]
-            x0, x1 = (x - 0.006, x + 0.014) if x < 0.4 else (x - 0.018, x + 0.028)
+            flat = 1.0
+            if x > 0.4:  # 手首は前後に広く上下に薄い
+                yc, zc, rad, flat = a.y + 0.012, a.z + 0.001, 0.0263, 0.82
+            x0, x1 = (x - 0.006, x + 0.014) if x < 0.4 else (x - 0.018, x + 0.027)
             verts = []
             for i in range(n):
                 for xx in (x0, (x0 + x1) / 2, x1):
-                    verts.append(Vector((s * xx, yc, zc)) + ringdir[i] * rad)
+                    verts.append(Vector((s * xx, yc, zc)) + Vector((0, ringdir[i].y, ringdir[i].z * flat)) * rad)
             mesh_obj("cuff", verts, grid_faces(n, 3, loop=True), blue, group=g, arm=arm)
             for xx, sgn in (((x0, -1), (x1, 1)) if x > 0.4 else ((x1, 1),)):
-                path = [Vector((s * xx, yc, zc)) + d * (rad - 0.001) for d in ringdir]
+                path = [Vector((s * xx, yc, zc)) + Vector((0, d.y, d.z * flat)) * (rad - 0.001) for d in ringdir]
                 outd = [(d * 0.8 + Vector((s * sgn * 0.75, 0, 0))).normalized() for d in ringdir]
                 frill("cuff_frill", path, outd, ringdir, wid if x > 0.4 else 0.018, 13, 0.0055, white,
                       loop=True, group=g, arm=arm, per=8)
@@ -1717,23 +1720,76 @@ def ik(arm, side, wrist, pole, twist):
     rot_world(arm, h, Q(axis, twist * 0.5))
 
 
+def aim_hand(arm, side, fingers, palm):
+    """手を「指の向き + 手のひらの向き」で置く。ひねりは前腕に6割持たせて手首がつぶれないようにする"""
+    def frame():
+        W = pbhead(arm, f"J_Bip_{side}_Hand")
+        u, m, v = (pbhead(arm, f"J_Bip_{side}_{n}1") - W for n in ("Index", "Middle", "Little"))
+        n = u.cross(v).normalized() * (1 if side == "R" else -1)
+        return basis(m, n)
+
+    def basis(f, n):
+        x = f.normalized()
+        y = (n - x * n.dot(x)).normalized()
+        return Matrix((x, y, x.cross(y))).transposed()
+
+    goal = basis(Vector(fingers), Vector(palm))
+    q = (goal @ frame().inverted()).to_quaternion()
+    axis = (pbhead(arm, f"J_Bip_{side}_Hand") - pbhead(arm, f"J_Bip_{side}_LowerArm")).normalized()
+    tw = math.degrees(2 * math.atan2(Vector((q.x, q.y, q.z)).dot(axis), q.w))
+    tw = (tw + 180) % 360 - 180
+    rot_world(arm, f"J_Bip_{side}_LowerArm", Q(axis, tw * 0.6))
+    rot_world(arm, f"J_Bip_{side}_Hand", (goal @ frame().inverted()).to_quaternion())
+
+
+def curl_fingers(arm, side, curls):
+    """指ごとの (付け根, 中, 先) の曲げ角。開きは中指へ寄せて揃える"""
+    W = pbhead(arm, f"J_Bip_{side}_Hand")
+    u, m, v = (pbhead(arm, f"J_Bip_{side}_{n}1") - W for n in ("Index", "Middle", "Little"))
+    palm = u.cross(v).normalized() * (1 if side == "R" else -1)
+
+    def seg(f, k):
+        nxt = f"J_Bip_{side}_{f}{k + 1}" if k < 3 else f"J_Bip_{side}_{f}3_end"
+        return (pbhead(arm, nxt) - pbhead(arm, f"J_Bip_{side}_{f}{k}")).normalized()
+
+    mid = seg("Middle", 1)
+    for f, degs in curls.items():
+        d = seg(f, 1)
+        flat = d - palm * d.dot(palm)
+        mflat = mid - palm * mid.dot(palm)
+        rot_world(arm, f"J_Bip_{side}_{f}1", Quaternion().slerp(flat.rotation_difference(mflat), 0.45))
+        for k, deg in enumerate(degs, 1):
+            axis = seg(f, k).cross(palm).normalized()
+            rot_world(arm, f"J_Bip_{side}_{f}{k}", Q(axis, deg))
+
+
+def touch_thumb(arm, side, target, amount=1.0):
+    """親指の先を目標点へ寄せる (CCD)。曲げすぎないよう関節ごとに上限をかける"""
+    limit = {1: 50.0, 2: 35.0, 3: 35.0}
+    used = dict.fromkeys(limit, 0.0)
+    for _ in range(12):
+        for k in (3, 2, 1):
+            n = f"J_Bip_{side}_Thumb{k}"
+            o = pbhead(arm, n)
+            q = (pbhead(arm, f"J_Bip_{side}_Thumb3_end") - o).rotation_difference(target - o)
+            step = min(math.degrees(q.angle) * 0.5 * amount, limit[k] - used[k])
+            if step > 0.05:
+                used[k] += step
+                rot_world(arm, n, Q(q.axis, step))
+
+
 def pose(arm):
     bpy.context.view_layer.update()
-    # 指を曲げる
-    for side, s, amounts in (("R", 1, {"Index": 22, "Middle": 48, "Ring": 58, "Little": 64}),
-                             ("L", -1, {"Index": 14, "Middle": 24, "Ring": 32, "Little": 40})):
-        for f, deg in amounts.items():
-            for k in (1, 2, 3):
-                n = f"J_Bip_{side}_{f}{k}"
-                if n in arm.pose.bones:
-                    rot_world(arm, n, Q((0, 1, 0), s * deg * (1.0 if k < 3 else 0.7)))
-        for k, deg in ((1, 10), (2, 22), (3, 22)):
-            n = f"J_Bip_{side}_Thumb{k}"
-            if n in arm.pose.bones:
-                rot_world(arm, n, Q((0, 0, 1), -s * deg))
-    ik(arm, "R", Vector((0.225, 0.12, 1.34)), Vector((0.7, -0.15, -1)), -95)
-    ik(arm, "L", Vector((-0.30, 0.045, 0.935)), Vector((-0.8, -0.6, 0.1)), 12)
-    rot_world(arm, "J_Bip_R_Hand", Q((0, 1, 0), -12))
+    # 右手: 飴の棒を親指と人差し指でつまみ、中指〜小指は順に深く握る
+    ik(arm, "R", Vector((0.232, 0.095, 1.308)), Vector((0.75, 0.35, -1)), 0)
+    aim_hand(arm, "R", (-0.50, 0.15, 0.85), (-0.68, 0.73, 0.05))
+    curl_fingers(arm, "R", {"Index": (30, 34, 22), "Middle": (50, 58, 38), "Ring": (62, 70, 45), "Little": (70, 76, 48)})
+    touch_thumb(arm, "R", pbhead(arm, "J_Bip_R_Index3_end").lerp(pbhead(arm, "J_Bip_R_Index3"), 0.35))
+    # 左手: 下げた手は甲を見せ、手首を少し外へ返して指を人差し指から小指へ順に丸める
+    ik(arm, "L", Vector((-0.30, 0.045, 0.935)), Vector((-0.8, -0.6, 0.1)), 0)
+    aim_hand(arm, "L", (-0.62, 0.22, -0.75), (0.55, -0.72, -0.40))
+    curl_fingers(arm, "L", {"Index": (8, 16, 12), "Middle": (20, 28, 18), "Ring": (30, 36, 24), "Little": (26, 30, 20)})
+    touch_thumb(arm, "L", pbhead(arm, "J_Bip_L_Index2"), 0.45)
     rot_world(arm, "J_Bip_C_Neck", Q((0, 1, 0), 3))
     rot_world(arm, "J_Bip_C_Head", Q((0, 1, 0), 6))
     rot_world(arm, "J_Bip_C_Head", Q((0, 0, 1), 3))
@@ -1757,12 +1813,12 @@ def bez(pts, n):
 def props(arm):
     hotpink = MATS["hotpink"]
     pink = MATS["pink"]
-    # ハートのキャンディ (右手の親指と人差し指の間)
-    a = pbhead(arm, "J_Bip_R_Index2")
-    b = pbhead(arm, "J_Bip_R_Thumb3")
-    grip = (a + b) / 2 + Vector((0, 0.006, 0))
-    d = Vector((-0.22, 0.28, 0.9)).normalized()
-    tube("stick", [grip - d * 0.035, grip + d * 0.085], 0.0042, mat("stick", (250, 246, 250)), seg=10)
+    # ハートのキャンディ (右手の親指と人差し指でつまむ)
+    a = pbhead(arm, "J_Bip_R_Index3_end").lerp(pbhead(arm, "J_Bip_R_Index3"), 0.35)
+    b = pbhead(arm, "J_Bip_R_Thumb3_end").lerp(pbhead(arm, "J_Bip_R_Thumb3"), 0.35)
+    grip = (a + b) / 2
+    d = Vector((-0.70, 0.14, 0.70)).normalized()
+    tube("stick", [grip - d * 0.028, grip + d * 0.085], 0.0034, mat("stick", (250, 246, 250)), seg=10)
     c = grip + d * 0.122
     candy = mat("candy", (252, 150, 184), shadow=(0.75, 0.5, 0.7), gloss=1.0, rim=0.5)
     heart("candy", c, Vector((0, 1, 0)), 0.047, candy, depth=0.28, roll=0.45)
