@@ -15,6 +15,7 @@ import bpy
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+sys.path[:0] = [str(Path(str(Path(__file__).resolve().parents[3])) / d) for d in ("tools", "legacy", "kit", "characters", "hair")]
 import gen_base as gb  # noqa: E402
 
 

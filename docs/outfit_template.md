@@ -4,7 +4,7 @@
 
 ## 1. 自分の服を作る
 
-1. `templates/my_outfit_example.py` を同じ `templates/` の中にコピーする (例: `templates/my_dress.py`)。
+1. `outfits/templates/my_outfit_example.py` を同じ `outfits/templates/` の中にコピーする (例: `outfits/templates/my_dress.py`)。
 2. `NAME` (一覧に出る名前) と、色や数値を書き換える。
 3. 保存して開き直す (または `outfits.refresh()`)。ファイル名が衣装のキーになり、一覧と GUI に自動で出る。
 

@@ -2,26 +2,26 @@
 
 Blender 用のモデリング素材です。動作確認は Blender 5.3.1 (Linux) だけで、Windows 版と GUI の画面操作は未確認です。
 
-## 中身
-| ファイル | 内容 |
+## フォルダ
+| 場所 | 内容 |
 |---|---|
 | `models/` | 完成モデル (ベースモデルとキャラ)。詳細は `models/README.md` |
-| `base_model.py` | 着衣のベースモデルを作る |
-| `vr_maid.py`, `chara_*.py` | VRoid 素体を改造したキャラ |
-| `vr_body.py` | 体型と身長の調整 |
-| `dressup_ui.py` | 着せ替え・髪型・体型のパネル |
-| `outfits.py`, `outfit_templates.py`, `templates/` | 衣装と服のテンプレート |
-| `modeling_kit.py` | 補助アドオン |
-| `mmd_base.py`, `girl_*.py` | 旧版の自作素体と改造モデル |
+| `characters/` | `base_model.py` (着衣のベースモデル)、`vr_maid.py`・`chara_*.py` (VRoid 素体を改造したキャラ) |
+| `kit/` | 体型と身長の調整 (`vr_body.py`)、ポーズ、着せ替えパネル (`dressup_ui.py`) |
+| `outfits/` | 衣装の仕組みと服のテンプレート (`outfits/templates/`) |
+| `hair/` | 髪型 |
+| `tests/`, `tools/` | テストと検査の道具 |
+| `docs/` | 手順書。調査メモは `docs/research/` |
+| `legacy/` | 使っていない旧版 (自作素体、`girl_*`、`hq_*`、補助アドオンなど) と、その出力 |
 
-テスト: `blender -b --factory-startup --python-exit-code 1 --python test_kit.py` (`test_mmd.py` も同様)
+テスト: `blender -b --factory-startup --python-exit-code 1 --python legacy/test_kit.py` (`legacy/test_mmd.py` も同様)
 
 ## 現状
 - `models/` の VRoid 系モデルには、ボーンと表情モーフがあります。
 - PMX の書き出しは未対応です。
 - `.glb` には輪郭線とトゥーンの影が入りません。
 - 髪は、板状や直線的に見える角度が残っています。
-- 旧版 (`mmd_base.py`, `girl_*.py`) には、ボーンと表情モーフがありません。
+- 旧版 (`legacy/`) には、ボーンと表情モーフがありません。
 
 ## 出どころ
-`models/` と現行のキャラは、VRoid のサンプルモデル (モデル内の表記は CC0、公式ページでは未確認) を土台にしています。`mmd_base.py` と `girl_*.py` は新規に書いたものです。
+`models/` と現行のキャラは、VRoid のサンプルモデル (モデル内の表記は CC0、公式ページでは未確認) を土台にしています。`legacy/mmd_base.py` と `legacy/girl_*.py` は新規に書いたものです。

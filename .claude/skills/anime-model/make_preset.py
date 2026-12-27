@@ -11,6 +11,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(Path(str(ROOT)) / d) for d in ("tools", "legacy", "kit", "characters", "hair")]
 import analyze_vrm as av  # noqa: E402
 
 TARGETS = {"face1": "Victoria_Rubin", "face4": "Sendagaya_Shino"}
@@ -35,5 +36,5 @@ for tag, name in TARGETS.items():
             a[bad] = np.interp(i[bad], i[~bad], a[~bad])
         d[k] = np.round(a, 5).tolist()
     out["targets"][tag] = d
-(ROOT / "face_presets.json").write_text(json.dumps(out), encoding="utf-8")
+(ROOT / "legacy" / "face_presets.json").write_text(json.dumps(out), encoding="utf-8")
 print("face_presets.json", list(out["targets"]))

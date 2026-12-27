@@ -13,6 +13,7 @@ import bpy
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2]))
+sys.path[:0] = [str(Path(str(HERE.parents[2])) / d) for d in ("tools", "legacy", "kit", "characters", "hair")]
 import gen_base as gb  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("cmp", HERE / "compare.py")

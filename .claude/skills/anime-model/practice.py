@@ -9,6 +9,7 @@ from pathlib import Path
 import bpy, numpy as np
 ROOT=Path(__file__).resolve().parents[3]
 sys.path.insert(0,str(ROOT))
+sys.path[:0] = [str(Path(str(ROOT)) / d) for d in ("tools", "legacy", "kit", "characters", "hair")]
 spec=ROOT/'.claude/skills/anime-model/overlay.py'
 ov={'__file__':str(spec),'__name__':'ov'}
 exec(compile(spec.read_text().replace('\nmain()\n','\n'),str(spec),'exec'),ov)
