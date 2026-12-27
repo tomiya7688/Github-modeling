@@ -621,7 +621,7 @@ def add_outline(obj, thickness, only=None):
         src = me.materials[i]
         img = tex_of(src)
         col = None if img else tuple(next(nd for nd in src.node_tree.nodes if nd.type == "RGB").outputs[0].default_value)[:3]
-        sock = SOCK_Z if "Body_00_SKIN" in src.name else None
+        sock = None                             # 靴下は outfits の別オブジェクト
         me.materials.append(toon(src.name + "_line", img=img, color=col, outline=True, sock=sock))
     mod = obj.modifiers.new("outline", "SOLIDIFY")
     mod.thickness = thickness
@@ -919,6 +919,130 @@ def swap_bangs(arm, hair, head, material):
     add_outline(bangs, 0.0009)
 
 
+def add_underwear(arm, body):
+    """服の下の下着: ブラ、ショーツ、ドロワーズ。覆う面の広い形で、メイド服の色 (白・水色・ピンク) に揃える。
+    肌の面を少し浮かせて作るので体型と骨に追従する。着脱できるようコレクション "underwear" にまとめる。"""
+    coll = bpy.data.collections.new("underwear")
+    bpy.context.scene.collection.children.link(coll)
+    skin = {i for i, m in enumerate(body.data.materials) if "Body_00_SKIN" in m.name}
+    tree = bvh_of(body, pred=lambda c: abs(c.x) < 0.2, mats=skin)
+    inner = toon("underwear_inner", color=lin((244, 232, 240)), shadow=(0.72, 0.64, 0.82))
+    outer = toon("underwear_outer", color=lin((250, 248, 253)), shadow=(0.70, 0.66, 0.84))
+    lace = mat("underwear_lace", (158, 217, 242))
+    ribbon = mat("underwear_ribbon", (250, 134, 176))
+    frill_m = mat("underwear_frill", (244, 236, 250), shadow=(0.62, 0.50, 0.82))
+
+    def to_coll(objs):
+        for o in objs:
+            for u in list(o.users_collection):
+                u.objects.unlink(o)
+            coll.objects.link(o)
+
+    def layer(name, z0, z1, xmax, thick, material, leg=0.0):
+        """肌のうち z0..z1 の帯を浮かせる。leg: 脚ぐりの切り上がり (中央から外へ上がる傾き)。"""
+        ob = body.copy()
+        ob.data = body.data.copy()
+        ob.name = name
+        coll.objects.link(ob)
+        for m in list(ob.modifiers):
+            if m.type != "ARMATURE":
+                ob.modifiers.remove(m)
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        bmesh.ops.delete(bm, context="FACES", geom=[f for f in bm.faces if f.material_index not in skin])
+
+        def cut(co, no, faces=None):
+            fs = list(bm.faces) if faces is None else faces
+            geom = fs + list({e for f in fs for e in f.edges}) + list({v for f in fs for v in f.verts})
+            bmesh.ops.bisect_plane(bm, geom=geom, plane_co=co, plane_no=no)
+
+        cut((0, 0, z0), (0, 0, 1))
+        cut((0, 0, z1), (0, 0, 1))
+        if leg:
+            for sx in (1, -1):
+                cut((sx * 0.02, 0, z0), (-sx * leg, 0, 1), [f for f in bm.faces if f.calc_center_median().x * sx > 0])
+
+        def outside(f):
+            c = f.calc_center_median()
+            low = z0 + leg * max(abs(c.x) - 0.02, 0.0)
+            return not (low <= c.z <= z1) or abs(c.x) > xmax
+
+        bmesh.ops.delete(bm, context="FACES", geom=[f for f in bm.faces if outside(f)])
+        bmesh.ops.delete(bm, context="VERTS", geom=[v for v in bm.verts if not v.link_faces])
+        bm.normal_update()
+        for v, n in [(v, v.normal.copy()) for v in bm.verts]:
+            v.co += n * thick
+        bm.to_mesh(ob.data)
+        bm.free()
+        ob.data.materials.clear()
+        ob.data.materials.append(material)
+        for p in ob.data.polygons:
+            p.material_index = 0
+        print("UNDERWEAR", name, len(ob.data.polygons), "faces")
+        return ob
+
+    def trim(ob, z, side=0):
+        ring = [v.co for v in ob.data.vertices if abs(v.co.z - z) < 0.004 and (not side or v.co.x * side > 0)]
+        if len(ring) < 8:
+            return
+        c = sum(ring, Vector()) / len(ring)
+        ring = sorted(ring, key=lambda p: math.atan2(p.x - c.x, p.y - c.y))
+        before = set(bpy.data.objects)
+        tube(ob.name + "_lace", [p.copy() for p in ring] + [ring[0].copy()], 0.0028, lace, seg=6, cap=False, line=0)
+        to_coll(set(bpy.data.objects) - before)
+
+    def straps(name, z, x, gap, w=0.006):
+        """前身頃の上端 → 肩 → 後ろ身頃の上端。肌に光線を当てて沿わせる。"""
+        def hit(origin, d):
+            h = tree.ray_cast(origin, d)
+            return None if h[0] is None else h[0] - d * gap
+
+        for sx in (1, -1):
+            front = [hit(Vector((sx * x, 0.6, z + (1.385 - z) * t / 8)), Vector((0, -1, 0))) for t in range(9)]
+            top = [hit(Vector((sx * x, y, 1.40)), Vector((0, 0, -1))) for y in (0.02, 0.0, -0.02)]   # 頭に当てない高さから
+            back = [hit(Vector((sx * x, -0.6, z + (1.385 - z) * t / 8)), Vector((0, 1, 0))) for t in range(8, -1, -1)]
+            pts = [p for p in front + top + back if p is not None]
+            verts = [p + Vector((dx, 0, 0)) for p in pts for dx in (-w, w)]
+            before = set(bpy.data.objects)
+            mesh_obj(name + "_strap", verts, grid_faces(len(pts), 2), outer, line=0, group="J_Bip_C_UpperChest", arm=arm)
+            to_coll(set(bpy.data.objects) - before)
+
+    panties = layer("panties", 0.825, 0.945, 0.20, 0.0018, inner, leg=0.55)
+    drawers = layer("drawers", 0.755, 0.995, 0.22, 0.011, outer)   # ふくらんだ形。中の飾りが突き抜けない余裕
+    bra = layer("bra", 1.195, 1.305, 0.135, 0.0018, inner)
+    trim(drawers, 0.995)
+    trim(bra, 1.195)
+    trim(bra, 1.305)
+    straps("bra", 1.29, 0.062, 0.003)
+
+    def ribbon_at(name, ob, z, size):
+        near = [v.co for v in ob.data.vertices if abs(v.co.x) < 0.012 and abs(v.co.z - z) < 0.012]
+        if not near:
+            return
+        y = max(c.y for c in near)
+        before = set(bpy.data.objects)
+        bow(name, Vector((0, y + 0.004, z)), Vector((0, 1, 0.1)), size, ribbon, tail=0.8)
+        to_coll(set(bpy.data.objects) - before)
+
+    ribbon_at("bra_bow", bra, 1.262, 0.017)
+    ribbon_at("panties_bow", panties, 0.938, 0.010)
+    ribbon_at("drawers_bow", drawers, 0.985, 0.022)
+    # ドロワーズの裾: 脚ごとのフリルと水色の縁
+    for side in (1, -1):
+        ring = [v.co.copy() for v in drawers.data.vertices if abs(v.co.z - 0.755) < 0.004 and v.co.x * side > 0]
+        if len(ring) < 8:
+            continue
+        c = sum(ring, Vector()) / len(ring)
+        ring.sort(key=lambda p: math.atan2(p.x - c.x, p.y - c.y))
+        ring.append(ring[0].copy())
+        out = [Vector((p.x - c.x, p.y - c.y, 0)).normalized() for p in ring]
+        before = set(bpy.data.objects)
+        frill("drawers_frill", ring, [Vector((0, 0, -1))] * len(ring), out, 0.024, 16, 0.005, frill_m)
+        tube("drawers_hem", ring, 0.0028, lace, seg=6, cap=False, line=0)
+        to_coll(set(bpy.data.objects) - before)
+    return coll
+
+
 def build():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     V = import_vrm("Victoria_Rubin")
@@ -1027,7 +1151,7 @@ def build():
             if "Tops" in n:
                 nm = toon(n, one, shadow=(0.66, 0.52, 0.76), rim=0.1)
             elif "Body_00_SKIN" in n:
-                nm = toon(n, skin, shadow=(0.82, 0.55, 0.55), lit_range=(-0.05, 0.4), sock=SOCK_Z, neck=chin_z(face))
+                nm = toon(n, skin, shadow=(0.82, 0.55, 0.55), lit_range=(-0.05, 0.4), neck=chin_z(face))
             elif "Shoes" in n:
                 nm = toon(n, shoe, gloss=0.5)
             elif "HairBack" in n:
@@ -1125,7 +1249,9 @@ def build():
     keys["target_7"].value = 0.0 if RAW else 0.2    # Fcl_BRW_Joy
 
     enlarge_bust(body)
-    dress(arm, body, hair, off, head)
+    add_underwear(arm, body)
+    import outfits                                                      # 服はコレクション outfit_maid にまとめる
+    outfits.build_outfit("maid", outfits.Ctx(sys.modules[__name__], arm, body, head, hair, off))
 
     add_outline(body, 0.00105)
     if RAW:
