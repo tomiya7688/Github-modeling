@@ -1,0 +1,1060 @@
+{
+ "maid_fix": {
+  "crown_tips": {
+   "from_az": 75,
+   "drop": 20,
+   "stagger": 16
+  },
+  "cap_trim": {
+   "height": 0.085,
+   "back": 0.035
+  }
+ },
+ "shape_keys": {
+  "mouth_fun": "target_25",
+  "brow_joy": "target_7",
+  "brow_fun": "target_6",
+  "eye_joy": "target_15"
+ },
+ "accent_materials": {
+  "Victoria_Rubin": "HAIR_03",
+  "Vivi": "HAIR_03",
+  "HairSample_Female": "HAIR_02",
+  "Sendagaya_Shino": "HAIR_02"
+ },
+ "heads": {
+  "ichigo": {
+   "base": "Victoria_Rubin",
+   "hair": {
+    "style": "twintail",
+    "color": [
+     250,
+     180,
+     205
+    ]
+   },
+   "iris": {
+    "colors": [
+     [
+      120,
+      20,
+      60
+     ],
+     [
+      226,
+      60,
+      105
+     ],
+     [
+      255,
+      170,
+      185
+     ]
+    ],
+    "pattern": "heart",
+    "pattern_color": [
+     255,
+     235,
+     240
+    ]
+   },
+   "lash": [
+    110,
+    45,
+    60
+   ],
+   "brow": [
+    205,
+    120,
+    135
+   ],
+   "blush": {
+    "color": [
+     255,
+     140,
+     150
+    ],
+    "strength": 0.4
+   },
+   "expression": {
+    "mouth_fun": 0.3,
+    "brow_joy": 0.2
+   },
+   "mouth_shrink": 0.18,
+   "ornaments": [
+    {
+     "type": "bow",
+     "el": 40,
+     "az": 68,
+     "size": 0.062,
+     "color": [
+      226,
+      70,
+      96
+     ]
+    },
+    {
+     "type": "bow",
+     "el": 40,
+     "az": -68,
+     "size": 0.062,
+     "color": [
+      226,
+      70,
+      96
+     ]
+    },
+    {
+     "type": "heart",
+     "el": 30,
+     "az": 32,
+     "size": 0.024,
+     "color": [
+      255,
+      250,
+      252
+     ]
+    }
+   ]
+  },
+  "ramune": {
+   "base": "Victoria_Rubin",
+   "hair": {
+    "style": "bob",
+    "color": [
+     165,
+     205,
+     250
+    ]
+   },
+   "iris": {
+    "colors": [
+     [
+      25,
+      45,
+      130
+     ],
+     [
+      50,
+      140,
+      230
+     ],
+     [
+      150,
+      240,
+      255
+     ]
+    ],
+    "pattern": "sparkle",
+    "pattern_color": [
+     255,
+     255,
+     255
+    ]
+   },
+   "lash": [
+    50,
+    55,
+    100
+   ],
+   "brow": [
+    120,
+    150,
+    200
+   ],
+   "blush": {
+    "color": [
+     255,
+     140,
+     150
+    ],
+    "strength": 0.4
+   },
+   "expression": {
+    "mouth_fun": 0.3,
+    "brow_joy": 0.2
+   },
+   "mouth_shrink": 0.18,
+   "ornaments": [
+    {
+     "type": "star",
+     "el": 36,
+     "az": 36,
+     "size": 0.036,
+     "color": [
+      255,
+      214,
+      90
+     ]
+    },
+    {
+     "type": "star",
+     "el": 24,
+     "az": 52,
+     "size": 0.022,
+     "color": [
+      255,
+      250,
+      252
+     ]
+    },
+    {
+     "type": "band",
+     "el": 62,
+     "color": [
+      96,
+      160,
+      240
+     ]
+    }
+   ]
+  },
+  "yuki": {
+   "base": "Victoria_Rubin",
+   "hair": {
+    "base": "Sendagaya_Shino",
+    "colors": [
+     [
+      176,
+      170,
+      210
+     ],
+     [
+      232,
+      232,
+      246
+     ],
+     [
+      255,
+      255,
+      255
+     ]
+    ],
+    "accent": [
+     [
+      60,
+      100,
+      200
+     ],
+     [
+      96,
+      160,
+      240
+     ],
+     [
+      190,
+      220,
+      255
+     ]
+    ]
+   },
+   "iris": {
+    "colors": [
+     [
+      60,
+      30,
+      110
+     ],
+     [
+      140,
+      100,
+      210
+     ],
+     [
+      220,
+      200,
+      255
+     ]
+    ],
+    "pattern": "sparkle",
+    "pattern_color": [
+     255,
+     255,
+     255
+    ]
+   },
+   "lash": [
+    80,
+    60,
+    100
+   ],
+   "brow": [
+    170,
+    160,
+    190
+   ],
+   "blush": {
+    "color": [
+     255,
+     140,
+     150
+    ],
+    "strength": 0.4
+   },
+   "expression": {
+    "mouth_fun": 0.3,
+    "brow_joy": 0.2
+   },
+   "mouth_shrink": 0.18,
+   "ornaments": [
+    {
+     "type": "band",
+     "el": 60,
+     "color": [
+      170,
+      130,
+      230
+     ]
+    },
+    {
+     "type": "bow",
+     "el": 56,
+     "az": 40,
+     "size": 0.07,
+     "color": [
+      170,
+      130,
+      230
+     ]
+    }
+   ]
+  },
+  "momo": {
+   "base": "Vivi",
+   "hair": {
+    "colors": [
+     [
+      190,
+      90,
+      125
+     ],
+     [
+      246,
+      160,
+      185
+     ],
+     [
+      255,
+      222,
+      230
+     ]
+    ],
+    "accent": [
+     [
+      200,
+      200,
+      210
+     ],
+     [
+      255,
+      250,
+      252
+     ],
+     [
+      255,
+      255,
+      255
+     ]
+    ]
+   },
+   "iris": {
+    "colors": [
+     [
+      95,
+      35,
+      55
+     ],
+     [
+      190,
+      85,
+      110
+     ],
+     [
+      255,
+      190,
+      180
+     ]
+    ],
+    "pattern": "heart",
+    "pattern_color": [
+     255,
+     240,
+     235
+    ]
+   },
+   "lash": [
+    105,
+    55,
+    65
+   ],
+   "brow": [
+    180,
+    105,
+    120
+   ],
+   "blush": {
+    "color": [
+     255,
+     140,
+     150
+    ],
+    "strength": 0.4
+   },
+   "expression": {
+    "mouth_fun": 0.3,
+    "brow_joy": 0.2
+   },
+   "mouth_shrink": 0.18,
+   "ornaments": [
+    {
+     "type": "flower",
+     "el": 38,
+     "az": 38,
+     "size": 0.042,
+     "color": [
+      255,
+      250,
+      252
+     ],
+     "center": [
+      255,
+      214,
+      90
+     ]
+    },
+    {
+     "type": "flower",
+     "el": 26,
+     "az": 55,
+     "size": 0.028,
+     "color": [
+      255,
+      190,
+      210
+     ],
+     "center": [
+      255,
+      214,
+      90
+     ]
+    }
+   ]
+  },
+  "mikan": {
+   "base": "Vivi",
+   "hair": {
+    "style": "ponytail",
+    "color": [
+     250,
+     190,
+     115
+    ]
+   },
+   "iris": {
+    "colors": [
+     [
+      110,
+      50,
+      10
+     ],
+     [
+      225,
+      135,
+      30
+     ],
+     [
+      255,
+      230,
+      120
+     ]
+    ],
+    "pattern": "star",
+    "pattern_color": [
+     255,
+     250,
+     210
+    ]
+   },
+   "lash": [
+    100,
+    55,
+    35
+   ],
+   "brow": [
+    190,
+    125,
+    70
+   ],
+   "blush": {
+    "color": [
+     255,
+     140,
+     150
+    ],
+    "strength": 0.4
+   },
+   "expression": {
+    "mouth_fun": 0.3,
+    "brow_joy": 0.2
+   },
+   "mouth_shrink": 0.18,
+   "ornaments": [
+    {
+     "type": "flower",
+     "el": 36,
+     "az": 40,
+     "size": 0.042,
+     "color": [
+      255,
+      250,
+      252
+     ],
+     "center": [
+      255,
+      140,
+      60
+     ]
+    },
+    {
+     "type": "cross",
+     "el": 20,
+     "az": 54,
+     "size": 0.03,
+     "color": [
+      240,
+      100,
+      70
+     ]
+    }
+   ]
+  },
+  "choco": {
+   "base": "Victoria_Rubin",
+   "hair": {
+    "base": "Vivi",
+    "colors": [
+     [
+      70,
+      42,
+      40
+     ],
+     [
+      132,
+      86,
+      72
+     ],
+     [
+      206,
+      160,
+      130
+     ]
+    ],
+    "accent": [
+     [
+      190,
+      60,
+      90
+     ],
+     [
+      240,
+      110,
+      150
+     ],
+     [
+      255,
+      190,
+      210
+     ]
+    ]
+   },
+   "iris": {
+    "colors": [
+     [
+      70,
+      25,
+      20
+     ],
+     [
+      150,
+      70,
+      45
+     ],
+     [
+      245,
+      170,
+      110
+     ]
+    ],
+    "pattern": "heart",
+    "pattern_color": [
+     255,
+     215,
+     200
+    ]
+   },
+   "lash": [
+    80,
+    40,
+    35
+   ],
+   "brow": [
+    140,
+    95,
+    80
+   ],
+   "blush": {
+    "color": [
+     255,
+     140,
+     150
+    ],
+    "strength": 0.4
+   },
+   "expression": {
+    "mouth_fun": 0.3,
+    "brow_joy": 0.2
+   },
+   "mouth_shrink": 0.18,
+   "ornaments": [
+    {
+     "type": "bow",
+     "el": 66,
+     "az": 0,
+     "size": 0.085,
+     "color": [
+      240,
+      110,
+      150
+     ]
+    },
+    {
+     "type": "heart",
+     "el": 30,
+     "az": 38,
+     "size": 0.024,
+     "color": [
+      226,
+      70,
+      96
+     ]
+    }
+   ]
+  },
+  "kuroneko": {
+   "base": "Victoria_Rubin",
+   "hair": {
+    "base": "HairSample_Female",
+    "colors": [
+     [
+      36,
+      28,
+      52
+     ],
+     [
+      78,
+      64,
+      104
+     ],
+     [
+      160,
+      140,
+      196
+     ]
+    ],
+    "accent": [
+     [
+      200,
+      120,
+      150
+     ],
+     [
+      250,
+      180,
+      200
+     ],
+     [
+      255,
+      225,
+      235
+     ]
+    ]
+   },
+   "iris": {
+    "colors": [
+     [
+      110,
+      65,
+      0
+     ],
+     [
+      230,
+      170,
+      25
+     ],
+     [
+      255,
+      245,
+      140
+     ]
+    ],
+    "pattern": "sparkle",
+    "pattern_color": [
+     255,
+     255,
+     255
+    ]
+   },
+   "lash": [
+    50,
+    35,
+    55
+   ],
+   "brow": [
+    90,
+    70,
+    100
+   ],
+   "blush": {
+    "color": [
+     255,
+     140,
+     150
+    ],
+    "strength": 0.4
+   },
+   "expression": {
+    "mouth_fun": 0.3,
+    "brow_joy": 0.2
+   },
+   "mouth_shrink": 0.18,
+   "ornaments": [
+    {
+     "type": "bow",
+     "el": 46,
+     "az": 32,
+     "size": 0.06,
+     "color": [
+      226,
+      70,
+      96
+     ]
+    },
+    {
+     "type": "cross",
+     "el": 26,
+     "az": -42,
+     "size": 0.03,
+     "color": [
+      255,
+      214,
+      90
+     ]
+    }
+   ]
+  },
+  "lavender": {
+   "base": "Victoria_Rubin",
+   "hair": {
+    "colors": [
+     [
+      140,
+      110,
+      190
+     ],
+     [
+      198,
+      172,
+      236
+     ],
+     [
+      244,
+      234,
+      255
+     ]
+    ],
+    "tip": [
+     255,
+     190,
+     220
+    ],
+    "accent": [
+     [
+      190,
+      190,
+      210
+     ],
+     [
+      255,
+      250,
+      252
+     ],
+     [
+      255,
+      255,
+      255
+     ]
+    ]
+   },
+   "iris": {
+    "colors": [
+     [
+      55,
+      20,
+      100
+     ],
+     [
+      130,
+      70,
+      200
+     ],
+     [
+      235,
+      160,
+      245
+     ]
+    ],
+    "pattern": "star",
+    "pattern_color": [
+     255,
+     235,
+     255
+    ]
+   },
+   "lash": [
+    75,
+    45,
+    100
+   ],
+   "brow": [
+    150,
+    120,
+    180
+   ],
+   "blush": {
+    "color": [
+     255,
+     140,
+     150
+    ],
+    "strength": 0.4
+   },
+   "expression": {
+    "mouth_fun": 0.3,
+    "brow_joy": 0.2
+   },
+   "mouth_shrink": 0.18,
+   "ornaments": [
+    {
+     "type": "flower",
+     "el": 40,
+     "az": -40,
+     "size": 0.038,
+     "color": [
+      255,
+      250,
+      252
+     ],
+     "center": [
+      170,
+      130,
+      230
+     ]
+    },
+    {
+     "type": "flower",
+     "el": 27,
+     "az": -55,
+     "size": 0.026,
+     "color": [
+      220,
+      200,
+      255
+     ],
+     "center": [
+      255,
+      250,
+      252
+     ]
+    }
+   ]
+  },
+  "mint": {
+   "base": "Vivi",
+   "hair": {
+    "style": "long",
+    "color": [
+     170,
+     232,
+     212
+    ]
+   },
+   "iris": {
+    "colors": [
+     [
+      10,
+      70,
+      75
+     ],
+     [
+      30,
+      165,
+      150
+     ],
+     [
+      190,
+      255,
+      200
+     ]
+    ],
+    "pattern": "sparkle",
+    "pattern_color": [
+     255,
+     255,
+     255
+    ]
+   },
+   "lash": [
+    40,
+    75,
+    75
+   ],
+   "brow": [
+    105,
+    170,
+    155
+   ],
+   "blush": {
+    "color": [
+     255,
+     140,
+     150
+    ],
+    "strength": 0.4
+   },
+   "expression": {
+    "mouth_fun": 0.3,
+    "brow_joy": 0.2
+   },
+   "mouth_shrink": 0.18,
+   "ornaments": [
+    {
+     "type": "bow",
+     "el": 50,
+     "az": -42,
+     "size": 0.072,
+     "color": [
+      255,
+      250,
+      252
+     ]
+    },
+    {
+     "type": "heart",
+     "el": 32,
+     "az": 36,
+     "size": 0.022,
+     "color": [
+      240,
+      110,
+      150
+     ]
+    }
+   ]
+  },
+  "koakuma": {
+   "base": "Victoria_Rubin",
+   "hair": {
+    "base": "Darkness_Shibu",
+    "colors": [
+     [
+      100,
+      10,
+      45
+     ],
+     [
+      190,
+      35,
+      85
+     ],
+     [
+      255,
+      135,
+      165
+     ]
+    ]
+   },
+   "iris": {
+    "colors": [
+     [
+      80,
+      0,
+      20
+     ],
+     [
+      205,
+      25,
+      55
+     ],
+     [
+      255,
+      150,
+      120
+     ]
+    ],
+    "pattern": "heart",
+    "pattern_color": [
+     255,
+     220,
+     220
+    ]
+   },
+   "lash": [
+    60,
+    20,
+    40
+   ],
+   "brow": [
+    140,
+    50,
+    75
+   ],
+   "blush": {
+    "color": [
+     255,
+     140,
+     150
+    ],
+    "strength": 0.4
+   },
+   "expression": {
+    "mouth_fun": 0.45,
+    "brow_fun": 0.2
+   },
+   "mouth_shrink": 0.18,
+   "ornaments": [
+    {
+     "type": "bow",
+     "el": 50,
+     "az": -42,
+     "size": 0.07,
+     "color": [
+      62,
+      48,
+      72
+     ]
+    },
+    {
+     "type": "heart",
+     "el": 30,
+     "az": 36,
+     "size": 0.022,
+     "color": [
+      62,
+      48,
+      72
+     ]
+    }
+   ]
+  }
+ }
+}

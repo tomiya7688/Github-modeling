@@ -1,3 +1,5 @@
+# dressup_ui.py の動作確認テスト (Blender 上で実行する)。
+# 切り替え、インナー、体型、服の編集を通し、表示の重複や突き抜けを調べる。
 """dressup_ui.py の確認。
 実行: blender -b output/vr_maid_1/maid.blend -t 2 --python-exit-code 1 --python test_dressup.py -- [--render=出力フォルダ]
 登録・オペレータ・衣装×髪型の全組合せ・体型の最小/最大・身長 130/158/180/210・服の編集を通し、
@@ -28,22 +30,46 @@ FAILS = []
 REPORT = []
 
 
+# {
+#   "責務": {"check": "条件を確かめ、失敗を記録する"},
+#   "処理": ["偽なら FAILS に追加して表示する"],
+#   "引数": {"ok": "確かめる条件", "msg": "失敗時の内容"},
+#   "戻り値": []
+# }
 def check(ok, msg):
     if not ok:
         FAILS.append(msg)
         print("NG", msg, flush=True)
 
 
+# {
+#   "責務": {"coords": "オブジェクトの頂点座標を返す"},
+#   "処理": ["vr_body の _coords で取り出す"],
+#   "引数": {"o": "メッシュオブジェクト"},
+#   "戻り値": {"co": "(N,3) の配列"}
+# }
 def coords(o):
     return du.vb()._coords(o.data.vertices, len(o.data.vertices)).astype(float)
 
 
+# {
+#   "責務": {"visible_meshes": "描画されるメッシュを列挙する"},
+#   "処理": ["自身と所属コレクションが非表示でないものを集める"],
+#   "引数": {},
+#   "戻り値": {"objects": "メッシュの一覧"}
+# }
 def visible_meshes():
     return [o for o in bpy.context.scene.objects if o.type == "MESH" and not o.hide_render
             and not any(c.hide_render for c in o.users_collection)]
 
 
 # ---------------------------------------------------------------- 突き抜け
+# {
+#   "責務": {"tree_of": "複数メッシュから BVH 木を作る"},
+#   "処理": ["頂点と面を連結する"],
+#   "引数": {"objs": "オブジェクトの一覧"},
+#   "戻り値": {"tree": "BVH 木。面が無ければ None"}
+# }
 def tree_of(objs):
     V, P = [], []
     for o in objs:
@@ -53,6 +79,12 @@ def tree_of(objs):
     return BVHTree.FromPolygons(V, P) if P else None
 
 
+# {
+#   "責務": {"body_samples": "突き抜けを調べる肌とインナーの点を集める"},
+#   "処理": ["腕と頭を除く肌を取る", "型で作っていないインナーの面を加える"],
+#   "引数": {},
+#   "戻り値": {"out": "(名前, 頂点座標, 法線) の一覧"}
+# }
 def body_samples():
     """(名前, 頂点座標, 法線): 腕と頭を除く肌と、インナーの面。"""
     arm = du.find_arm()
@@ -64,22 +96,40 @@ def body_samples():
     ids = ids[(w[ids, 1] + w[ids, 2] + w[ids, 3]) < 0.3]
     nor = np.array([v.vector[:] for v in body.data.vertex_normals])
     out.append(("skin", coords(body)[ids], nor[ids]))
-    for n in ("bra", "panties", "drawers"):
-        o = bpy.data.objects.get(n)
-        if o:
-            out.append(("inner", coords(o), np.array([v.vector[:] for v in o.data.vertex_normals])))
+    for slot, item in du.find_arm()["du_inner"].items():
+        for o in du.inner_objects(slot, item):
+            if o.name.startswith(("bra", "panties", "drawers", "inner_")) and "_" not in o.name.replace("inner_", ""):
+                out.append(("inner", coords(o), np.array([v.vector[:] for v in o.data.vertex_normals])))
     return out
 
 
+# {
+#   "責務": {"outfit_tree": "今着ている服の BVH 木を作る"},
+#   "処理": ["飾り以外の表示中の部品をまとめる"],
+#   "引数": {},
+#   "戻り値": {"tree": "BVH 木"}
+# }
 def outfit_tree():
-    c = du.outfit_root(du.current("outfit_"))
-    return tree_of([o for o in c.objects if o.type == "MESH" and "decor_id" not in o and len(o.data.polygons)])
+    return tree_of([o for o in du.shown_objects(du.find_arm()) if not o.hide_render and "decor_id" not in o
+                    and len(o.data.polygons)])
 
 
+# {
+#   "責務": {"covered": "各点が服に覆われているか調べる"},
+#   "処理": ["法線方向にレイを飛ばす"],
+#   "引数": {"tree": "服の BVH 木", "P": "点の座標", "N": "点の法線"},
+#   "戻り値": {"mask": "覆われていれば True"}
+# }
 def covered(tree, P, N):
     return np.array([tree.ray_cast(Vector(p + n * 1e-4), Vector(n), 0.08)[0] is not None for p, n in zip(P, N)])
 
 
+# {
+#   "責務": {"poke": "服の外へ突き抜けた点の割合を求める"},
+#   "処理": ["覆われていた点のうち外に出て内側に服がある点を数える"],
+#   "引数": {"tree": "服の BVH 木", "P": "点の座標", "N": "点の法線", "mask": "素の体型で覆われていた点"},
+#   "戻り値": {"rate": "割合"}
+# }
 def poke(tree, P, N, mask):
     """素の体型で服に覆われていた点のうち、今は服の外へ出ている割合。"""
     bad = 0
@@ -90,6 +140,12 @@ def poke(tree, P, N, mask):
     return bad / max(int(mask.sum()), 1)
 
 
+# {
+#   "責務": {"stretch": "服の辺の伸びの偏りを求める"},
+#   "処理": ["辺ごとの伸び率の99%点を中央値で割り、最大を取る"],
+#   "引数": {"before": "部品ごとの (辺, 元の長さ)"},
+#   "戻り値": {"out": "偏りの大きさ"}
+# }
 def stretch(before):
     """服の辺の伸び縮み (99% 点 / 中央値)。大きいほど一部だけ伸びて崩れている。"""
     out = 1.0
@@ -100,9 +156,17 @@ def stretch(before):
     return out
 
 
+# {
+#   "責務": {"edge_data": "衣装の辺と元の長さを記録する"},
+#   "処理": ["表示中の飾り以外の部品から辺を集める"],
+#   "引数": {"key": "衣装キー"},
+#   "戻り値": {"out": "部品ごとの (辺, 長さ)"}
+# }
 def edge_data(key):
     out = {}
     for o in du.outfit_root(key).objects:
+        if o.hide_render:
+            continue
         if o.type != "MESH" or "decor_id" in o or not len(o.data.edges):
             continue
         e = np.array([x.vertices[:] for x in o.data.edges])
@@ -112,6 +176,12 @@ def edge_data(key):
     return out
 
 
+# {
+#   "責務": {"sizes": "試す体型の組を順に返す"},
+#   "処理": ["身長4種と全項目の最小・最大を作る"],
+#   "引数": {},
+#   "戻り値": {"size": "(名前, 体型の指定) を順に生成"}
+# }
 def sizes():
     for h in (130.0, 158.0, 180.0, 210.0):
         yield f"h{h:.0f}", {"height": h}
@@ -121,23 +191,55 @@ def sizes():
 
 
 # ---------------------------------------------------------------- 表示の検査
+# {
+#   "責務": {"check_inner": "インナー2枠が空でなく表示されることを確かめる"},
+#   "処理": ["コレクションと枠ごとの品の表示を調べる"],
+#   "引数": {"tag": "失敗時に示す状況名"},
+#   "戻り値": []
+# }
+def check_inner(tag):
+    """インナーの 2 枠はどちらも空にならず、表示と描画の両方に出ていること。"""
+    arm = du.find_arm()
+    inner = bpy.data.collections.get("underwear")
+    check(bool(inner) and not inner.hide_render and not inner.hide_viewport, f"{tag}: インナーが隠れている")
+    for slot, item in arm["du_inner"].items():
+        objs = du.inner_objects(slot, item)
+        check(any(not o.hide_render and not o.hide_viewport and len(o.data.polygons) for o in objs),
+              f"{tag}: インナー枠 {slot} が空 ({item})")
+
+
+# {
+#   "責務": {"check_state": "表示状態が壊れていないことを確かめる"},
+#   "処理": ["髪・衣装・所属コレクション・インナー・座標を調べる"],
+#   "引数": {"tag": "失敗時に示す状況名"},
+#   "戻り値": []
+# }
 def check_state(tag):
-    for kind in ("outfit_", "hair_"):
-        shown = [k for k in du._built(kind) if not bpy.data.collections[kind + k].hide_render]
-        check(len(shown) == 1, f"{tag}: 表示中の {kind} が {shown}")
+    arm = du.find_arm()
+    shown = [k for k in du._built("hair_") if not bpy.data.collections["hair_" + k].hide_render]
+    check(len(shown) == 1, f"{tag}: 表示中の髪が {shown}")
+    for o in visible_meshes():
+        for c in o.users_collection:
+            if c.name.startswith("outfit_"):
+                slot = du.slot_of(o)
+                check(du.worn(arm, slot) and du.pick(arm, slot) == c.name[7:], f"{tag}: 選んでいない {o.name} が表示")
     for o in bpy.context.scene.objects:
         if o.type == "MESH":
             check(len(o.users_collection) == 1, f"{tag}: {o.name} が {len(o.users_collection)} 個のコレクションにある")
+    check_inner(tag)
     loose = [o.name for o in bpy.context.scene.collection.objects
-             if o.type == "MESH" and o.name not in ("Body", "Face", "Jawline", "Lashes")]
+             if o.type == "MESH" and o.name.split(".")[0] not in ("Body", "Face", "Jawline", "Lashes")]
     check(not loose, f"{tag}: コレクション外に残った部品 {loose[:8]}")
-    inner = bpy.data.collections.get("underwear")
-    check(bool(inner) and not inner.hide_render and not any(o.hide_render for o in inner.objects),
-          f"{tag}: インナーが隠れている")
     for o in visible_meshes():
         check(len(o.data.vertices) == 0 or np.isfinite(coords(o)).all(), f"{tag}: {o.name} の座標が壊れている")
 
 
+# {
+#   "責務": {"check_head": "髪と髪飾りが頭の位置に付いていることを確かめる"},
+#   "処理": ["元の位置から期待座標を計算して比べる"],
+#   "引数": {"tag": "失敗時に示す状況名", "arm": "対象のアーマチュア"},
+#   "戻り値": []
+# }
 def check_head(tag, arm):
     """髪と髪飾り (頭の骨だけに付く物) が、頭の骨との位置関係を保っていること。"""
     head = arm.data.bones["J_Bip_C_Head"]
@@ -150,6 +252,12 @@ def check_head(tag, arm):
             check(d < 2e-3, f"{tag}: {o.name} が頭から {d * 100:.1f}cm ずれる")
 
 
+# {
+#   "責務": {"shot": "正面寄りから1枚レンダリングする"},
+#   "処理": ["レンダー設定と背景とカメラを用意する", "画像を書き出す"],
+#   "引数": {"path": "出力パス", "height": "写す高さ m", "yaw": "カメラの向き (度)", "res": "画像の大きさ"},
+#   "戻り値": []
+# }
 def shot(path, height, yaw=12, res=(380, 760)):
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
@@ -180,6 +288,12 @@ def shot(path, height, yaw=12, res=(380, 760)):
     bpy.ops.render.render(write_still=True)
 
 
+# {
+#   "責務": {"sheet": "複数の画像を横に並べて1枚にする"},
+#   "処理": ["画素を連結して保存する", "元の画像ファイルを消す"],
+#   "引数": {"paths": "元画像のパス一覧", "out": "出力パス"},
+#   "戻り値": []
+# }
 def sheet(paths, out):
     imgs = [bpy.data.images.load(p) for p in paths]
     arr = []
@@ -198,22 +312,57 @@ def sheet(paths, out):
         os.remove(p)
 
 
-def main():
+# {
+#   "責務": {"generic": "骨も衣装も無い素体で部品・色柄・小物・インナー枠を確かめる"},
+#   "処理": ["球を素体にして準備する", "各操作を実行して結果を確かめる"],
+#   "引数": {},
+#   "戻り値": []
+# }
+def generic():
+    """骨も衣装も無い素体 (ただの球) でも、同じ操作で部品・色柄・小物・インナー枠が使えること。"""
+    bpy.ops.wm.read_homefile(use_empty=True)
     du.register()
-    du.register()                                   # 2 回実行しても登録し直せる
-    check(bpy.ops.dressup.setup() == {"FINISHED"}, "setup")
-    check(bpy.ops.dressup.setup() == {"FINISHED"}, "setup 2 回目")
-    arm = du.find_arm()
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=0.3)
+    bpy.context.object.name = "Body"
+    check(bpy.ops.dressup.setup() == {"FINISHED"}, "汎用: setup")
+    for name, kind in (("hat", None), ("shorts", "lower")):
+        bpy.ops.mesh.primitive_cylinder_add(radius=0.2, depth=0.1)
+        bpy.context.object.name = name
+        if kind:
+            check(bpy.ops.dressup.edit(what="inner_add", arg=kind) == {"FINISHED"}, "汎用: インナー追加")
+        else:
+            check(bpy.ops.dressup.edit(what="add_part") == {"FINISHED"}, "汎用: 部品追加")
     p = bpy.context.scene.dressup
-    check_state("準備後")
-    outfits = [k for k in du.catalog("outfit_") if k != KEY]
-    hairs = list(du.catalog("hair_"))
-    base = {o.name: coords(o) for o in visible_meshes()}
+    bpy.ops.object.select_all(action="DESELECT")
+    hat = bpy.data.objects["hat"]
+    hat.select_set(True)
+    p.pattern = "check"
+    check(bpy.ops.dressup.edit(what="paint") == {"FINISHED"}, "汎用: 色柄")
+    for kind in ("ribbon", "heart"):
+        check(bpy.ops.dressup.edit(what="accessory", arg=kind) == {"FINISHED"}, f"汎用: {kind}")
+    check(len(du.parts_collections()) == 3, "汎用: 部品の数")
+    bpy.ops.dressup.edit(what="part_toggle", arg="parts_hat")
+    check(bpy.data.collections["parts_hat"].hide_render, "汎用: 外せない")
+    shorts = du.inner_objects("lower", bpy.context.scene["du_inner"]["lower"])
+    check(shorts and not shorts[0].hide_render, "汎用: インナー枠が空")
+    try:
+        du.set_inner(bpy.context.scene, "lower", "none")
+        check(False, "汎用: インナー枠を空にできる")
+    except ValueError:
+        pass
 
+
+# {
+#   "責務": {"_test_switching": "衣装と髪型の切り替えを確かめる"},
+#   "処理": ["一度すべて作る", "全組合せを切り替えてオブジェクト数が変わらないことを調べる"],
+#   "引数": {"arm": "対象のアーマチュア", "p": "画面のプロパティ", "outfits": "衣装キーの一覧", "hairs": "髪型キーの一覧"},
+#   "戻り値": []
+# }
+def _test_switching(arm, p, outfits, hairs):
     # 一度すべて作ってから、切り替えを繰り返してもオブジェクトが増えないこと
     for k in outfits:
         p.outfit = k
-        check(du.current("outfit_") == k, f"衣装 {k} に切り替わらない")
+        check(all(du.pick(arm, s) == k for s in du.SLOTS), f"衣装 {k} に切り替わらない")
         check_state(k)
     for h in hairs:
         p.hair = h
@@ -230,34 +379,211 @@ def main():
     check(len(bpy.data.objects) == count, f"切り替えでオブジェクトが増えた {count} -> {len(bpy.data.objects)}")
     print("COMBOS", len(outfits), "x", len(hairs), "objects", count, flush=True)
 
-    # 体型
-    p.hair = hairs[0]
+
+# {
+#   "責務": {"_test_inner_swap": "インナー枠の全品の差し替えを確かめる"},
+#   "処理": ["品ごとに差し替えて身長を変える"],
+#   "引数": {"arm": "対象のアーマチュア", "p": "画面のプロパティ"},
+#   "戻り値": []
+# }
+def _test_inner_swap(arm, p):
+    for slot in du.INNER_SLOTS:
+        for item in du.inner_catalog(slot):
+            du.set_inner(arm, slot, item)
+            check(arm["du_inner"][slot] == item, f"インナー {slot} {item}")
+            check_state(f"inner {slot} {item}")
+            for h in (130, 210):
+                p.height = h
+                check_state(f"inner {item} {h}")
+            bpy.ops.dressup.reset(what="size")
+
+
+# {
+#   "責務": {"_random_op": "でたらめな操作を1つ実行する"},
+#   "処理": ["乱数で操作の種類と対象を選ぶ"],
+#   "引数": {"arm": "対象のアーマチュア", "p": "画面のプロパティ", "rnd": "乱数生成器", "outfits": "衣装キーの一覧"},
+#   "戻り値": []
+# }
+def _random_op(arm, p, rnd, outfits):
+    r = rnd.randrange(7)
+    if r == 0:
+        setattr(p, "s_" + rnd.choice(list(du.SLOTS)), rnd.choice(outfits))
+    elif r == 1:
+        setattr(p, "w_" + rnd.choice(list(du.SLOTS)), rnd.random() < 0.5)
+    elif r == 2:
+        slot = rnd.choice(list(du.INNER_SLOTS))
+        du.set_inner(arm, slot, rnd.choice(list(du.inner_catalog(slot))))
+    elif r == 3:
+        g = du.groups(arm)
+        if g:
+            bpy.ops.dressup.edit(what="toggle", arg=rnd.choice(g))
+    elif r == 4:
+        p.outfit = rnd.choice(outfits)
+    elif r == 5:
+        p.height = rnd.choice((130, 158, 210))
+    else:
+        bpy.ops.dressup.reset(what=rnd.choice(("parts", "size")))
+
+
+# {
+#   "責務": {"_test_random": "でたらめな操作を繰り返して壊れないことを確かめる"},
+#   "処理": ["150回操作して毎回状態を調べる", "オブジェクト数を比べる"],
+#   "引数": {"arm": "対象のアーマチュア", "p": "画面のプロパティ", "rnd": "乱数生成器", "outfits": "衣装キーの一覧"},
+#   "戻り値": []
+# }
+def _test_random(arm, p, rnd, outfits):
+    n = len(bpy.data.objects)
+    for i in range(150):
+        _random_op(arm, p, rnd, outfits)
+        check_state(f"random {i}")
+    check(len(bpy.data.objects) == n, f"混ぜ合わせでオブジェクトが増えた {n} -> {len(bpy.data.objects)}")
+
+
+# {
+#   "責務": {"_test_strip": "全部外してもインナーが残ることを確かめる"},
+#   "処理": ["全枠を外す", "インナーを空にする操作が拒まれることを確かめる"],
+#   "引数": {"arm": "対象のアーマチュア", "p": "画面のプロパティ"},
+#   "戻り値": []
+# }
+def _test_strip(arm, p):
+    for slot in du.SLOTS:
+        setattr(p, "w_" + slot, False)
+    check_state("全部外す")
+    for slot in du.INNER_SLOTS:
+        try:
+            du.set_inner(arm, slot, "none")
+            check(False, "インナー枠を空にできてしまう")
+        except ValueError:
+            pass
+        du.set_inner(arm, slot, "default")
+    check_state("空にする操作の後")
+    bpy.ops.dressup.reset(what="parts")
+    bpy.ops.dressup.reset(what="size")
+    p.outfit = "maid"
+
+
+# {
+#   "責務": {"_test_skirt": "スカートの丈・広がり・厚みの調整を確かめる"},
+#   "処理": ["スカートのある衣装で値を変えて状態を調べる"],
+#   "引数": {"p": "画面のプロパティ", "outfits": "衣装キーの一覧"},
+#   "戻り値": []
+# }
+def _test_skirt(p, outfits):
     for k in outfits:
         p.outfit = k
+        if not du.kit_module("outfits").has_skirt(k):
+            continue
+        for length in (0.0, 0.05, 0.3, 1.0, 0.5):
+            p.sk_length = length
+            check_state(f"{k} 丈 {length}")
+        p.sk_flare, p.sk_thickness = 0.2, 0.01
+        check_state(f"{k} 広がりと厚み")
+        for h in (130, 210):
+            p.height = h
+            check_state(f"{k} スカート調整 {h}")
         bpy.ops.dressup.reset(what="size")
-        tree = outfit_tree()
-        cov = [covered(tree, P, N) for _, P, N in body_samples()]
-        edges = edge_data(k)
-        p0 = {n: poke(tree, P, N, m) for (n, P, N), m in zip(body_samples(), cov)}
-        for tag, size in sizes():
-            du.set_size(arm, **{**{n: 1.0 for n in du.vb().RATIOS}, **size})
-            check_state(f"{k} {tag}")
-            tree, worst = outfit_tree(), {}
-            for (n, P, N), m in zip(body_samples(), cov):
-                worst[n] = max(worst.get(n, 0), poke(tree, P, N, m))
-            REPORT.append((k, tag, worst["skin"], worst.get("inner", 0), stretch(edges)))
-            print("SIZE %-18s %-5s skin %.3f inner %.3f stretch %.2f" % REPORT[-1], flush=True)
-            floor = min(coords(o)[:, 2].min() for o in visible_meshes()
-                        if "shoes" in o.name or o.name == "Body")
-            check(-0.03 < floor < 0.04, f"{k} {tag}: 足元が床からずれた {floor:.3f}")
-            check_head(f"{k} {tag}", arm)
+
+
+# {
+#   "責務": {"_test_lining": "スカートの裏地の付け外しを確かめる"},
+#   "処理": ["標準は付いていないことを確かめる", "付けて、体型変更と作り直しの後も残ることを調べる", "外して元の数に戻ることを調べる"],
+#   "引数": {"p": "画面のプロパティ", "outfits": "衣装キーの一覧"},
+#   "戻り値": []
+# }
+def _test_lining(p, outfits):
+    # {
+    #   "責務": {"linings": "衣装に付いている裏地を返す"},
+    #   "処理": ["印のあるオブジェクトを集める"],
+    #   "引数": {"k": "衣装キー"},
+    #   "戻り値": {"objects": "裏地の一覧"}
+    # }
+    def linings(k):
+        return [o for o in du.outfit_root(k).objects if o.get("lining")]
+
+    skirts = []
+    for k in outfits:
+        p.outfit = k
+        if du.kit_module("outfits").has_skirt(k):
+            skirts.append(k)
+    for k in skirts[:3]:          # 作り直しに時間がかかるので 3 着で確かめる
+        p.outfit = k
+        n = len(bpy.data.objects)
+        check(not p.sk_lining and not linings(k), f"{k}: 裏地が標準で付いている")
+        p.sk_lining = True
+        check(p.sk_lining and linings(k), f"{k}: 裏地が付かない")
+        p.height = 130
+        check(linings(k) and not any(o.hide_render for o in linings(k)), f"{k}: 体型変更で裏地が消えた")
+        p.sk_length = 0.3
+        check(p.sk_lining and linings(k), f"{k}: 作り直しで裏地が消えた")
+        check_state(f"{k} 裏地")
+        p.sk_lining = False
+        check(not linings(k), f"{k}: 裏地が外れない")
+        p.sk_length = 0.5
+        bpy.ops.dressup.reset(what="size")
+        check_state(f"{k} 裏地なし {len(bpy.data.objects) - n}")
+
+
+# {
+#   "責務": {"_test_one_outfit_size": "1つの衣装を全体型で調べる"},
+#   "処理": ["素の体型の覆いと辺を記録する", "体型ごとに突き抜け・足元・頭を調べる"],
+#   "引数": {"arm": "対象のアーマチュア", "k": "衣装キー"},
+#   "戻り値": []
+# }
+def _test_one_outfit_size(arm, k):
     bpy.ops.dressup.reset(what="size")
+    tree = outfit_tree()
+    cov = [covered(tree, P, N) for _, P, N in body_samples()]
+    edges = edge_data(k)
+    p0 = {n: poke(tree, P, N, m) for (n, P, N), m in zip(body_samples(), cov)}
+    for tag, size in sizes():
+        du.set_size(arm, **{**{n: 1.0 for n in du.vb().RATIOS}, **size})
+        check_state(f"{k} {tag}")
+        tree, worst = outfit_tree(), {}
+        for (n, P, N), m in zip(body_samples(), cov):
+            worst[n] = max(worst.get(n, 0), poke(tree, P, N, m))
+        REPORT.append((k, tag, worst["skin"], worst.get("inner", 0), stretch(edges)))
+        print("SIZE %-18s %-5s skin %.3f inner %.3f stretch %.2f" % REPORT[-1], flush=True)
+        floor = min(coords(o)[:, 2].min() for o in visible_meshes()
+                    if "shoes" in o.name or "geta" in o.name or o.name == "Body")
+        check(-0.03 < floor < 0.04, f"{k} {tag}: 足元が床からずれた {floor:.3f}")
+        check_head(f"{k} {tag}", arm)
+
+
+# {
+#   "責務": {"_test_restored": "体型を戻すと元の形になることを確かめる"},
+#   "処理": ["基準の座標と比べる"],
+#   "引数": {"base": "部品名と元の座標"},
+#   "戻り値": []
+# }
+def _test_restored(base):
     for o in visible_meshes():
         if o.name in base and len(base[o.name]) == len(o.data.vertices):
             d = np.abs(coords(o) - base[o.name]).max()
             check(d < 1e-4, f"元に戻すで {o.name} が {d:.5f} ずれる")
 
-    # 髪の調整と色
+
+# {
+#   "責務": {"_test_body_size": "全衣装の体型変更を確かめる"},
+#   "処理": ["衣装ごとに全体型を調べる", "元に戻ることを確かめる"],
+#   "引数": {"arm": "対象のアーマチュア", "p": "画面のプロパティ", "outfits": "衣装キーの一覧", "hairs": "髪型キーの一覧", "base": "部品名と元の座標"},
+#   "戻り値": []
+# }
+def _test_body_size(arm, p, outfits, hairs, base):
+    p.hair = hairs[0]
+    for k in outfits:
+        p.outfit = k
+        _test_one_outfit_size(arm, k)
+    bpy.ops.dressup.reset(what="size")
+    _test_restored(base)
+
+
+# {
+#   "責務": {"_test_hair_color": "髪の調整と色の変更を確かめる"},
+#   "処理": ["髪の各値と色を変えて元に戻す"],
+#   "引数": {"p": "画面のプロパティ"},
+#   "戻り値": []
+# }
+def _test_hair_color(p):
     p.outfit = "maid"
     p.height = 180
     for n, v in (("h_length", 1.3), ("h_volume", 1.4), ("h_spread", 0.6), ("h_bang_length", 0.7)):
@@ -270,40 +596,101 @@ def main():
     bpy.ops.dressup.reset(what="color")
     bpy.ops.dressup.reset(what="size")
 
-    # 付け外し (インナーは外せない)
+
+# {
+#   "責務": {"_test_toggle": "部品と小物の付け外しを確かめる"},
+#   "処理": ["部品を外して状態を調べ、戻す"],
+#   "引数": {"arm": "対象のアーマチュア", "p": "画面のプロパティ", "outfits": "衣装キーの一覧"},
+#   "戻り値": []
+# }
+def _test_toggle(arm, p, outfits):
     for k in outfits:
         p.outfit = k
-        for g in du.groups(k):
+        for g in du.groups(arm):
             bpy.ops.dressup.edit(what="toggle", arg=g)
         check_state(k + " 部品を外した")
-        left = [o.get("part") for o in du.outfit_root(k).objects if not o.hide_render]
-        check(any(x in ("body", "skirt", "leg_R") for x in left), f"{k}: 服の本体まで外れた")
         bpy.ops.dressup.reset(what="parts")
     for name, _, _ in du.COMMON_PARTS:
         if bpy.data.collections.get("du_" + name):
             setattr(p, "c_" + name, False)
     bpy.ops.dressup.reset(what="parts")
 
-    # 服の編集: 柄・飾り・服を作る
-    p.height = 180
-    for k in outfits:
-        p.outfit = k
-        for part in du.parts_of(k):
+
+# {
+#   "責務": {"_test_head": "全部の頭の付け替えと元に戻すことを確かめる"},
+#   "処理": ["頭ごとに付け替え、身長と髪を変えて状態を調べる", "元の頭に戻して表示が元どおりか比べる"],
+#   "引数": {"arm": "対象のアーマチュア", "p": "画面のプロパティ"},
+#   "戻り値": []
+# }
+def _test_head(arm, p):
+    # 髪は作り直すと部品名が変わるので、作り直した状態を基準にする
+    bpy.ops.dressup.reset(what="hair")
+    shown = {o.name for o in visible_meshes()}
+    for key in du.head_catalog():
+        if key == du.ORIGINAL_HEAD:
+            continue
+        p.head_swap = key
+        check(du.current_head(arm) == key, f"頭 {key} に切り替わらない")
+        check_state(f"head {key}")
+        for h in (130, 210):
+            p.height = h
+            check_state(f"head {key} {h}")
+        p.h_length = 1.2
+        check_state(f"head {key} 髪の作り直し")
+        check(not any(o.name.startswith("headhair") or o.name == "Face" for o in visible_meshes()),
+              f"head {key}: 元の頭が表示されている")
+        bpy.ops.dressup.reset(what="head")
+        bpy.ops.dressup.reset(what="hair")
+        bpy.ops.dressup.reset(what="size")
+        check(du.current_head(arm) == du.ORIGINAL_HEAD, f"head {key}: 元に戻らない")
+        now = {o.name for o in visible_meshes()}
+        check(now == shown, f"head {key}: 戻した後の表示が違う {sorted(now ^ shown)[:8]}")
+
+
+# {
+#   "責務": {"_test_patterns": "衣装の全部品に柄を適用する"},
+#   "処理": ["枠ごとの部品に柄を付ける"],
+#   "引数": {"p": "画面のプロパティ", "k": "衣装キー"},
+#   "戻り値": []
+# }
+def _test_patterns(p, k):
+    for slot in du.SLOTS:
+        p.edit_slot = slot
+        for part in du.parts_of(k, slot):
             p.part, p.pattern = part, "check"
             check(bpy.ops.dressup.edit(what="pattern") == {"FINISHED"}, f"{k} {part} 柄")
-        check_state(k + " 柄")
-        n = len(bpy.data.objects)
-        for t, at in (("ribbon", "waist"), ("frill", "hem"), ("star", "chest")):
-            p.d_type, p.d_at = t, at
-            check(bpy.ops.dressup.edit(what="add") == {"FINISHED"}, f"{k} 飾り {t}")
-        added = list(du.kit_module("outfits").list_decor(k))[-3:]
-        check_state(k + " 飾り")
-        for size in (130, 210, 180):
-            p.height = size
-            check_state(f"{k} 飾り {size}")
-        for did in added:
-            bpy.ops.dressup.edit(what="remove", arg=did)
-        check(len(bpy.data.objects) == n, f"{k}: 飾りを消しても残る {n} -> {len(bpy.data.objects)}")
+    p.edit_slot = "top"
+    check_state(k + " 柄")
+
+
+# {
+#   "責務": {"_test_decor": "飾りの追加と削除を確かめる"},
+#   "処理": ["3種の飾りを足して身長を変える", "消してオブジェクトが残らないことを確かめる"],
+#   "引数": {"p": "画面のプロパティ", "k": "衣装キー"},
+#   "戻り値": []
+# }
+def _test_decor(p, k):
+    n = len(bpy.data.objects)
+    for t, at in (("ribbon", "waist"), ("frill", "hem"), ("star", "chest")):
+        p.d_type, p.d_at = t, at
+        check(bpy.ops.dressup.edit(what="add") == {"FINISHED"}, f"{k} 飾り {t}")
+    added = list(du.kit_module("outfits").list_decor(k))[-3:]
+    check_state(k + " 飾り")
+    for size in (130, 210, 180):
+        p.height = size
+        check_state(f"{k} 飾り {size}")
+    for did in added:
+        bpy.ops.dressup.edit(what="remove", arg=did)
+    check(len(bpy.data.objects) == n, f"{k}: 飾りを消しても残る {n} -> {len(bpy.data.objects)}")
+
+
+# {
+#   "責務": {"_test_make": "「服を作る」と作り直しを確かめる"},
+#   "処理": ["上下の形を変えて作る", "作り直してオブジェクト数を比べる"],
+#   "引数": {"p": "画面のプロパティ"},
+#   "戻り値": []
+# }
+def _test_make(p):
     p.m_key = KEY
     for top, bottom in (("dress", "skirt"), ("shirt", "skirt"), ("shirt", "pants")):
         p.m_top, p.m_bottom = top, bottom
@@ -315,27 +702,119 @@ def main():
     check(len(bpy.data.objects) == n, f"作り直しでオブジェクトが残る {n} -> {len(bpy.data.objects)}")
     bpy.ops.dressup.reset(what="size")
 
-    if RENDER:
-        os.makedirs(RENDER, exist_ok=True)
-        bpy.ops.wm.open_mainfile(filepath=BLEND)    # 編集前の状態で撮る
-        bpy.ops.dressup.setup()
-        arm, p = du.find_arm(), bpy.context.scene.dressup
-        combos = (("maid", "twintail"), ("blouse_skirt", "long"), ("black_dress", "bob"), ("casual", "ponytail"))
-        paths = []
-        for i, (k, h) in enumerate(combos):
-            p.outfit, p.hair = k, h
-            paths.append(os.path.join(RENDER, f"_c{i}.png"))
-            shot(paths[-1], 1.75)
-        sheet(paths, os.path.join(RENDER, "combos.png"))
-        for k, h in combos:
-            p.outfit, p.hair = k, h
-            paths = []
-            for height in (130, 158, 180, 210):
-                du.set_size(arm, height=height)
-                paths.append(os.path.join(RENDER, f"_h{height}.png"))
-                shot(paths[-1], 2.2)
-            sheet(paths, os.path.join(RENDER, f"height_{k}.png"))
 
+# {
+#   "責務": {"_test_edit": "服の編集を全衣装で確かめる"},
+#   "処理": ["柄と飾りを調べる", "服作成を調べる"],
+#   "引数": {"p": "画面のプロパティ", "outfits": "衣装キーの一覧"},
+#   "戻り値": []
+# }
+def _test_edit(p, outfits):
+    p.height = 180
+    for k in outfits:
+        p.outfit = k
+        _test_patterns(p, k)
+        _test_decor(p, k)
+    _test_make(p)
+
+
+# {
+#   "責務": {"_render_combos": "衣装と髪の組の比較画像を作る"},
+#   "処理": ["組ごとに撮って並べる"],
+#   "引数": {"p": "画面のプロパティ", "combos": "(衣装, 髪型) の一覧"},
+#   "戻り値": []
+# }
+def _render_combos(p, combos):
+    paths = []
+    for i, (k, h) in enumerate(combos):
+        p.outfit, p.hair = k, h
+        paths.append(os.path.join(RENDER, f"_c{i}.png"))
+        shot(paths[-1], 1.75)
+    sheet(paths, os.path.join(RENDER, "combos.png"))
+
+
+# {
+#   "責務": {"_render_heights": "身長ごとの比較画像を作る"},
+#   "処理": ["組ごとに4つの身長で撮って並べる"],
+#   "引数": {"arm": "対象のアーマチュア", "p": "画面のプロパティ", "combos": "(衣装, 髪型) の一覧"},
+#   "戻り値": []
+# }
+def _render_heights(arm, p, combos):
+    for k, h in combos:
+        p.outfit, p.hair = k, h
+        paths = []
+        for height in (130, 158, 180, 210):
+            du.set_size(arm, height=height)
+            paths.append(os.path.join(RENDER, f"_h{height}.png"))
+            shot(paths[-1], 2.2)
+        sheet(paths, os.path.join(RENDER, f"height_{k}.png"))
+
+
+# {
+#   "責務": {"_render_sheets": "確認用の画像一式を出力する"},
+#   "処理": ["編集前の blend を開き直して準備する", "組の画像と身長の画像を作る"],
+#   "引数": {},
+#   "戻り値": []
+# }
+def _render_sheets():
+    os.makedirs(RENDER, exist_ok=True)
+    bpy.ops.wm.open_mainfile(filepath=BLEND)    # 編集前の状態で撮る
+    bpy.ops.dressup.setup()
+    arm, p = du.find_arm(), bpy.context.scene.dressup
+    combos = (("maid", "twintail"), ("blouse_skirt", "long"), ("black_dress", "bob"), ("casual", "ponytail"))
+    combos = [c for c in combos if c[0] in du.catalog("outfit_")]
+    _render_combos(p, combos)
+    _render_heights(arm, p, combos)
+
+
+# {
+#   "責務": {"main": "テスト全体を順に実行する"},
+#   "処理": ["登録と準備を確かめる", "項目ごとのテストを呼ぶ", "汎用素体を調べて失敗を表示する"],
+#   "引数": {},
+#   "戻り値": []
+# }
+def main():
+    du.register()
+    du.register()                                   # 2 回実行しても登録し直せる
+    check(bpy.ops.dressup.setup() == {"FINISHED"}, "setup")
+    check(bpy.ops.dressup.setup() == {"FINISHED"}, "setup 2 回目")
+    arm = du.find_arm()
+    p = bpy.context.scene.dressup
+    check_state("準備後")
+    outfits = [k for k in du.catalog("outfit_") if k != KEY]
+    hairs = list(du.catalog("hair_"))
+    base = {o.name: coords(o) for o in visible_meshes()}          # 元に戻せたかを比べる基準
+
+    _test_switching(arm, p, outfits, hairs)
+    # 上・下・靴下・靴の混ぜ合わせと、インナー枠の差し替えをでたらめな順で
+    import random
+    # 乱数の種を固定して毎回同じ順にする
+    rnd = random.Random(1)
+    _test_inner_swap(arm, p)
+    _test_random(arm, p, rnd, outfits)
+    _test_strip(arm, p)
+    _test_skirt(p, outfits)
+    _test_lining(p, outfits)
+    _test_body_size(arm, p, outfits, hairs, base)
+    _test_hair_color(p)
+    _test_toggle(arm, p, outfits)
+    p.outfit = du.DEFAULT_OUTFIT
+    _test_head(arm, p)
+    _test_edit(p, outfits)
+    if RENDER:
+        _render_sheets()
+
+    generic()
+    _print_fails()
+
+
+# {
+#   "責務": {"_print_fails": "失敗の件数と内容を表示する"},
+#   "処理": ["先頭40件を出す"],
+#   "引数": {},
+#   "戻り値": []
+# }
+def _print_fails():
     print("FAILS", len(FAILS))
     for f in FAILS[:40]:
         print("  ", f)

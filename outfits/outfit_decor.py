@@ -1,3 +1,4 @@
+# 服の柄 (部品ごとの色と模様) と飾りを付ける処理。
 """服の柄と飾り。どちらも体の寸法と服の表面から位置を求めるので、別の体型・別のキャラにも同じ指定が使える。
 
 柄 (部品ごと): {"body": {"color": (250,248,252), "pattern": "stripe", "color2": (180,160,230), "scale": 3.0, "angle": 0}}
@@ -22,7 +23,7 @@ PART_LABELS = {"body": "身頃", "sleeve_R": "右袖", "sleeve_L": "左袖", "co
                "cuff_L": "左カフス", "sash": "腰帯", "skirt": "スカート本体", "hem": "裾の段", "hemline": "裾のライン",
                "apron": "エプロン", "hip": "ズボンの腰", "leg_R": "右脚", "leg_L": "左脚", "socks_R": "右の靴下",
                "socks_L": "左の靴下", "shoes": "靴", "shoes_R": "右の靴", "shoes_L": "左の靴", "sole": "靴底",
-               "strap": "靴や肩のベルト", "hood": "フード", "trim": "フリル", "other": "その他の小物"}
+               "strap": "靴や肩のベルト", "hood": "フード", "hat": "帽子", "bag": "かばん", "trim": "フリル", "other": "その他の小物"}
 TYPES = {"ribbon": "リボン", "frill": "フリル", "lace": "レース縁", "button": "ボタン", "heart": "ハート", "star": "星",
          "pocket": "ポケット", "tag": "名札", "belt": "ベルト"}
 AT = {"chest": "胸", "collar": "襟", "waist": "腰", "hip": "腰の横", "back": "背中", "shoulder": "肩", "hem": "裾",
@@ -30,6 +31,12 @@ AT = {"chest": "胸", "collar": "襟", "waist": "腰", "hip": "腰の横", "back
 RINGS = ("frill", "lace", "belt")          # 一周させる飾り
 
 
+# {
+#   "責務": {"part_matches": "部品名が指定に当たるか判定する"},
+#   "処理": ["日本語名をキーに直す", "前方一致を調べる"],
+#   "引数": {"part": "部品名 (色・柄の指定に使う分類)", "key": "衣装のキー"},
+#   "戻り値": {"result": "部品名が指定に当たるか判定した結果"}
+# }
 def part_matches(part, key):
     """"sleeve" は sleeve_R と sleeve_L の両方に当たる。日本語名でも指定できる。"""
     key = next((k for k, v in PART_LABELS.items() if v == key), key)
@@ -37,6 +44,12 @@ def part_matches(part, key):
 
 
 # ================================================================ 柄
+# {
+#   "責務": {"_tile": "柄の 1 マス分の画像を作る"},
+#   "処理": ["同じ画像があれば返す", "マスクを描いて 2 色で塗る"],
+#   "引数": {"pattern": "柄の種類", "c1": "地の色", "c2": "柄の色、または 2 色目の材質", "path": "通る点の列"},
+#   "戻り値": {"img": "画像"}
+# }
 def _tile(pattern, c1, c2, path=None):
     name = "pat_" + hashlib.md5(repr((pattern, c1, c2, path)).encode()).hexdigest()[:10]
     img = bpy.data.images.get(name)
@@ -81,15 +94,13 @@ def _tile(pattern, c1, c2, path=None):
     return img
 
 
-def project_uv(arm, ob):
-    """部品の軸まわりの筒状 UV を今の形から作り直す。1 マス = 実寸 ob["pat"][0] m。
-    体型を変えたあとに呼ぶと、柄が伸びずに同じ大きさのまま並ぶ。"""
-    scale, angle = ob["pat"]
-    part = ob.get("part", "other")
-    me = ob.data
-    co = np.array([v.co for v in me.vertices])
-    bone = lambda n: arm.data.bones["J_Bip_" + n].head_local
-    side = -1.0 if part.endswith("_L") else 1.0
+# {
+#   "責務": {"_cylinder_coords": "部品の軸まわりの角度・半径・高さを求める"},
+#   "処理": ["腕は x 軸、靴は y 軸、その他は縦の軸で測る"],
+#   "引数": {"part": "部品名 (色・柄の指定に使う分類)", "co": "頂点座標の配列", "side": "左右などの側の指定", "bone": "骨の位置を返す関数"},
+#   "戻り値": {"a": "角度", "r": "半径や距離", "h": "高さや当たった結果"}
+# }
+def _cylinder_coords(part, co, side, bone):
     if part.startswith(("sleeve", "cuff")):           # 腕の向き (x) が軸
         c = co.mean(0)
         a = np.arctan2(co[:, 1] - c[1], co[:, 2] - c[2])
@@ -106,6 +117,25 @@ def project_uv(arm, ob):
         a = np.arctan2(co[:, 0] - cx, co[:, 1] - cy)
         r = np.hypot(co[:, 0] - cx, co[:, 1] - cy)
         h = co[:, 2]
+    return a, r, h
+
+
+# {
+#   "責務": {"project_uv": "部品の軸まわりの筒状 UV を作り直す"},
+#   "処理": ["軸まわりの座標を求める", "繰り返し数を決める", "UV を書く"],
+#   "引数": {"arm": "体の骨 (アーマチュア)", "ob": "対象オブジェクト"},
+#   "戻り値": []
+# }
+def project_uv(arm, ob):
+    """部品の軸まわりの筒状 UV を今の形から作り直す。1 マス = 実寸 ob["pat"][0] m。
+    体型を変えたあとに呼ぶと、柄が伸びずに同じ大きさのまま並ぶ。"""
+    scale, angle = ob["pat"]
+    part = ob.get("part", "other")
+    me = ob.data
+    co = np.array([v.co for v in me.vertices])
+    bone = lambda n: arm.data.bones["J_Bip_" + n].head_local
+    side = -1.0 if part.endswith("_L") else 1.0
+    a, r, h = _cylinder_coords(part, co, side, bone)
     turns = max(1, round(2 * math.pi * float(np.median(r)) / scale))
     uv = me.uv_layers.get("outfit_uv") or me.uv_layers.new(name="outfit_uv")
     me.uv_layers.active = uv
@@ -121,6 +151,12 @@ def project_uv(arm, ob):
             uv.data[li].uv = (u * ca - v * sa, u * sa + v * ca) if angle else (u, v)
 
 
+# {
+#   "責務": {"apply_part": "部品の色と柄を差し替える"},
+#   "処理": ["材質を用意する", "UV を作り直す", "輪郭線を付け直す"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "ob": "対象オブジェクト", "spec": "指定の辞書"},
+#   "戻り値": []
+# }
 def apply_part(f, ob, spec):
     """部品 ob の色と柄を差し替える (輪郭線は作り直す)。"""
     me = ob.data
@@ -143,9 +179,20 @@ def apply_part(f, ob, spec):
 
 
 # ================================================================ 飾り
+# {
+#   "責務": {"_Cloth": "飾りを置く衣装の表面を扱う"},
+#   "フィールド": {"kd": "部位ごとの近傍検索", "objs": "飾り以外の衣装のメッシュ", "tree": "面の当たり判定", "w": "頂点ごとの重み"},
+#   "処理": ["表面の点を調べる", "下の布と同じウェイトを付ける"]
+# }
 class _Cloth:
     """今の衣装の表面。飾りはここに置き、真下の布と同じウェイトを持たせる。"""
 
+    # {
+    #   "責務": {"__init__": "衣装の面と重みを集める"},
+    #   "処理": ["頂点と面を集める", "当たり判定と近傍検索を作る"],
+    #   "引数": {"self": "このインスタンス", "coll": "衣装のコレクション"},
+    #   "戻り値": []
+    # }
     def __init__(self, coll):
         self.objs = [o for o in coll.objects if o.type == "MESH" and "decor_id" not in o]
         verts, polys, self.w = [], [], []
@@ -164,6 +211,12 @@ class _Cloth:
             self.kd.insert(v, i)
         self.kd.balance()
 
+    # {
+    #   "責務": {"bind": "飾りに真下の布と同じ重みを付ける"},
+    #   "処理": ["最も近い頂点の重みを写す"],
+    #   "引数": {"self": "このインスタンス", "ob": "対象オブジェクト"},
+    #   "戻り値": []
+    # }
     def bind(self, ob):
         ob.vertex_groups.clear()
         groups = {}
@@ -174,9 +227,21 @@ class _Cloth:
                     groups[n] = ob.vertex_groups.new(name=n)
                 groups[n].add([v.index], w, "REPLACE")
 
+    # {
+    #   "責務": {"part_verts": "指定部品の頂点座標を集める"},
+    #   "処理": ["該当オブジェクトの頂点を並べる"],
+    #   "引数": {"self": "このインスタンス", "prefix": "部品名"},
+    #   "戻り値": {"result": "指定部品の頂点座標を集める"}
+    # }
     def part_verts(self, prefix):
         return [v.co for o in self.objs if part_matches(o.get("part", "other"), prefix) for v in o.data.vertices]
 
+    # {
+    #   "責務": {"front": "前面か背面の点と法線を求める"},
+    #   "処理": ["光線を飛ばす", "法線を外へ寄せる"],
+    #   "引数": {"self": "このインスタンス", "x": "左右方向の位置", "z": "高さ", "back": "背面かどうか、または背中の点", "gap": "面から浮かせる距離 (m)"},
+    #   "戻り値": {"result": "前面か背面の点と法線を求めた値"}
+    # }
     def front(self, x, z, back=False, gap=0.004):
         """(x, z) の前面 (back=True なら背面) の点と法線。なければ None。"""
         s = -1 if back else 1
@@ -187,6 +252,12 @@ class _Cloth:
         n = (n + Vector((0, s * 1.5, 0))).normalized()
         return h[0] + Vector((0, gap * s, 0)), n
 
+    # {
+    #   "責務": {"ring": "中心を一周する布の点列と外向きを返す"},
+    #   "処理": ["角度ごとに光線を飛ばす"],
+    #   "引数": {"self": "このインスタンス", "centre": "中心の点", "axis": "回転や腕の軸", "n": "法線、または分割数", "gap": "面から浮かせる距離 (m)", "reach": "光線を出す距離"},
+    #   "戻り値": {"pts": "点の列", "outs": "外向きの列"}
+    # }
     def ring(self, centre, axis, n=56, gap=0.004, reach=0.45):
         """centre のまわりを一周する、いちばん外側の布の点列と外向き。"""
         u = Vector((1, 0, 0)) if axis == "z" else Vector((0, 1, 0))
@@ -202,43 +273,79 @@ class _Cloth:
         return pts, outs
 
 
+# {
+#   "責務": {"_cuff_rings": "袖口を一周する位置を求める"},
+#   "処理": ["左右の袖の先の輪を取る"],
+#   "引数": {"sides": "付ける側の列", "c": "中心点、色、または表面の情報"},
+#   "戻り値": {"out": "外向きの列、または点の列"}
+# }
+def _cuff_rings(sides, c):
+    out = []
+    for s in sides:
+        vs = c.part_verts("sleeve_R" if s > 0 else "sleeve_L")
+        if not vs:
+            continue
+        x = max(v.x * s for v in vs) - 0.006
+        end = [v for v in vs if v.x * s > x - 0.015]
+        cen = sum(end, Vector()) / len(end)
+        pts, outs = c.ring(Vector((s * x, cen.y, cen.z)), "x", gap=0.006, reach=0.09)
+        out.append((pts, outs, Vector((s, 0, 0))))
+    return out
+
+
+# {
+#   "責務": {"_sock_rings": "靴下の口を一周する位置を求める"},
+#   "処理": ["左右の靴下の上端の輪を取る"],
+#   "引数": {"sides": "付ける側の列", "c": "中心点、色、または表面の情報"},
+#   "戻り値": {"out": "外向きの列、または点の列"}
+# }
+def _sock_rings(sides, c):
+    out = []
+    for s in sides:
+        vs = c.part_verts("socks_R" if s > 0 else "socks_L")
+        if vs:
+            z = max(v.z for v in vs) - 0.006
+            top = [v for v in vs if v.z > z - 0.02]
+            cen = sum(top, Vector()) / len(top)
+            pts, outs = c.ring(Vector((cen.x, cen.y, z)), "z", gap=0.003, reach=0.085)
+            out.append((pts, outs, Vector((0, 0, -1))))
+    return out
+
+
+# {
+#   "責務": {"_leg_hem_rings": "ズボンの裾を左右別に一周する位置を求める"},
+#   "処理": ["脚の下端の輪を取る"],
+#   "引数": {"sides": "付ける側の列", "c": "中心点、色、または表面の情報"},
+#   "戻り値": {"out": "外向きの列、または点の列"}
+# }
+def _leg_hem_rings(sides, c):
+    out = []
+    for s in sides:
+        vs = c.part_verts("leg_R" if s > 0 else "leg_L")
+        z = min(v.z for v in vs) + 0.012
+        low = [v for v in vs if v.z < z + 0.01]
+        cen = sum(low, Vector()) / len(low)
+        pts, outs = c.ring(Vector((cen.x, cen.y, z)), "z", reach=0.09)
+        out.append((pts, outs, Vector((0, 0, -1))))
+    return out
+
+
+# {
+#   "責務": {"_anchor_rings": "一周する飾りの位置を求める"},
+#   "処理": ["場所ごとに部品と高さを決める", "点列を取る"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "c": "中心点、色、または表面の情報", "at": "付ける場所、または点を返す関数", "side": "左右などの側の指定"},
+#   "戻り値": {"result": "一周する飾りの位置を求めた値"}
+# }
 def _anchor_rings(f, c, at, side):
     """一周する飾りの位置: [(点列, 外向き, 垂れる向き)]"""
     sides = {"right": (1,), "left": (-1,)}.get(side, (1, -1))
     if at == "cuff":
-        out = []
-        for s in sides:
-            vs = c.part_verts("sleeve_R" if s > 0 else "sleeve_L")
-            if not vs:
-                continue
-            x = max(v.x * s for v in vs) - 0.006
-            end = [v for v in vs if v.x * s > x - 0.015]
-            cen = sum(end, Vector()) / len(end)
-            pts, outs = c.ring(Vector((s * x, cen.y, cen.z)), "x", gap=0.006, reach=0.09)
-            out.append((pts, outs, Vector((s, 0, 0))))
-        return out
+        return _cuff_rings(sides, c)
     if at == "sock":
-        out = []
-        for s in sides:
-            vs = c.part_verts("socks_R" if s > 0 else "socks_L")
-            if vs:
-                z = max(v.z for v in vs) - 0.006
-                top = [v for v in vs if v.z > z - 0.02]
-                cen = sum(top, Vector()) / len(top)
-                pts, outs = c.ring(Vector((cen.x, cen.y, z)), "z", gap=0.003, reach=0.085)
-                out.append((pts, outs, Vector((0, 0, -1))))
-        return out
+        return _sock_rings(sides, c)
     if at == "hem":
         if c.part_verts("leg") and not c.part_verts("skirt"):       # ズボンの裾は左右別
-            out = []
-            for s in sides:
-                vs = c.part_verts("leg_R" if s > 0 else "leg_L")
-                z = min(v.z for v in vs) + 0.012
-                low = [v for v in vs if v.z < z + 0.01]
-                cen = sum(low, Vector()) / len(low)
-                pts, outs = c.ring(Vector((cen.x, cen.y, z)), "z", reach=0.09)
-                out.append((pts, outs, Vector((0, 0, -1))))
-            return out
+            return _leg_hem_rings(sides, c)
         vs = c.part_verts("hem") or c.part_verts("skirt") or c.part_verts("body")
         if not vs:
             return []
@@ -256,6 +363,12 @@ def _anchor_rings(f, c, at, side):
     return [(pts, outs, Vector((0, 0, -1)))]
 
 
+# {
+#   "責務": {"_anchor_points": "点で付ける飾りの位置を求める"},
+#   "処理": ["場所ごとに点と法線を調べる"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "c": "中心点、色、または表面の情報", "at": "付ける場所、または点を返す関数", "side": "左右などの側の指定", "count": "個数", "spacing": "縦の間隔"},
+#   "戻り値": {"out": "外向きの列、または点の列"}
+# }
 def _anchor_points(f, c, at, side, count, spacing):
     """点で付ける飾りの位置: [(点, 法線)]"""
     sides = {"right": (1,), "left": (-1,), "both": (1, -1)}.get(side, (0,))
@@ -286,6 +399,12 @@ def _anchor_points(f, c, at, side, count, spacing):
     return out
 
 
+# {
+#   "責務": {"_star": "星形の飾りを作る"},
+#   "処理": ["面に沿う 2 軸で星を盛り上げる"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "name": "作る部品の名前の接頭辞", "p": "対象の位置", "n": "法線、または分割数", "r": "半径や距離", "m": "使う材質 (まとめて渡すときは材質の辞書)"},
+#   "戻り値": {"result": "星形の飾りを作ったもの"}
+# }
 def _star(f, name, p, n, r, m):
     u = Vector((0, 0, 1)) - n * n.z
     u.normalize()
@@ -296,6 +415,12 @@ def _star(f, name, p, n, r, m):
                   "torso", 0.0006)
 
 
+# {
+#   "責務": {"_disc": "丸いボタン形の飾りを作る"},
+#   "処理": ["円を重ねて盛り上げる"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "name": "作る部品の名前の接頭辞", "p": "対象の位置", "n": "法線、または分割数", "r": "半径や距離", "m": "使う材質 (まとめて渡すときは材質の辞書)"},
+#   "戻り値": {"result": "丸いボタン形の飾りを作ったもの"}
+# }
 def _disc(f, name, p, n, r, m):
     u = n.orthogonal().normalized()
     w = n.cross(u)
@@ -304,6 +429,12 @@ def _disc(f, name, p, n, r, m):
                          [p + n * r * 0.55] * 14], m, "torso", 0.0004)
 
 
+# {
+#   "責務": {"_patch": "布に貼る四角い当て布を作る"},
+#   "処理": ["点を布へ投影する", "面にする"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "c": "中心点、色、または表面の情報", "name": "作る部品の名前の接頭辞", "x0": "始まりの左右位置", "z0": "下端の高さ", "w": "幅、または重みを返す関数", "h": "高さや当たった結果", "m": "使う材質 (まとめて渡すときは材質の辞書)", "back": "背面かどうか、または背中の点", "gap": "面から浮かせる距離 (m)", "round_bottom": "下の角を丸める量"},
+#   "戻り値": {"rows": "輪 (点の列) の並び"}
+# }
 def _patch(f, c, name, x0, z0, w, h, m, back, gap, round_bottom=0.0):
     rows = []
     for j in range(7):
@@ -320,6 +451,107 @@ def _patch(f, c, name, x0, z0, w, h, m, back, gap, round_bottom=0.0):
     return rows
 
 
+# {
+#   "責務": {"_add_rings": "一周する飾り (ベルト・フリル・レース) を作る"},
+#   "処理": ["位置の輪を取る", "ベルトはバックル付きの帯にする", "他はフリルにする"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "c": "中心点、色、または表面の情報", "at": "付ける場所、または点を返す関数", "side": "左右などの側の指定", "kind": "飾りの種類", "name": "作る部品の名前の接頭辞", "size": "大きさ", "m": "使う材質 (まとめて渡すときは材質の辞書)", "spec": "指定の辞書"},
+#   "戻り値": []
+# }
+def _add_rings(f, c, at, side, kind, name, size, m, spec):
+    for pts, outs, down in _anchor_rings(f, c, at, side):
+        if len(pts) < 8:
+            continue
+        closed = pts + [pts[0]]
+        if kind == "belt":
+            f.grid(name, [[p + o * 0.002 + Vector((0, 0, dz)) for p, o in zip(pts, outs)]
+                          for dz in (size / 2, -size / 2)], m, "torso", 0.0007)
+            i = max(range(len(pts)), key=lambda i: outs[i].y)
+            p = pts[i] + outs[i] * 0.006
+            u, r = Vector((0, 0, size * 0.62)), Vector((size * 0.7, 0, 0))
+            f.tube(name + "_buckle", [p + u + r, p + u - r, p - u - r, p - u + r], size * 0.11,
+                   f.mat(tuple(spec.get("color2", (232, 214, 150))), gloss=0.9), "torso", closed=True)
+            continue
+        flare = [down + o * 0.35 for o in outs]
+        pleats = (13 if kind == "frill" else 20) if at == "cuff" else \
+            max(10, int(len(pts) * (0.55 if kind == "frill" else 0.9)))
+        f.frill(name, pts, flare, outs, size, m, "torso", pleats=pleats)
+        f.tube(name + "_edge", closed, 0.0016 if kind == "lace" else 0.0022, m, "torso")
+
+
+# {
+#   "責務": {"_add_pockets": "ポケットを貼る"},
+#   "処理": ["左右の位置を決める", "当て布と縁を作る"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "side": "左右などの側の指定", "at": "付ける場所、または点を返す関数", "c": "中心点、色、または表面の情報", "name": "作る部品の名前の接頭辞", "size": "大きさ", "m": "使う材質 (まとめて渡すときは材質の辞書)", "spec": "指定の辞書"},
+#   "戻り値": []
+# }
+def _add_pockets(f, side, at, c, name, size, m, spec):
+    sides = {"right": (1,), "left": (-1,), "both": (1, -1)}.get(side, (0,))
+    z0 = f.z({"chest": 1.265, "hip": 0.93, "waist": 1.02, "back": 0.95}.get(at, 1.02))
+    x = {"chest": 0.06, "back": 0.055}.get(at, 0.078)
+    for s in sides:
+        rows = _patch(f, c, name, s * x, z0, size, size * 1.05, m, at == "back", 0.006, 0.35)
+        if rows:
+            f.tube(name + "_edge", rows[0], 0.0024, f.mat(tuple(spec.get("color2", (255, 255, 255)))), "torso")
+
+
+# {
+#   "責務": {"_add_tag": "名札を作る"},
+#   "処理": ["当て布を貼る", "枠と文字の線を付ける"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "spec": "指定の辞書", "c": "中心点、色、または表面の情報", "at": "付ける場所、または点を返す関数", "side": "左右などの側の指定", "name": "作る部品の名前の接頭辞", "size": "大きさ", "m": "使う材質 (まとめて渡すときは材質の辞書)"},
+#   "戻り値": []
+# }
+def _add_tag(f, spec, c, at, side, name, size, m):
+    c2 = f.mat(tuple(spec.get("color2", (120, 96, 160))))
+    for p, n in _anchor_points(f, c, at, side if side != "center" else "right", 1, 0):
+        rows = _patch(f, c, name, p.x, p.z + size * 0.22, size, size * 0.44, m, at == "back", 0.007)
+        if rows:
+            edge = rows[0] + [r[-1] for r in rows[1:]] + rows[-1][::-1][1:] + [r[0] for r in rows[::-1][1:]]
+            f.tube(name + "_edge", edge, 0.0018, c2, "torso")
+            f.tube(name + "_text", [q + Vector((0, 0.0025, 0)) for q in rows[3][2:7]], 0.0022, c2, "torso")
+
+
+# {
+#   "責務": {"_add_charm": "リボンかハートを置く"},
+#   "処理": ["補助モジュールで作る", "衣装に移して骨に付ける"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "kind": "飾りの種類", "name": "作る部品の名前の接頭辞", "p": "対象の位置", "n": "法線、または分割数", "size": "大きさ", "m": "使う材質 (まとめて渡すときは材質の辞書)", "spec": "指定の辞書"},
+#   "戻り値": []
+# }
+def _add_charm(f, kind, name, p, n, size, m, spec):
+    old = set(bpy.data.objects)
+    if kind == "ribbon":
+        f.V.bow(name, p + n * (size * 0.12), n, size, m, tail=float(spec.get("tail", 1.1)))
+    else:
+        f.V.heart(name, p + n * (size * 0.35), n, size, m)
+    for o in set(bpy.data.objects) - old:
+        f.adopt(o)
+        o.parent = f.arm
+        o.modifiers.new("arm", "ARMATURE").object = f.arm
+        o.modifiers.move(len(o.modifiers) - 1, 0)
+
+
+# {
+#   "責務": {"_add_points": "点で付ける飾りを並べる"},
+#   "処理": ["位置を求める", "種類ごとに作る"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "spec": "指定の辞書", "size": "大きさ", "kind": "飾りの種類", "c": "中心点、色、または表面の情報", "at": "付ける場所、または点を返す関数", "side": "左右などの側の指定", "count": "個数", "name": "作る部品の名前の接頭辞", "m": "使う材質 (まとめて渡すときは材質の辞書)"},
+#   "戻り値": []
+# }
+def _add_points(f, spec, size, kind, c, at, side, count, name, m):
+    spacing = float(spec.get("spacing", size * 4.5 if kind == "button" else size * 2.4))
+    for p, n in _anchor_points(f, c, at, side, count, spacing):
+        if kind == "button":
+            _disc(f, name, p, n, size, m)
+        elif kind == "star":
+            _star(f, name, p, n, size, m)
+        else:
+            _add_charm(f, kind, name, p, n, size, m, spec)
+
+
+# {
+#   "責務": {"add": "飾りを 1 件作る"},
+#   "処理": ["指定を読む", "種類ごとに作る", "ID とウェイトを付ける"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "spec": "指定の辞書", "did": "飾りの ID"},
+#   "戻り値": {"result": "飾りを 1 件作ったもの"}
+# }
 def add(f, spec, did):
     """飾り 1 件を作る。作ったオブジェクトには decor_id が付く。"""
     kind = next((k for k, v in TYPES.items() if v == spec.get("type")), spec.get("type"))
@@ -338,58 +570,13 @@ def add(f, spec, did):
     m = f.mat(color, gloss=float(spec.get("gloss", 0.6 if kind in ("button", "heart", "star") else 0.0)))
     name = "decor_%s_%s" % (kind, did)
     if kind in RINGS:
-        for pts, outs, down in _anchor_rings(f, c, at, side):
-            if len(pts) < 8:
-                continue
-            closed = pts + [pts[0]]
-            if kind == "belt":
-                f.grid(name, [[p + o * 0.002 + Vector((0, 0, dz)) for p, o in zip(pts, outs)]
-                              for dz in (size / 2, -size / 2)], m, "torso", 0.0007)
-                i = max(range(len(pts)), key=lambda i: outs[i].y)
-                p = pts[i] + outs[i] * 0.006
-                u, r = Vector((0, 0, size * 0.62)), Vector((size * 0.7, 0, 0))
-                f.tube(name + "_buckle", [p + u + r, p + u - r, p - u - r, p - u + r], size * 0.11,
-                       f.mat(tuple(spec.get("color2", (232, 214, 150))), gloss=0.9), "torso", closed=True)
-                continue
-            flare = [down + o * 0.35 for o in outs]
-            pleats = (13 if kind == "frill" else 20) if at == "cuff" else \
-                max(10, int(len(pts) * (0.55 if kind == "frill" else 0.9)))
-            f.frill(name, pts, flare, outs, size, m, "torso", pleats=pleats)
-            f.tube(name + "_edge", closed, 0.0016 if kind == "lace" else 0.0022, m, "torso")
+        _add_rings(f, c, at, side, kind, name, size, m, spec)
     elif kind == "pocket":
-        sides = {"right": (1,), "left": (-1,), "both": (1, -1)}.get(side, (0,))
-        z0 = f.z({"chest": 1.265, "hip": 0.93, "waist": 1.02, "back": 0.95}.get(at, 1.02))
-        x = {"chest": 0.06, "back": 0.055}.get(at, 0.078)
-        for s in sides:
-            rows = _patch(f, c, name, s * x, z0, size, size * 1.05, m, at == "back", 0.006, 0.35)
-            if rows:
-                f.tube(name + "_edge", rows[0], 0.0024, f.mat(tuple(spec.get("color2", (255, 255, 255)))), "torso")
+        _add_pockets(f, side, at, c, name, size, m, spec)
     elif kind == "tag":
-        c2 = f.mat(tuple(spec.get("color2", (120, 96, 160))))
-        for p, n in _anchor_points(f, c, at, side if side != "center" else "right", 1, 0):
-            rows = _patch(f, c, name, p.x, p.z + size * 0.22, size, size * 0.44, m, at == "back", 0.007)
-            if rows:
-                edge = rows[0] + [r[-1] for r in rows[1:]] + rows[-1][::-1][1:] + [r[0] for r in rows[::-1][1:]]
-                f.tube(name + "_edge", edge, 0.0018, c2, "torso")
-                f.tube(name + "_text", [q + Vector((0, 0.0025, 0)) for q in rows[3][2:7]], 0.0022, c2, "torso")
+        _add_tag(f, spec, c, at, side, name, size, m)
     else:
-        spacing = float(spec.get("spacing", size * 4.5 if kind == "button" else size * 2.4))
-        for p, n in _anchor_points(f, c, at, side, count, spacing):
-            if kind == "button":
-                _disc(f, name, p, n, size, m)
-            elif kind == "star":
-                _star(f, name, p, n, size, m)
-            else:
-                old = set(bpy.data.objects)
-                if kind == "ribbon":
-                    f.V.bow(name, p + n * (size * 0.12), n, size, m, tail=float(spec.get("tail", 1.1)))
-                else:
-                    f.V.heart(name, p + n * (size * 0.35), n, size, m)
-                for o in set(bpy.data.objects) - old:
-                    f.adopt(o)
-                    o.parent = f.arm
-                    o.modifiers.new("arm", "ARMATURE").object = f.arm
-                    o.modifiers.move(len(o.modifiers) - 1, 0)
+        _add_points(f, spec, size, kind, c, at, side, count, name, m)
     new = [o for o in f.coll.objects if o not in before]
     for o in new:
         o["decor_id"] = did

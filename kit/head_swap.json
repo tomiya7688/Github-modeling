@@ -1,0 +1,15 @@
+{
+  "head_bone": "J_Bip_C_Head",
+  "neck_bone": "J_Bip_C_Neck",
+  "skin_material": "Body_00_SKIN",
+  "face_skin_material": "Face_00_SKIN",
+  "back_hair_material": "HairBack",
+  "head_weight_min": 0.5,
+  "attached_ratio_min": 0.9,
+  "seam_falloff": 0.03,
+  "brighten_gamma_min": 0.5,
+  "toon_skin_face": {"shadow": [0.97, 0.86, 0.86], "lit_range": [-0.75, -0.35]},
+  "toon_hair": {"shadow": [0.72, 0.58, 0.84], "rim": 0.3},
+  "toon_blend_parts": ["EyeIris", "Brow", "Eyelash", "Eyeline", "Highlight", "Extra"],
+  "toon_flat": {"ao": 0, "shadow": [1, 1, 1]}
+}

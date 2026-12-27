@@ -1,0 +1,775 @@
+"""首から上を丸ごと付け替える。頭 = 顔・髪・耳・髪飾りの1組でコレクション "head_<key>"。
+
+  import head_swap
+  head_swap.catalog()            # -> {key: 表示名}  (heads/*.py を置くと増える)
+  head_swap.swap(arm, "shino")   # 付け替え (arm は体の Armature)
+  head_swap.restore(arm)         # 体のもとの頭に戻す
+
+heads/<key>.py は NAME と build(f) を持つ。f.use_base("素体名") で bases/*.vrm の頭を使い、
+追加の髪飾りは f.adopt(obj) で頭に付ける。設定値は head_swap.json。
+体の服・下着には触らない (もとの頭の肌は Mask モディファイアで隠すだけ)。
+"""
+# 分けたフォルダのモジュールを読めるようにする
+import os as _os, sys as _sys
+_REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+import importlib.util
+import json
+import os
+import sys
+
+import bpy
+import bmesh
+import numpy as np
+from mathutils import Matrix, Vector
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+HEADS_DIR = os.path.join(ROOT, "heads")
+PREFIX = "head_"
+MASK = "hs_mask"
+BODY_GROUP = "hs_body"
+HIDDEN = "hs_hidden"
+
+with open(os.path.join(ROOT, "head_swap.json"), encoding="utf-8") as _f:
+    # vr_maid.toon は色の組をタプルで受け取るので、配列はタプルにする
+    CFG = json.load(_f, object_hook=lambda d: {k: tuple(v) if isinstance(v, list) else v for k, v in d.items()})
+
+
+# {
+#   "責務": { "maker": "材質作成と読み込みに使う vr_maid モジュールを返す" },
+#   "処理": ["検索パスにキットを足す", "vr_maid を読み込む"],
+#   "引数": {},
+#   "戻り値": { "V": "vr_maid モジュール" }
+# }
+def maker():
+    if ROOT not in sys.path:
+        sys.path.append(ROOT)
+    import vr_maid
+    return vr_maid
+
+
+# {
+#   "責務": { "load_head_module": "heads/<key>.py を読み込む" },
+#   "処理": ["ファイルからモジュールを作る", "実行する"],
+#   "引数": { "key": "頭のキー" },
+#   "戻り値": { "module": "NAME と build(f) を持つモジュール" },
+#   "エラー": { "FileNotFoundError": "定義ファイルが無い" }
+# }
+def load_head_module(key):
+    spec = importlib.util.spec_from_file_location("kit_head_" + key, os.path.join(HEADS_DIR, key + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# {
+#   "責務": { "catalog": "選べる頭の一覧を返す" },
+#   "処理": ["heads フォルダの .py を列挙する", "それぞれの NAME を読む"],
+#   "引数": {},
+#   "戻り値": { "heads": "キーから表示名への辞書" }
+# }
+def catalog():
+    keys = sorted(n[:-3] for n in os.listdir(HEADS_DIR) if n.endswith(".py") and not n.startswith("_"))
+    return {k: load_head_module(k).NAME for k in keys}
+
+
+# ---------------------------------------------------------------- 体の解析
+# {
+#   "責務": { "bone_world": "骨の付け根のワールド座標を返す" },
+#   "処理": ["Armature の行列を掛ける"],
+#   "引数": { "arm": "Armature", "name": "骨の名前" },
+#   "戻り値": { "co": "ワールド座標" }
+# }
+def bone_world(arm, name):
+    return arm.matrix_world @ arm.data.bones[name].head_local
+
+
+# {
+#   "責務": { "find_body": "この Armature の肌を持つ体のメッシュを返す" },
+#   "処理": ["Armature に追従するメッシュから肌の材質を持つものを探す"],
+#   "引数": { "arm": "Armature" },
+#   "戻り値": { "body": "体のオブジェクト" },
+#   "エラー": { "ValueError": "肌のメッシュが無い" }
+# }
+def find_body(arm):
+    for o in bpy.data.objects:
+        if o.type != "MESH" or not is_bound(o, arm) or in_head_collection(o):
+            continue
+        names = [m.name for m in o.data.materials if m]
+        # 下着などは体の複製なので、肌の材質を持つのは体だけ
+        if any(CFG["skin_material"] in n for n in names):
+            return o
+    raise ValueError("体の肌が見つかりません")
+
+
+# {
+#   "責務": { "is_bound": "メッシュが Armature に付いているかを返す" },
+#   "処理": ["親とアーマチュアモディファイアを調べる"],
+#   "引数": { "o": "オブジェクト", "arm": "Armature" },
+#   "戻り値": { "bound": "付いていれば True" }
+# }
+def is_bound(o, arm):
+    return o.parent == arm or any(m.type == "ARMATURE" and m.object == arm for m in o.modifiers)
+
+
+# {
+#   "責務": { "in_head_collection": "付け替え用の頭のコレクションに入っているかを返す" },
+#   "処理": ["所属コレクション名を調べる"],
+#   "引数": { "o": "オブジェクト" },
+#   "戻り値": { "inside": "head_ コレクション内なら True" }
+# }
+def in_head_collection(o):
+    return any(c.name.startswith(PREFIX) for c in o.users_collection)
+
+
+# {
+#   "責務": { "split_faces": "体の面を、頭の肌・後ろ髪・それ以外に分ける" },
+#   "処理": ["頭の骨のウェイトを読む", "全頂点が閾値以上の肌の面を頭とする", "後ろ髪の材質の面を分ける"],
+#   "引数": { "body": "体のオブジェクト" },
+#   "戻り値": ["頭の肌の面番号の集合", "首から下の肌の面番号の集合", "後ろ髪の面番号の集合"]
+# }
+def split_faces(body):
+    me = body.data
+    gi = body.vertex_groups[CFG["head_bone"]].index
+    weight = [next((g.weight for g in v.groups if g.group == gi), 0.0) for v in me.vertices]
+    names = [m.name if m else "" for m in me.materials]
+    head, neck, back = set(), set(), set()
+    for p in me.polygons:
+        name = names[p.material_index]
+        if CFG["back_hair_material"] in name:
+            back.add(p.index)
+        elif CFG["skin_material"] in name:
+            full = all(weight[i] >= CFG["head_weight_min"] for i in p.vertices)
+            (head if full else neck).add(p.index)
+    return head, neck, back
+
+
+# {
+#   "責務": { "neck_ring": "首の切れ目の頂点番号を返す" },
+#   "処理": ["首から下の肌の頂点位置を集める", "同じ位置にある頭側の頂点を選ぶ"],
+#   "引数": { "me": "体のメッシュ", "head": "頭の肌の面番号", "neck": "首から下の肌の面番号" },
+#   "戻り値": { "ring": "位置が重複しない頭側の頂点番号の一覧" }
+# }
+def neck_ring(me, head, neck):
+    key = lambda i: tuple(round(x, 5) for x in me.vertices[i].co)
+    lower = {key(i) for f in neck for i in me.polygons[f].vertices}
+    ring = {key(i): i for f in head for i in me.polygons[f].vertices if key(i) in lower}
+    return list(ring.values())
+
+
+# {
+#   "責務": { "ring_points": "首の切れ目のワールド座標を返す" },
+#   "処理": ["面を分けて切れ目の頂点を求める", "ワールド座標にする"],
+#   "引数": { "body": "体のオブジェクト" },
+#   "戻り値": { "points": "ワールド座標の一覧" }
+# }
+def ring_points(body):
+    head, neck, _ = split_faces(body)
+    return [body.matrix_world @ body.data.vertices[i].co for i in neck_ring(body.data, head, neck)]
+
+
+# ---------------------------------------------------------------- もとの頭を隠す
+# {
+#   "責務": { "mask_body_head": "体のメッシュの頭の部分を隠す (削除しない)" },
+#   "処理": ["首から下で使う頂点を頂点グループにする", "Mask モディファイアを付けて有効にする"],
+#   "引数": { "body": "体のオブジェクト" },
+#   "戻り値": []
+# }
+def mask_body_head(body):
+    if BODY_GROUP not in body.vertex_groups:
+        head, _, back = split_faces(body)
+        keep = {i for p in body.data.polygons if p.index not in head | back for i in p.vertices}
+        body.vertex_groups.new(name=BODY_GROUP).add(list(keep), 1.0, "REPLACE")
+    mod = body.modifiers.get(MASK) or body.modifiers.new(MASK, "MASK")
+    mod.vertex_group = BODY_GROUP
+    mod.show_viewport = mod.show_render = True
+
+
+# {
+#   "責務": { "head_bones": "頭の骨とその子孫の名前を返す" },
+#   "処理": ["頭の骨の子孫を集める"],
+#   "引数": { "arm": "Armature" },
+#   "戻り値": { "names": "骨の名前の集合" }
+# }
+def head_bones(arm):
+    bone = arm.data.bones[CFG["head_bone"]]
+    return {bone.name} | {b.name for b in bone.children_recursive}
+
+
+# {
+#   "責務": { "is_head_part": "頭にだけ付いている部品 (顔・髪・耳・髪飾り) かを返す" },
+#   "処理": ["頂点ごとに一番重い骨を調べる", "頭の骨系の割合を閾値と比べる"],
+#   "引数": { "o": "メッシュオブジェクト", "bones": "頭の骨系の名前" },
+#   "戻り値": { "head": "頭の部品なら True" }
+# }
+def is_head_part(o, bones):
+    if o.parent_type == "BONE":
+        return o.parent_bone in bones
+    names = [g.name for g in o.vertex_groups]
+    # 髪の形を整えるための区分け (lock_ など) は骨ではないので数えない
+    arm = o.find_armature()
+    real = {i for i, n in enumerate(names) if arm is None or n in arm.data.bones}
+    weighted = ([g for g in v.groups if g.group in real] for v in o.data.vertices)
+    top = [max(gs, key=lambda g: g.weight) for gs in weighted if gs]
+    hit = sum(1 for g in top if names[g.group] in bones)
+    return bool(top) and hit >= CFG["attached_ratio_min"] * len(top)
+
+
+# {
+#   "責務": { "hide_original_head": "体にもともと付いている頭を隠す" },
+#   "処理": ["体の頭の部分を隠す", "頭にだけ付いた部品を非表示にして印を付ける"],
+#   "引数": { "arm": "Armature", "body": "体のオブジェクト" },
+#   "戻り値": []
+# }
+def hide_original_head(arm, body):
+    bones = head_bones(arm)
+    for o in list(bpy.data.objects):
+        if o.type != "MESH" or o == body or in_head_collection(o) or not is_bound(o, arm):
+            continue
+        if not o.hide_render and is_head_part(o, bones):
+            o[HIDDEN] = True
+            o.hide_render = o.hide_viewport = True
+    mask_body_head(body)
+
+
+# {
+#   "責務": { "show_original_head": "隠したもとの頭を表示に戻す" },
+#   "処理": ["印の付いた部品を表示する", "体の Mask を無効にする"],
+#   "引数": { "body": "体のオブジェクト" },
+#   "戻り値": []
+# }
+def show_original_head(body):
+    for o in bpy.data.objects:
+        if o.get(HIDDEN):
+            del o[HIDDEN]
+            o.hide_render = o.hide_viewport = False
+    mod = body.modifiers.get(MASK)
+    if mod:
+        mod.show_viewport = mod.show_render = False
+
+
+# ---------------------------------------------------------------- 提供元の頭
+# {
+#   "責務": { "HeadBuilder": "heads/*.py の build(f) に渡し、頭の1組を作って体に付ける" },
+#   "フィールド": { "arm": "体の Armature", "body": "体のオブジェクト", "key": "頭のキー", "coll": "頭のコレクション" },
+#   "処理": ["素体から頭を取り出す", "位置と大きさを合わせる", "骨・首の継ぎ目・肌色を合わせる"]
+# }
+class HeadBuilder:
+    # {
+    #   "責務": { "__init__": "付ける先と入れ物を覚える" },
+    #   "処理": ["引数を保持する"],
+    #   "引数": { "arm": "体の Armature", "body": "体のオブジェクト", "key": "頭のキー", "coll": "頭のコレクション" },
+    #   "戻り値": []
+    # }
+    def __init__(self, arm, body, key, coll):
+        self.arm, self.body, self.key, self.coll = arm, body, key, coll
+
+    # {
+    #   "責務": { "use_base": "素体の頭 (顔・髪・耳) を取り出して体に付ける" },
+    #   "処理": ["素体を読み込む", "部品を分ける", "位置と大きさを合わせる", "首の継ぎ目を合わせる", "髪の骨を移す", "肌色と材質を合わせる", "素体の残りを消す"],
+    #   "引数": { "base": "bases/ の素体名" },
+    #   "戻り値": []
+    # }
+    def use_base(self, base):
+        donor = maker().import_vrm(base)
+        arm, body = donor["Armature"], donor["Body"]
+        points = ring_points(body)
+        tone = skin_tone(donor["Face"], body, self.body)
+        parts = take_parts(donor)
+        target = ring_points(self.body)
+        move = fit_matrix(arm, points, self.arm, target)
+        for ob in parts.values():
+            place(ob, move, self.arm)
+        match_seam([parts["skull"], parts["face"]], [move @ p for p in points], target, self.arm)
+        move_hair_bones(arm, self.arm, move, parts.values(), self.key)
+        dress_materials(parts, self.body, tone)
+        for name, ob in parts.items():
+            self._link(ob, name)
+        remove_donor(donor, parts.values())
+
+    # {
+    #   "責務": { "adopt": "追加の髪飾りを頭に付けて1組に入れる" },
+    #   "処理": ["全頂点を頭の骨に割り当てる", "Armature に付ける", "頭のコレクションに移す"],
+    #   "引数": { "ob": "体の頭の位置に作ったメッシュ" },
+    #   "戻り値": []
+    # }
+    def adopt(self, ob):
+        ob.vertex_groups.clear()
+        ob.vertex_groups.new(name=CFG["head_bone"]).add(range(len(ob.data.vertices)), 1.0, "REPLACE")
+        attach(ob, self.arm)
+        self._link(ob, ob.name)
+
+    # {
+    #   "責務": { "_link": "部品を頭のコレクションへ移して名前を付ける" },
+    #   "処理": ["元の所属を外す", "コレクションに入れる"],
+    #   "引数": { "ob": "部品", "part": "部品名" },
+    #   "戻り値": []
+    # }
+    def _link(self, ob, part):
+        for c in list(ob.users_collection):
+            c.objects.unlink(ob)
+        self.coll.objects.link(ob)
+        ob.name = f"{PREFIX}{self.key}_{part}"
+
+
+# {
+#   "責務": { "take_parts": "素体から顔・髪・頭の肌 (耳と後ろ髪を含む) を取り出す" },
+#   "処理": ["体を複製して頭の肌と後ろ髪だけ残す", "顔と髪を選ぶ"],
+#   "引数": { "donor": "import_vrm の戻り値" },
+#   "戻り値": { "parts": "face / hair / skull のオブジェクト" }
+# }
+def take_parts(donor):
+    body = donor["Body"]
+    skull = body.copy()
+    skull.data = body.data.copy()
+    head, _, back = split_faces(body)
+    keep_faces(skull.data, head | back)
+    return {"face": donor["Face"], "hair": donor["Hair001"], "skull": skull}
+
+
+# {
+#   "責務": { "keep_faces": "指定した面だけを残してほかを削除する" },
+#   "処理": ["残さない面を消す", "孤立した頂点を消す"],
+#   "引数": { "me": "メッシュ", "keep": "残す面番号の集合" },
+#   "戻り値": []
+# }
+def keep_faces(me, keep):
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.faces.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.index not in keep], context="FACES")
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+    bm.to_mesh(me)
+    bm.free()
+
+
+# {
+#   "責務": { "fit_matrix": "素体の頭を体の頭の位置と首の太さに合わせる変換を返す" },
+#   "処理": ["首の切れ目の平均半径の比を倍率にする", "頭の骨どうしを重ねる"],
+#   "引数": { "src_arm": "素体の Armature", "src_ring": "素体の切れ目座標", "arm": "体の Armature", "ring": "体の切れ目座標" },
+#   "戻り値": { "matrix": "ワールド座標の変換行列" }
+# }
+def fit_matrix(src_arm, src_ring, arm, ring):
+    radius = lambda pts: sum((p - sum(pts, Vector()) / len(pts)).length for p in pts) / len(pts)
+    scale = radius(ring) / radius(src_ring)
+    bone = CFG["head_bone"]
+    return (Matrix.Translation(bone_world(arm, bone)) @ Matrix.Scale(scale, 4)
+            @ Matrix.Translation(-bone_world(src_arm, bone)))
+
+
+# {
+#   "責務": { "attach": "部品を体の Armature の子にして追従させる" },
+#   "処理": ["古いモディファイアを外す", "親と Armature モディファイアを設定する"],
+#   "引数": { "ob": "部品", "arm": "体の Armature" },
+#   "戻り値": []
+# }
+def attach(ob, arm):
+    ob.modifiers.clear()
+    ob.parent = arm
+    ob.matrix_parent_inverse = Matrix.Identity(4)
+    ob.matrix_basis = Matrix.Identity(4)
+    ob.modifiers.new("arm", "ARMATURE").object = arm
+
+
+# {
+#   "責務": { "place": "部品の形と表情キーを体の座標に移して付ける" },
+#   "処理": ["素体の行列と合わせ込み変換を頂点に適用する", "体の Armature に付ける"],
+#   "引数": { "ob": "部品", "move": "合わせ込み行列", "arm": "体の Armature" },
+#   "戻り値": []
+# }
+def place(ob, move, arm):
+    matrix = arm.matrix_world.inverted() @ move @ ob.matrix_world
+    ob.parent = None
+    ob.data.transform(matrix, shape_keys=bool(ob.data.shape_keys))
+    attach(ob, arm)
+
+
+# {
+#   "責務": { "seam_offset": "1点を首の切れ目に寄せる移動量を返す" },
+#   "処理": ["切れ目の各点との距離を測る", "近い点ほど重くして移動量を混ぜる", "離れるほど弱める"],
+#   "引数": { "co": "頂点座標", "ring": "寄せる前の切れ目座標の配列", "delta": "切れ目の移動量の配列" },
+#   "戻り値": { "offset": "移動量。範囲外は None" }
+# }
+def seam_offset(co, ring, delta):
+    dist = np.linalg.norm(ring - np.array(co), axis=1)
+    near = dist.min()
+    if near >= CFG["seam_falloff"]:
+        return None
+    t = 1.0 - near / CFG["seam_falloff"]
+    weight = 1.0 / np.maximum(dist, 1e-6) ** 4
+    mixed = (weight[:, None] * delta).sum(0) / weight.sum()
+    return Vector(mixed * (t * t * (3 - 2 * t)))
+
+
+# {
+#   "責務": { "match_seam": "頭の下端を体の首の切れ目にぴったり合わせる" },
+#   "処理": ["素体の切れ目の各点に対応する体の点を選ぶ", "切れ目の近くを表情キーごと寄せる"],
+#   "引数": { "objects": "顔と頭の肌", "src": "移した素体の切れ目座標", "dst": "体の切れ目座標", "arm": "体の Armature" },
+#   "戻り値": []
+# }
+def match_seam(objects, src, dst, arm):
+    inverse = arm.matrix_world.inverted()
+    src = [inverse @ p for p in src]
+    dst = [inverse @ p for p in dst]
+    ring = np.array(src)
+    delta = np.array([min(dst, key=lambda q: (q - p).length) - p for p in src])
+    for ob in objects:
+        keys = ob.data.shape_keys
+        targets = [k.data for k in keys.key_blocks] if keys else []
+        base = targets[0] if targets else ob.data.vertices
+        offsets = [seam_offset(v.co, ring, delta) for v in base]
+        for data in targets + [ob.data.vertices]:
+            for i, off in enumerate(offsets):
+                if off is not None:
+                    data[i].co += off
+
+
+# {
+#   "責務": { "used_groups": "部品がウェイトを持つ頂点グループ名を返す" },
+#   "処理": ["全頂点のウェイトを調べる"],
+#   "引数": { "ob": "部品" },
+#   "戻り値": { "names": "名前の集合" }
+# }
+def used_groups(ob):
+    names = [g.name for g in ob.vertex_groups]
+    return {names[g.group] for v in ob.data.vertices for g in v.groups if g.weight > 0}
+
+
+# {
+#   "責務": { "copy_bone": "素体の骨1本を体の Armature に作る" },
+#   "処理": ["位置を変換して作る", "親をつなぐ"],
+#   "引数": { "edit": "体の編集中の骨一覧", "bone": "素体の骨", "matrix": "素体の骨座標から体の骨座標への行列", "names": "素体の骨名から新しい名前への辞書" },
+#   "戻り値": []
+# }
+def copy_bone(edit, bone, matrix, names):
+    new = edit.new(names[bone.name])
+    new.head = matrix @ bone.head_local
+    new.tail = matrix @ bone.tail_local
+    new.align_roll(matrix.to_3x3() @ bone.matrix_local.col[2].to_3d())
+    new.parent = edit[names.get(bone.parent.name, CFG["head_bone"])]
+
+
+# {
+#   "責務": { "add_bones": "体の Armature を編集モードにして骨を足す" },
+#   "処理": ["編集モードに入る", "親から順に骨を作る", "元の状態に戻す"],
+#   "引数": { "arm": "体の Armature", "bones": "素体の骨の一覧 (親が先)", "matrix": "骨座標の変換行列", "names": "名前の対応" },
+#   "戻り値": []
+# }
+def add_bones(arm, bones, matrix, names):
+    layer = bpy.context.view_layer
+    previous, hidden = layer.objects.active, arm.hide_get()
+    arm.hide_set(False)
+    layer.objects.active = arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    for bone in bones:
+        copy_bone(arm.data.edit_bones, bone, matrix, names)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    arm.hide_set(hidden)
+    layer.objects.active = previous
+
+
+# {
+#   "責務": { "move_hair_bones": "髪の揺れ骨を体に移し、髪の追従を保つ" },
+#   "処理": ["ウェイトのある骨と親を集める", "体に無い骨を作る", "頂点グループ名を付け替える", "空のグループを消す"],
+#   "引数": { "src": "素体の Armature", "arm": "体の Armature", "move": "合わせ込み行列", "parts": "頭の部品", "key": "頭のキー" },
+#   "戻り値": []
+# }
+def move_hair_bones(src, arm, move, parts, key):
+    head = src.data.bones[CFG["head_bone"]]
+    used = set().union(*(used_groups(o) for o in parts))
+    needed = {b.name for n in used if n in src.data.bones
+              for b in [src.data.bones[n], *src.data.bones[n].parent_recursive] if head in b.parent_recursive}
+    bones = [b for b in head.children_recursive if b.name in needed]
+    names = {b.name: f"{key[:12]}_{b.name}" for b in bones}
+    matrix = arm.matrix_world.inverted() @ move @ src.matrix_world
+    add_bones(arm, [b for b in bones if names[b.name] not in arm.data.bones], matrix, names)
+    for ob in parts:
+        for g in list(ob.vertex_groups):
+            if g.name not in used:
+                ob.vertex_groups.remove(g)
+            elif g.name in names:
+                g.name = names[g.name]
+
+
+# ---------------------------------------------------------------- 肌色と材質
+# {
+#   "責務": { "material_named": "名前に指定文字列を含む材質を返す" },
+#   "処理": ["材質を順に調べる (輪郭線用は除く)"],
+#   "引数": { "ob": "オブジェクト", "key": "材質名の一部" },
+#   "戻り値": { "material": "材質。無ければ None" }
+# }
+def material_named(ob, key):
+    return next((m for m in ob.data.materials if m and key in m.name and "_line" not in m.name), None)
+
+
+# {
+#   "責務": { "seam_uvs": "顔と頭の肌が接する縁の頂点について、両側の UV を返す" },
+#   "処理": ["頭の肌の頂点を位置で引けるようにする", "同じ位置にある顔の肌の頂点を集める"],
+#   "引数": { "face": "素体の顔", "skull": "素体の体 (頭の肌を含む)" },
+#   "戻り値": ["顔側の UV の一覧", "頭の肌側の UV の一覧"]
+# }
+def seam_uvs(face, skull):
+    key = lambda o, i: tuple(round(x, 4) for x in o.matrix_world @ o.data.vertices[i].co)
+    other = {key(skull, i): uv for i, uv in skin_uvs(skull, CFG["skin_material"])}
+    pairs = [(uv, other[key(face, i)]) for i, uv in skin_uvs(face, CFG["face_skin_material"]) if key(face, i) in other]
+    return [p[0] for p in pairs], [p[1] for p in pairs]
+
+
+# {
+#   "責務": { "skin_uvs": "指定の材質の面が使う頂点番号と UV を返す" },
+#   "処理": ["材質の一致する面の角を順に読む"],
+#   "引数": { "ob": "オブジェクト", "key": "材質名の一部" },
+#   "戻り値": { "pairs": "(頂点番号, UV) の一覧" }
+# }
+def skin_uvs(ob, key):
+    me = ob.data
+    index = me.materials.find(material_named(ob, key).name)
+    layer = me.uv_layers.active.data
+    return [(vertex, layer[loop].uv.copy()) for p in me.polygons if p.material_index == index
+            for loop, vertex in zip(p.loop_indices, p.vertices)]
+
+
+# {
+#   "責務": { "color_at": "材質のテクスチャを UV の位置で読んだ色の中央値を返す" },
+#   "処理": ["画素を読む", "中央値を取る"],
+#   "引数": { "material": "材質", "uvs": "UV の一覧" },
+#   "戻り値": { "rgb": "色の配列" }
+# }
+def color_at(material, uvs):
+    V = maker()
+    px = V.get_px(V.tex_of(material))
+    h, w = px.shape[:2]
+    return np.median(np.array([px[int((1 - v % 1) * (h - 1)), int(u % 1 * (w - 1)), :3] for u, v in uvs]), axis=0)
+
+
+# {
+#   "責務": { "skin_tone": "素体の顔の色と、揃える先の体の色を返す" },
+#   "処理": ["顔の縁の色を素体の顔テクスチャから読む", "同じ縁の色を体のテクスチャから読む (VRoid は UV の並びが共通)"],
+#   "引数": { "face": "素体の顔", "skull": "素体の体", "body": "付ける先の体" },
+#   "戻り値": ["素体の色", "体の色"]
+# }
+def skin_tone(face, skull, body):
+    face_uv, skull_uv = seam_uvs(face, skull)
+    source = color_at(material_named(face, CFG["face_skin_material"]), face_uv)
+    return source, color_at(material_named(body, CFG["skin_material"]), skull_uv)
+
+
+# {
+#   "責務": { "recolor": "画素の肌色を素体の色から体の色へ寄せる" },
+#   "処理": ["暗くするチャンネルは掛け算", "明るくするチャンネルは指数 (白飛びしない)。指数は下限で止める"],
+#   "引数": { "rgb": "画素の配列", "source": "素体の色", "target": "体の色" },
+#   "戻り値": { "rgb": "色を合わせた配列" }
+# }
+def recolor(rgb, source, target):
+    source = np.clip(source, 0.004, 0.996)
+    target = np.clip(target, 0.004, 0.996)
+    gain = np.minimum(target / source, 1.0)
+    gamma = np.clip(np.log(target) / np.log(source), CFG["brighten_gamma_min"], 1.0)
+    return (np.clip(rgb, 0, 1) ** gamma.astype(np.float32)) * gain.astype(np.float32)
+
+
+# {
+#   "責務": { "matched_material": "体の肌と同じ陰影で、色を合わせた顔の肌テクスチャを使う材質を作る" },
+#   "処理": ["テクスチャの色を体に合わせる", "体の肌の材質を複製して画像を差し替える"],
+#   "引数": { "donor": "素体の顔の肌の材質", "template": "体の肌の材質", "tone": "skin_tone の戻り値" },
+#   "戻り値": { "material": "新しい材質" }
+# }
+def matched_material(donor, template, tone):
+    V = maker()
+    source = V.tex_of(donor)
+    px = V.get_px(source)
+    px[..., :3] = recolor(px[..., :3], *tone)
+    image = V.new_img(source.name + "_match", px)
+    material = template.copy()
+    material.name = donor.name + "_match"
+    for node in material.node_tree.nodes:
+        if node.type == "TEX_IMAGE":
+            node.image = image
+    return material
+
+
+# {
+#   "責務": { "is_toon": "体の材質が vr_maid のトゥーン材質かを返す" },
+#   "処理": ["光の向きとの内積ノードを探す"],
+#   "引数": { "material": "体の肌の材質" },
+#   "戻り値": { "toon": "トゥーンなら True" }
+# }
+def is_toon(material):
+    return any(n.type == "VECT_MATH" and n.operation == "DOT_PRODUCT" for n in material.node_tree.nodes)
+
+
+# {
+#   "責務": { "color_factor": "読み込んだ VRM 材質が画像に掛けている色を返す" },
+#   "処理": ["画像に繋がる乗算ノードの色を探す"],
+#   "引数": { "material": "素体の材質" },
+#   "戻り値": { "rgb": "掛ける色 (linear)。無ければ白" }
+# }
+def color_factor(material):
+    for n in material.node_tree.nodes:
+        if n.type == "MIX" and n.blend_type == "MULTIPLY":
+            value = next((i for i in n.inputs if i.type == "RGBA" and i.enabled and not i.is_linked), None)
+            if value:
+                return tuple(value.default_value)[:3]
+    return (1, 1, 1)
+
+
+# {
+#   "責務": { "toon_material": "素体の材質を同じ画像のトゥーン材質にする" },
+#   "処理": ["部位ごとの設定を選ぶ", "vr_maid.toon で作る"],
+#   "引数": { "material": "素体の材質", "part": "face / hair / skull" },
+#   "戻り値": { "material": "トゥーン材質" }
+# }
+def toon_material(material, part):
+    V = maker()
+    name = material.name
+    if part == "hair" or CFG["back_hair_material"] in name:
+        options = CFG["toon_hair"]
+    elif any(k in name for k in CFG["toon_blend_parts"]):
+        options = dict(CFG["toon_flat"], alpha="BLEND")
+    else:
+        options = dict(CFG["toon_flat"], cull=True)
+    return V.toon(name + "_toon", img=V.tex_of(material), tint=color_factor(material), **options)
+
+
+# {
+#   "責務": { "toon_face_skin": "顔の肌を明るめの陰影のトゥーン材質にする" },
+#   "処理": ["色合わせ済みの画像で vr_maid.toon を作る"],
+#   "引数": { "matched": "色合わせ済みの材質" },
+#   "戻り値": { "material": "トゥーン材質" }
+# }
+def toon_face_skin(matched):
+    V = maker()
+    return V.toon(matched.name + "_toon", img=V.tex_of(matched), **CFG["toon_skin_face"])
+
+
+# {
+#   "責務": { "add_toon_outline": "体に輪郭線があるとき頭にも付ける" },
+#   "処理": ["体の輪郭線の太さを読む", "vr_maid.add_outline を呼ぶ"],
+#   "引数": { "parts": "頭の部品", "body": "体" },
+#   "戻り値": []
+# }
+def add_toon_outline(parts, body):
+    mod = next((m for m in body.modifiers if m.type == "SOLIDIFY"), None)
+    if mod:
+        for name in ("skull", "hair"):
+            maker().add_outline(parts[name], mod.thickness)
+
+
+# {
+#   "責務": { "dress_materials": "頭の材質を体の見た目と肌色に合わせる" },
+#   "処理": ["頭の肌は体の肌の材質をそのまま使う (首の継ぎ目が一致する)", "顔の肌は色を合わせる", "体がトゥーンならほかの材質と輪郭線も合わせる"],
+#   "引数": { "parts": "頭の部品", "body": "体", "tone": "skin_tone の戻り値" },
+#   "戻り値": []
+# }
+def dress_materials(parts, body, tone):
+    template = material_named(body, CFG["skin_material"])
+    toon = is_toon(template)
+    for part, ob in parts.items():
+        for i, m in enumerate(ob.data.materials):
+            if CFG["face_skin_material"] in m.name:
+                new = matched_material(m, template, tone)
+                ob.data.materials[i] = toon_face_skin(new) if toon else new
+            elif CFG["skin_material"] in m.name:
+                ob.data.materials[i] = template
+            elif toon:
+                ob.data.materials[i] = toon_material(m, part)
+    if toon:
+        add_toon_outline(parts, body)
+
+
+# {
+#   "責務": { "remove_donor": "読み込んだ素体のうち使わない物を消す" },
+#   "処理": ["部品以外のオブジェクトを削除する"],
+#   "引数": { "donor": "import_vrm の戻り値", "keep": "残す部品" },
+#   "戻り値": []
+# }
+def remove_donor(donor, keep):
+    keep = set(keep)
+    for o in donor["_all"]:
+        if o not in keep:
+            bpy.data.objects.remove(o)
+
+
+# ---------------------------------------------------------------- 付け替え
+# {
+#   "責務": { "rest_body": "体型調整をいったん元に戻す (頭を元の形の体に合わせるため)" },
+#   "処理": ["調整値を覚える", "vr_body で既定値にする"],
+#   "引数": { "arm": "体の Armature" },
+#   "戻り値": { "saved": "戻す調整値。未調整の blend は None" }
+# }
+def rest_body(arm):
+    if not arm.get("vrb"):
+        return None
+    import vr_body
+    saved = dict(arm["vrb_params"])
+    vr_body._cache.clear()
+    vr_body.apply(arm, height=None, **{n: 1.0 for n in vr_body.RATIOS})
+    return saved
+
+
+# {
+#   "責務": { "restore_body": "足した頭を体型調整の対象に登録して調整値を戻す" },
+#   "処理": ["元の形を記録し直す", "覚えた調整値を適用する"],
+#   "引数": { "arm": "体の Armature", "saved": "rest_body の戻り値" },
+#   "戻り値": []
+# }
+def restore_body(arm, saved):
+    if saved is None:
+        return
+    import vr_body
+    vr_body._remember(arm)
+    vr_body._cache.clear()
+    vr_body.apply(arm, **saved)
+
+
+# {
+#   "責務": { "build_head": "頭のコレクションを作る" },
+#   "処理": ["コレクションを作る", "heads/<key>.py の build を呼ぶ"],
+#   "引数": { "arm": "体の Armature", "body": "体", "key": "頭のキー" },
+#   "戻り値": { "coll": "作ったコレクション" }
+# }
+def build_head(arm, body, key):
+    module = load_head_module(key)
+    saved = rest_body(arm)
+    coll = bpy.data.collections.new(PREFIX + key)
+    bpy.context.scene.collection.children.link(coll)
+    module.build(HeadBuilder(arm, body, key, coll))
+    restore_body(arm, saved)
+    return coll
+
+
+# {
+#   "責務": { "show_only": "指定した頭のコレクションだけを表示する" },
+#   "処理": ["head_ コレクションの表示を切り替える"],
+#   "引数": { "name": "表示するコレクション名。空なら全部隠す" },
+#   "戻り値": []
+# }
+def show_only(name):
+    for c in bpy.data.collections:
+        if c.name.startswith(PREFIX):
+            c.hide_render = c.hide_viewport = c.name != name
+
+
+# {
+#   "責務": { "swap": "体の頭を指定の頭に付け替える" },
+#   "処理": ["もとの頭を隠す", "まだ無ければ頭を作る", "その頭だけ表示する"],
+#   "引数": { "arm": "体の Armature", "key": "頭のキー" },
+#   "戻り値": { "coll": "表示した頭のコレクション" }
+# }
+def swap(arm, key):
+    body = find_body(arm)
+    hide_original_head(arm, body)
+    coll = bpy.data.collections.get(PREFIX + key) or build_head(arm, body, key)
+    show_only(coll.name)
+    return coll
+
+
+# {
+#   "責務": { "restore": "体のもとの頭に戻す" },
+#   "処理": ["付け替えた頭を隠す", "もとの頭を表示する"],
+#   "引数": { "arm": "体の Armature" },
+#   "戻り値": []
+# }
+def restore(arm):
+    show_only("")
+    show_original_head(find_body(arm))

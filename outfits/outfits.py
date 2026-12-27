@@ -1,25 +1,26 @@
+# 着せ替えの衣装を管理する。
+# templates の登録、組み立て、体型と丈の調整、色柄と飾りの編集を行う。
 """着せ替えの衣装セット。部品はコレクション "outfit_<キー>" にまとまり、体の骨に追従する。
 
-    ctx = outfits.Ctx(vr_maid, arm, body, head, hair, off)   # hair, off は maid を作るときだけ必要
+    ctx = outfits.Ctx(vr_maid, arm, body, head)
     outfits.build_outfit("casual", ctx)                      # 作る (作成済みならそのまま返す)
     outfits.show("casual")                                   # ほかの衣装を隠す
     outfits.set_size(ctx, height=150, bust=1.2)              # vr_body の体型調整。服・柄・飾りも追従
     outfits.set_part("casual", ctx, "leg_L", pattern="check", color=(90,100,150))
     did = outfits.add_decor("casual", ctx, {"type": "star", "at": "chest", "side": "left"})
 
-templates/ に置いた .py は自動で OUTFITS に加わる (docs/outfit_template.md)。
+衣装はすべて templates/<キー>.py。置いた .py は自動で OUTFITS に加わる (docs/outfit_template.md)。
 手作りのメッシュは outfits.fit_to_body(obj, ctx) で体に沿わせてウェイトを付ける。
 """
 # 分けたフォルダのモジュールを読めるようにする
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
 _sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
-import bpy, bmesh, json, os, sys, importlib.util, traceback
+import bpy, json, os, sys, importlib.util, traceback
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
-from mathutils import Vector
-from mathutils.kdtree import KDTree
+from mathutils.bvhtree import BVHTree
 import outfit_templates as T
 import outfit_decor as D
 import vr_body as vb
@@ -30,11 +31,28 @@ OUTFITS = {}
 _BUILDERS = {}
 
 
+# {
+#   "責務": {"Ctx": "衣装作りに必要な体側の参照をまとめる"},
+#   "フィールド": {"V": "材質などを作る補助モジュール", "arm": "体の骨", "body": "体のメッシュ", "hair": "髪", "head": "頭", "off": "髪の移植のずれ"},
+#   "処理": ["参照を保持する"]
+# }
 class Ctx:
+    # {
+    #   "責務": {"__init__": "Ctx を初期化する"},
+    #   "処理": ["引数を保持する"],
+    #   "引数": {"self": "このインスタンス", "V": "材質や部品を作る補助モジュール", "arm": "体の骨 (アーマチュア)", "body": "体か身頃のメッシュオブジェクト", "head": "頭の位置", "hair": "髪", "off": "位置のずれ"},
+    #   "戻り値": []
+    # }
     def __init__(self, V, arm, body, head=None, hair=None, off=None):
         self.V, self.arm, self.body, self.head, self.hair, self.off = V, arm, body, head, hair, off
 
 
+# {
+#   "責務": {"_ctx": "渡された ctx を補助モジュールを持つ Ctx にそろえる"},
+#   "処理": ["V を探す", "新しい Ctx を返す"],
+#   "引数": {"ctx": "体・骨・頭などをまとめた Ctx"},
+#   "戻り値": {"result": "渡された ctx を補助モジュールを持つ Ctx にそろえる"}
+# }
 def _ctx(ctx):
     V = getattr(ctx, "V", None)
     if not V:
@@ -44,6 +62,12 @@ def _ctx(ctx):
     return Ctx(V, ctx.arm, ctx.body, getattr(ctx, "head", None), getattr(ctx, "hair", None), getattr(ctx, "off", None))
 
 
+# {
+#   "責務": {"_coll": "衣装のコレクションを取得し、必要なら作る"},
+#   "処理": ["名前で探す", "無ければ作る"],
+#   "引数": {"key": "衣装のキー", "create": "無ければ作るか"},
+#   "戻り値": {"c": "中心点、色、または表面の情報"}
+# }
 def _coll(key, create=False):
     c = bpy.data.collections.get(PREFIX + key)
     if not c and create:
@@ -53,6 +77,12 @@ def _coll(key, create=False):
 
 
 # ---------------------------------------------------------------- 体型 (vr_body)
+# {
+#   "責務": {"_track": "後から作った服を体型調整の対象に入れる"},
+#   "処理": ["座標を保存する", "キャッシュを消す"],
+#   "引数": {"arm": "体の骨 (アーマチュア)", "objs": "対象オブジェクトの列"},
+#   "戻り値": []
+# }
 def _track(arm, objs):
     """後から作った服を vr_body の調整対象に入れる (素の体型のときの座標を覚える)。"""
     if not arm.get("vrb"):
@@ -65,6 +95,12 @@ def _track(arm, objs):
     vb._cache.clear()
 
 
+# {
+#   "責務": {"_plain": "変えてある体型を素に戻す"},
+#   "処理": ["指定を控えて戻す"],
+#   "引数": {"arm": "体の骨 (アーマチュア)"},
+#   "戻り値": {"saved": "戻すための体型の指定"}
+# }
 def _plain(arm):
     """体型が変えてあれば一旦素に戻し、戻すための値を返す (服は素の体で作ってから一緒に変形する)。"""
     if not arm.get("vrb"):
@@ -77,12 +113,24 @@ def _plain(arm):
     return saved
 
 
+# {
+#   "責務": {"_restore": "控えた体型を適用し直す"},
+#   "処理": ["体型を適用して柄を貼り直す"],
+#   "引数": {"arm": "体の骨 (アーマチュア)", "saved": "戻すための体型の指定"},
+#   "戻り値": []
+# }
 def _restore(arm, saved):
     if saved:
         vb.apply(arm, **saved)
         refresh_patterns(arm)
 
 
+# {
+#   "責務": {"refresh_patterns": "柄を今の形に貼り直す"},
+#   "処理": ["柄のある服の UV を作り直す"],
+#   "引数": {"arm": "体の骨 (アーマチュア)"},
+#   "戻り値": []
+# }
 def refresh_patterns(arm):
     """柄を今の形に貼り直す (実寸のまま)。vr_body.apply を直接呼んだあとに使う。"""
     for o in bpy.data.objects:
@@ -90,6 +138,12 @@ def refresh_patterns(arm):
             D.project_uv(arm, o)
 
 
+# {
+#   "責務": {"follow_underwear": "下着の付属品にウェイトを付けて体に追従させる"},
+#   "処理": ["骨に付いていない下着を集める", "胴のウェイトを付ける"],
+#   "引数": {"ctx": "体・骨・頭などをまとめた Ctx"},
+#   "戻り値": []
+# }
 def follow_underwear(ctx):
     """下着の縁取りやリボンは骨に付いていないので、体型調整とポーズで取り残されないようウェイトだけ付ける
     (形と色は変えない)。"""
@@ -112,6 +166,12 @@ def follow_underwear(ctx):
         _restore(ctx.arm, saved)
 
 
+# {
+#   "責務": {"set_size": "体型を変えて服・柄・飾りも追従させる"},
+#   "処理": ["下着を追従させる", "体型を適用する", "柄を貼り直す"],
+#   "引数": {"ctx": "体・骨・頭などをまとめた Ctx", "params": "体型の指定"},
+#   "戻り値": {"p": "対象の位置"}
+# }
 def set_size(ctx, **params):
     """vr_body.apply と同じ指定 (height cm: 130〜210。head, shoulder, underbust, bust, waist, hip,
     thigh_upper, thigh_lower, shin, foot は倍率)。服・柄・飾りも一緒に変わる。"""
@@ -127,132 +187,48 @@ def set_size(ctx, **params):
     return p
 
 
-# ---------------------------------------------------------------- メイド (vr_maid.py の服)
-def _split(body, pred, name, coll, arm, part):
-    """body のうち pred(面) の面を別オブジェクトにする。"""
-    ob = body.copy()
-    ob.data = body.data.copy()
-    ob.name = name
-    coll.objects.link(ob)
-    for o, keep in ((ob, True), (body, False)):
-        bm = bmesh.new()
-        bm.from_mesh(o.data)
-        bmesh.ops.delete(bm, context="FACES", geom=[f for f in bm.faces if bool(pred(f)) != keep])
-        bm.to_mesh(o.data)
-        bm.free()
-    ob.parent = arm
-    ob["part"] = part
-    return ob
+# ---------------------------------------------------------------- 衣装の登録と組み立て
+# {
+#   "責務": {"combine": "上と下を選んで 1 着の衣装にして作る"},
+#   "処理": ["組み立て関数を登録する", "作り直す"],
+#   "引数": {"ctx": "体・骨・頭などをまとめた Ctx", "key": "衣装のキー", "top": "上着の胴のオブジェクト", "bottom": "裾の高さ", "top_color": "上の色", "bottom_color": "下の色", "shoes": "靴の形 (空なら靴なし)", "socks": "靴下を付けるか", "name": "作る部品の名前の接頭辞"},
+#   "戻り値": {"result": "上と下を選んで 1 着の衣装にして作ったもの"}
+# }
+def combine(ctx, key, top="plain", bottom="mini_pleats", top_color=None, bottom_color=None, shoes="loafer",
+            socks=True, name=None):
+    """上と下を別々に選んで 1 着にする (T.TOPS / T.BOTTOMS)。"""
+    # {
+    #   "責務": {"build": "選んだ上下と靴下と靴を作る"},
+    #   "処理": ["順に型を呼ぶ"],
+    #   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
+    #   "戻り値": []
+    # }
+    def build(f):
+        T.TOPS[top][1](f, **({"color": top_color} if top_color else {}))
+        T.BOTTOMS[bottom][1](f, **({"color": bottom_color} if bottom_color else {}))
+        if socks:
+            T.socks(f, top_z=0.30)
+        if shoes:
+            T.shoes(f, color=(92, 60, 66), style=shoes)
+    OUTFITS[key], _BUILDERS[key] = name or "%s + %s" % (T.TOPS[top][0], T.BOTTOMS[bottom][0]), build
+    return build_outfit(key, ctx, rebuild=True)
 
 
-_MAID_PARTS = (("apron", "apron"), ("corset", "sash"), ("strap", "strap"), ("petti", "hem"), ("puff_frill", "trim"),
-               ("puff", "sleeve"), ("cuff_frill", "trim"), ("cuff_heart", "other"), ("cuff", "cuff"),
-               ("headdress", "trim"), ("headband", "other"), ("back_bow", "other"), ("neck_bow", "other"),
-               ("button", "other"))
-
-
-def _maid(f, ctx):
-    V, arm, body = ctx.V, ctx.arm, ctx.body
-    if not any("Tops" in m.name for m in body.data.materials) or ctx.hair is None:
-        raise ValueError("メイド服は vr_maid.py の素体 (ctx.hair, ctx.off が必要) 専用です")
-    before = set(bpy.data.objects)
-    V.dress(arm, body, ctx.hair, ctx.off, ctx.head)
-    low_parts = []
-    for o in sorted(set(bpy.data.objects) - before, key=lambda o: o.name):
-        if o.name.startswith(("pin_", "tie_bow")):      # 髪飾りは衣装ではなく本人側
-            continue
-        f.adopt(o)
-        part = next((p for k, p in _MAID_PARTS if o.name.startswith(k)), "other")
-        if part in ("sleeve", "cuff"):
-            part += "_R" if sum(v.co.x for v in o.data.vertices) > 0 else "_L"
-        o["part"] = part
-        if not o.modifiers.get("arm"):                   # 胴まわりの部品も骨と体型に追従させる
-            if o.name.startswith(("apron", "petti", "back_bow")):
-                low_parts.append(o)
-            else:
-                f.bind(o, "torso")
-                o.modifiers.move(o.modifiers.find("arm"), 0)
-    names = [m.name for m in body.data.materials]
-    tops = {i for i, n in enumerate(names) if "Tops" in n}
-    waist = f.z(1.05)
-    for name, part, pred in (
-            ("maid_skirt", "skirt", lambda x: x.material_index in tops and x.calc_center_median().z < waist
-             and abs(x.calc_center_median().x) < 0.45),
-            ("maid_bodice", "body", lambda x: x.material_index in tops),
-            ("maid_shoes", "shoes", lambda x: "Shoes" in names[x.material_index])):
-        V.add_outline(_split(body, pred, name, f.coll, arm, part), 0.00105)
-    skirt = bpy.data.objects["maid_skirt"]               # 腰から下の飾りはスカート本体と同じ動きにする
-    names = [g.name for g in skirt.vertex_groups]
-    kd = KDTree(len(skirt.data.vertices))
-    for v in skirt.data.vertices:
-        kd.insert(v.co, v.index)
-    kd.balance()
-    near = lambda p: {names[g.group]: g.weight for g in skirt.data.vertices[kd.find(p)[1]].groups
-                      if names[g.group] != "line_w"}
-    for o in low_parts:
-        f.bind(o, near, hang=True)
-        o.modifiers.move(o.modifiers.find("arm"), 0)
-    T.socks(f, color=(255, 251, 253), band=(198, 180, 224), top_z=0.712)
-
-
-# ---------------------------------------------------------------- 普段着 3 種
-def _blouse_skirt(f):
-    black, white, pink = (52, 46, 62), (250, 248, 253), (238, 132, 172)
-    T.top(f, white, hem_z=1.0, sleeve=1.0, ease=0.008, collar="peter", collar_color=(214, 198, 240), frill=True, sleeve_loose=0.010,
-          cuff_color=(226, 214, 244), drape=0.7,
-          decor=[{"type": "button", "at": "chest", "count": 5, "size": 0.006, "spacing": 0.033, "color": pink},
-                 {"type": "ribbon", "at": "collar", "size": 0.038, "color": pink, "tail": 1.3}])
-    T.skirt(f, black, length=0.50, flare=0.085, pleats=20, band_color=(38, 32, 46), hem_line=(196, 172, 232))
-    T.socks(f, white, top_z=0.34, band=(214, 198, 240))
-    T.shoes(f, color=(104, 66, 70), sole_color=(64, 42, 50), style="loafer", accent=(72, 44, 54))
-
-
-def _black_dress(f):
-    black, white, lav = (46, 40, 58), (248, 244, 252), (178, 150, 222)
-    T.dress(f, black, length=0.51, sleeve=1.0, collar="stand", frill=True, frill_color=white, sash_color=lav,
-            flare=0.10, sleeve_loose=0.006,
-            decor=[{"type": "button", "at": "chest", "count": 4, "size": 0.0055, "spacing": 0.036, "color": (196, 170, 232)},
-                   {"type": "ribbon", "at": "collar", "size": 0.028, "color": lav}])
-    T.socks(f, (40, 34, 50), top_z=0.52, band=(70, 60, 86))
-    T.shoes(f, color=(38, 32, 46), sole_color=(30, 26, 36), style="strap", accent=(58, 48, 70), gloss=0.8)
-
-
-def _casual(f):
-    hoodie, rib, denim = (196, 180, 236), (172, 152, 220), (92, 104, 148)
-    top = T.top(f, hoodie, hem_z=0.93, sleeve=1.0, ease=0.026, collar="hood", neck=0.047, drape=0.12,
-                sleeve_loose=0.022, hem_band=rib, collar_color=rib)
-    T.pants(f, denim, ankle_z=0.11, loose=0.012, cuff_color=(122, 136, 182))
-    zn = max(v.co.z for v in top.data.vertices if v.co.y > f.cy and abs(v.co.x) < 0.01)
-    for s in (1, -1):                                  # フードのひも
-        path = [f.surface(top, s * (0.018 + 0.006 * t / 8), zn - 0.012 - 0.125 * t / 8, gap=0.006) for t in range(9)]
-        path = [p for p in path if p is not None]
-        f.tube("string", path, 0.0028, f.mat((252, 250, 255)), "torso")
-        f.tube("string_tip", [path[-1], path[-1] + Vector((0, 0.001, -0.022))], 0.0045, f.mat((240, 138, 178)), "torso")
-    rows = []                                          # 前ポケット
-    for j in range(7):
-        t = j / 6
-        half = 0.062 + 0.030 * T.smooth01(t * 1.6)
-        rows.append([f.surface(top, half * (i / 6 - 1), f.z(1.085) - 0.105 * t, gap=0.005) for i in range(13)])
-    f.grid("pocket", rows, f.mat((184, 166, 228)), "torso", 0.0008, loop=False, part="other")
-    T.socks(f, (252, 250, 255), top_z=0.24, band=(214, 198, 240))
-    T.shoes(f, color=(248, 246, 252), sole_color=(232, 140, 176), style="sneaker", accent=(178, 152, 224),
-            sole_h=0.026, gloss=0.2)
-
-
-_BUILTIN = {"maid": ("メイド服", None), "blouse_skirt": ("白ブラウスと黒スカート", _blouse_skirt),
-            "black_dress": ("黒の長袖ワンピース", _black_dress), "casual": ("パーカーと長ズボン", _casual)}
-
-
+# {
+#   "責務": {"refresh": "templates を読み直して衣装の一覧を作る"},
+#   "処理": ["py を読み込む", "並び順に登録する"],
+#   "引数": {},
+#   "戻り値": {"OUTFITS": "{キー: 表示名}"}
+# }
 def refresh():
-    """組み込みの衣装と templates/*.py を読み直して OUTFITS を作り直す。"""
+    """templates/*.py を読み直して OUTFITS を作り直す。衣装はすべて同じ仕組み (NAME と build) で登録する。"""
     OUTFITS.clear()
     _BUILDERS.clear()
-    for k, (name, fn) in _BUILTIN.items():
-        OUTFITS[k], _BUILDERS[k] = name, fn
     d = os.path.join(ROOT, "templates")
+    found = []                                          # (並び順, キー, 表示名, 組み立て関数)
     for fn in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         key, ext = os.path.splitext(fn)
-        if ext != ".py" or key.startswith("_") or key in _BUILTIN:
+        if ext != ".py" or key.startswith("_"):
             continue
         old = sys.dont_write_bytecode
         try:
@@ -260,19 +236,61 @@ def refresh():
             spec = importlib.util.spec_from_file_location("outfit_user_" + key, os.path.join(d, fn))
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
-            OUTFITS[key], _BUILDERS[key] = str(getattr(mod, "NAME", key)), mod.build
+            found.append((getattr(mod, "ORDER", 100), key, str(getattr(mod, "NAME", key)), mod.build))
         except Exception:                               # 1 つ壊れていても他は使えるように
             print("OUTFIT TEMPLATE ERROR", fn)
             traceback.print_exc()
         finally:
             sys.dont_write_bytecode = old
+    for _, key, name, build in sorted(found, key=lambda x: x[:2]):
+        OUTFITS[key], _BUILDERS[key] = name, build
     return OUTFITS
 
 
+# {
+#   "責務": {"_forget_dead_materials": "開き直した blend の古い材質を忘れる"},
+#   "処理": ["参照が切れた材質を記録から消す"],
+#   "引数": {"V": "材質や部品を作る補助モジュール"},
+#   "戻り値": []
+# }
+def _forget_dead_materials(V):
+    """開き直した blend の古い材質は忘れる。"""
+    for k, m in list(getattr(V, "MATS", {}).items()):
+        try:
+            m.name
+        except ReferenceError:
+            del V.MATS[k]
+
+
+# {
+#   "責務": {"_apply_parts_decor": "型が指定した部品の色柄と飾りを付ける"},
+#   "処理": ["色柄を適用して記録する", "飾りを作って記録する"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "coll": "衣装のコレクション"},
+#   "戻り値": []
+# }
+def _apply_parts_decor(f, coll):
+    for part, spec in f.parts.items():
+        for o in coll.objects:
+            if D.part_matches(o.get("part", "other"), part):
+                D.apply_part(f, o, spec)
+    coll["parts"] = json.dumps(f.parts, ensure_ascii=False)
+    entries = {}
+    for i, spec in enumerate(f.decor):
+        D.add(f, spec, "d%d" % i)
+        entries["d%d" % i] = spec
+    coll["decor"] = json.dumps(entries, ensure_ascii=False)
+
+
+# {
+#   "責務": {"build_outfit": "衣装を作ってそのコレクションを返す"},
+#   "処理": ["作成済みなら返す", "素の体型で作る", "調整と部品指定を適用する"],
+#   "引数": {"key": "衣装のキー", "ctx": "体・骨・頭などをまとめた Ctx", "rebuild": "作り直すか"},
+#   "戻り値": {"coll": "衣装のコレクション"}
+# }
 def build_outfit(key, ctx, rebuild=False):
     """衣装 key を作ってコレクション outfit_<key> を返す。作成済みならそのまま返す。"""
     coll = _coll(key)
-    if coll and len(coll.objects) and (not rebuild or key == "maid"):   # maid は素体から切り出すので作り直さない
+    if coll and len(coll.objects) and not rebuild:
         return coll
     if key not in _BUILDERS:
         raise KeyError("衣装 %r はありません: %s" % (key, ", ".join(OUTFITS)))
@@ -283,38 +301,282 @@ def build_outfit(key, ctx, rebuild=False):
     saved = _plain(ctx.arm)
     try:
         f = T.Fit(ctx.V, ctx.arm, ctx.body, coll, key)
-        if key == "maid":
-            _maid(f, ctx)
-        else:
-            _BUILDERS[key](f)
-            # 体に密着させる服は、外へ押し出すと形が変わるので後処理をしない
-            if not getattr(_BUILDERS[key], "skin_tight", False):
-                T.clear_under(f, list(coll.objects))
-                T.sit_keys(f, list(coll.objects))
-        for part, spec in f.parts.items():
-            for o in coll.objects:
-                if D.part_matches(o.get("part", "other"), part):
-                    D.apply_part(f, o, spec)
-        coll["parts"] = json.dumps(f.parts, ensure_ascii=False)
-        entries = {}
-        for i, spec in enumerate(f.decor):
-            D.add(f, spec, "d%d" % i)
-            entries["d%d" % i] = spec
-        coll["decor"] = json.dumps(entries, ensure_ascii=False)
+        opts = json.loads(coll.get("skirt", "{}"))
+        f.length, f.flare, f.thickness = (opts.get(n) for n in ("length", "flare", "thickness"))
+        _forget_dead_materials(f.V)
+        _BUILDERS[key](f)
+        if opts:
+            _adjust_skirt(f, opts)
+        # 体に密着させる服は、外へ押し出すと形が変わるので後処理をしない
+        if not getattr(_BUILDERS[key], "skin_tight", False):
+            T.clear_under(f, list(coll.objects))
+            T.tuck_under_outer(list(coll.objects), f.cy)
+            T.bridge_chest([o for o in coll.objects if o.get("part") == "body"], f.z(1.19), f.z(1.32), f.cy)
+            T.sit_keys(f, list(coll.objects))
+        _apply_parts_decor(f, coll)
         _track(ctx.arm, coll.objects)
     finally:
         _restore(ctx.arm, saved)
     return coll
 
 
+# ---------------------------------------------------------------- スカートの丈・広がり・厚み
+# {
+#   "責務": {"has_skirt": "衣装にスカートがあるか調べる"},
+#   "処理": ["skirt か hem の部品を探す"],
+#   "引数": {"key": "衣装のキー"},
+#   "戻り値": {"result": "衣装にスカートがあるか調べる"}
+# }
+def has_skirt(key):
+    c = _coll(key)
+    return bool(c) and any(o.get("part") in ("skirt", "hem") for o in c.objects)
+
+
+# {
+#   "責務": {"get_skirt": "指定中のスカートの調整値を返す"},
+#   "処理": ["記録を読む"],
+#   "引数": {"key": "衣装のキー"},
+#   "戻り値": {"result": "指定中のスカートの調整値を返した値"}
+# }
+def get_skirt(key):
+    """指定中の {length, flare, thickness} (指定していない項目は無い)。"""
+    c = _coll(key)
+    return json.loads(c.get("skirt", "{}")) if c else {}
+
+
+# {
+#   "責務": {"_rebuild_keeping": "衣装を作り直し、後から付けた色柄と飾りを戻す"},
+#   "処理": ["記録を控える", "作り直す", "色柄と飾りを付け直す"],
+#   "引数": {"coll": "衣装のコレクション", "key": "衣装のキー", "ctx": "体・骨・頭などをまとめた Ctx"},
+#   "戻り値": []
+# }
+def _rebuild_keeping(coll, key, ctx):
+    parts, decor = json.loads(coll.get("parts", "{}")), json.loads(coll.get("decor", "{}"))
+    build_outfit(key, ctx, rebuild=True)
+    for part, spec in parts.items():
+        set_part(key, ctx, part, **spec)
+    for did, spec in decor.items():                       # 型に無い (後から足した) 飾りを付け直す
+        if did not in list_decor(key):
+            try:
+                add_decor(key, ctx, spec)
+            except ValueError:
+                pass
+
+
+# {
+#   "責務": {"set_skirt": "スカートの丈・広がり・厚みを調整する"},
+#   "処理": ["指定を記録する", "衣装を作り直す"],
+#   "引数": {"key": "衣装のキー", "ctx": "体・骨・頭などをまとめた Ctx", "length": "丈", "flare": "裾の広がり", "thickness": "厚み (m)", "reset": "指定を元に戻すか"},
+#   "戻り値": {"result": "スカートの丈・広がり・厚みを調整した結果"}
+# }
+def set_skirt(key, ctx, length=None, flare=None, thickness=None, reset=False):
+    """スカートを同じデザインのまま調整する。指定しない項目は今のまま。reset=True で元に戻す。
+    length: 0 = スカートなし、0 〜 1 で連続 (0 に近いと腰の飾り、約0.27 が太もも中ほど、1 = 床すれすれ)。
+    flare: 裾の広がり (m, 0 = タイト 〜 0.35)。長い丈では脚が通る最小値より狭くしない。
+    thickness: 布の厚み (m, 0 〜 0.02)。"""
+    ctx = _ctx(ctx)
+    coll = build_outfit(key, ctx)
+    if not has_skirt(key):
+        return False
+    opts = {} if reset else get_skirt(key)
+    for n, v, hi in (("length", length, 1.0), ("flare", flare, 0.35), ("thickness", thickness, 0.02)):
+        if v is not None:
+            opts[n] = min(max(float(v), 0.0), hi)
+    coll["skirt"] = json.dumps(opts)
+    _rebuild_keeping(coll, key, ctx)
+    return True
+
+
+# {
+#   "責務": {"set_length": "スカート丈だけを変える"},
+#   "処理": ["set_skirt を呼ぶ"],
+#   "引数": {"key": "衣装のキー", "ctx": "体・骨・頭などをまとめた Ctx", "value": "指定する値"},
+#   "戻り値": {"result": "スカート丈だけを変える"}
+# }
+def set_length(key, ctx, value):
+    return set_skirt(key, ctx, length=value)
+
+
+# {
+#   "責務": {"_widen_skirt": "スカートの裾の広がりと厚みを座標に反映する"},
+#   "処理": ["高さの割合を求める", "軸からの距離を変える"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "zw": "ウエストの高さ", "co": "頂点座標の配列", "goal": "目標の裾の高さ", "flare": "裾の広がり", "thick": "布の厚み", "length": "丈"},
+#   "戻り値": []
+# }
+def _widen_skirt(f, zw, co, goal, flare, thick, length):
+    t = ((zw - co[:, 2]) / max(zw - goal, 0.05)).clip(0, 1)
+    x, y = co[:, 0].copy(), co[:, 1] - f.cy
+    r = (x * x + y * y) ** 0.5
+    want = r + (0 if flare is None else (flare - 0.09) * t ** 1.3) + (thick or 0) * (t > 0)
+    short = 1.0 if f.skirt_used or not length else min(length / 0.27, 1.0)
+    if short < 1:                                 # 極端に短い丈は広がりを畳んで腰の飾りにする
+        want = want.clip(None, 0.15 + (want - 0.15).clip(0, None) * short)
+    scale = want.clip((0.105 + 0.03 * t) * (t > 0.15), None) / r.clip(1e-4, None)
+    co[:, 0], co[:, 1] = x * scale, f.cy + y * scale
+
+
+# {
+#   "責務": {"_reshape_skirt": "垂れる服の頂点を新しい丈と広がりへ動かす"},
+#   "処理": ["高さを伸び縮みさせる", "広がりを反映する", "表情キーを消して重みを直す"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "hang": "腰から垂れる服の目印を付けるか", "base": "ならす前の断面の半径の列", "zw": "ウエストの高さ", "cur": "今の裾の高さ", "keep": "形を保つ裾の高さの幅", "k": "番号や係数", "goal": "目標の裾の高さ", "flare": "裾の広がり", "thick": "布の厚み", "length": "丈"},
+#   "戻り値": []
+# }
+def _reshape_skirt(f, hang, base, zw, cur, keep, k, goal, flare, thick, length):
+    for o in hang:
+        co = base(o).copy()
+        z = co[:, 2].copy()
+        upper = (z < zw) & (z >= cur + keep)
+        low = z < cur + keep
+        co[upper, 2] = zw - (zw - z[upper]) * k
+        co[low, 2] = z[low] + (goal - cur)
+        co[:, 2] = co[:, 2].clip(min(float(z.min()), 0.004))
+        if flare is not None or thick or (length and length < 0.27):   # 裾ほど広げる / 厚みぶん外へ
+            _widen_skirt(f, zw, co, goal, flare, thick, length)
+        if o.name.startswith("apron_heart") or "_apron_heart" in o.name:    # 小物は形を保って帯の近くに残す
+            co = base(o).copy()
+        if o.data.shape_keys:                             # 座る補正は作り直す
+            o.shape_key_clear()
+        o.data.vertices.foreach_set("co", co.astype("float32").ravel())
+        o.data.update()
+        # 型を使わないスカートは、大きく伸ばした時だけ脚に追従する重みに替える
+        if o.get("part") in ("skirt", "hem", "hemline") and (o.vertex_groups.get(T.HANG) or goal < cur - 0.08):
+            f.bind(o, f.skirt_weights, hang=True)
+
+
+# {
+#   "責務": {"_adjust_skirt": "作り終えた衣装のスカートを指定に合わせる"},
+#   "処理": ["対象を選ぶ", "新しい丈を決める", "頂点を動かす", "座り補正を作り直す"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "opts": "スカートの指定 (length、flare、thickness)"},
+#   "戻り値": []
+# }
+def _adjust_skirt(f, opts):
+    """作り終えた服のスカートを指定に合わせる。型 (T.skirt) で作った物は丈・広がり・厚みが反映済みなので、
+    前掛けと、型を使わないスカート (手作りなど) だけ形を読み替える。丈 0 はスカートを隠す。"""
+    length, flare, thick = (opts.get(n) for n in ("length", "flare", "thickness"))
+    objs = [o for o in f.coll.objects if o.type == "MESH"]
+    hang = [o for o in objs if o.vertex_groups.get(T.HANG) or o.get("part") in ("skirt", "hem")]
+    cloth = [o for o in objs if o.get("part") in ("skirt", "hem")]
+    if not cloth:
+        return
+    for o in hang + cloth:
+        o.hide_viewport = o.hide_render = length == 0
+
+    # {
+    #   "責務": {"base": "変形前の頂点座標を返す"},
+    #   "処理": ["初回に保存する", "保存した座標を読む"],
+    #   "引数": {"o": "対象オブジェクト"},
+    #   "戻り値": {"result": "変形前の頂点座標を返した値"}
+    # }
+    def base(o):
+        me = o.data
+        if "len_base" not in me:
+            vb._put(me, "len_base", vb._coords(me.vertices, len(me.vertices)))
+        return vb._get(me, "len_base")
+
+    if f.skirt_used:
+        hang = [o for o in hang if o.get("part") == "apron"]
+        flare = thick = None
+    zw = f.z(1.05)
+    cur = max(min(float(base(o)[:, 2].min()) for o in cloth), 0.02)
+    goal = f.z(T.hem_ref(length)) + 0.01 if length else cur
+    goal = min(goal, zw - 0.02)
+    keep = max(min(0.08, (zw - cur) * 0.4, (zw - goal) * 0.4), 0.0)     # 裾の飾りは形を保って移動
+    k = (zw - goal - keep) / (zw - cur - keep)
+    _reshape_skirt(f, hang, base, zw, cur, keep, k, goal, flare, thick, length)
+    T.sit_keys(f, hang)
+
+
+# ---------------------------------------------------------------- 服の下に隠れる下着と肌を消す
+COVER = "vrb_cover"
+
+
+# {
+#   "責務": {"_cover_tree": "下の体を隠せる服の当たり判定を作る"},
+#   "処理": ["透けず垂れない布を集める"],
+#   "引数": {},
+#   "戻り値": {"result": "下の体を隠せる服の当たり判定を作ったもの"}
+# }
+def _cover_tree():
+    """表示中の服のうち、体に沿っていて中が覗けない布。垂れる布 (スカート、前掛け) と透けるレースは数えない。"""
+    verts, polys = [], []
+    for c in bpy.data.collections:
+        if not c.name.startswith(PREFIX) or c.hide_render:
+            continue
+        for o in c.objects:
+            if (o.type != "MESH" or o.hide_render or o.vertex_groups.get(T.HANG)
+                    or o.get("part") in ("trim", "skirt", "hem", "hemline", "apron", "decor")
+                    or "frill" in o.name or "lace" in o.name or "tamoto" in o.name):
+                continue
+            b = len(verts)
+            verts += [v.co.copy() for v in o.data.vertices]
+            polys += [[b + i for i in p.vertices] for p in o.data.polygons]
+    return BVHTree.FromPolygons(verts, polys) if polys else None
+
+
+# {
+#   "責務": {"update_cover": "服に覆われた体と下着を隠す"},
+#   "処理": ["覆いを判定する", "縁を残す", "Mask を設定する"],
+#   "引数": {"margin": "覆いの縁から残す頂点の段数"},
+#   "戻り値": []
+# }
+def update_cover(margin=2):
+    """体と下着のうち、外の服に完全に覆われた所だけを Mask で隠す。服の表示・丈・体型を変えたら呼ぶ。
+    覆いの無い所は必ず表示される。margin: 覆いの縁から内側へ残す頂点の段数 (襟ぐりや裾から覗いても穴が見えない)。"""
+    tree = _cover_tree()
+    under = bpy.data.collections.get("underwear")
+    targets = [o for o in (under.objects if under else []) if o.type == "MESH"]
+    body = bpy.data.objects.get("Body")
+    for o in targets + ([body] if body else []):
+        me = o.data
+        n = len(me.vertices)
+        hit = [False] * n
+        if tree:
+            normals = [v.normal.copy() for v in me.vertices]
+            for i, v in enumerate(me.vertices):
+                d = normals[i]
+                u = d.orthogonal().normalized()
+                w = d.cross(u)
+                start = v.co - d * 0.006                  # 少し突き抜けていても拾う
+                hit[i] = all(tree.ray_cast(start, r.normalized(), 0.075)[0] is not None
+                             for r in (d, d + u * 0.8, d - u * 0.8, d + w * 0.8, d - w * 0.8))
+            near = [set() for _ in range(n)]
+            for e in me.edges:
+                a, b = e.vertices
+                near[a].add(b)
+                near[b].add(a)
+            for _ in range(margin):
+                hit = [h and all(hit[j] for j in near[i]) for i, h in enumerate(hit)]
+        g = o.vertex_groups.get(COVER)
+        if g:
+            o.vertex_groups.remove(g)
+        g = o.vertex_groups.new(name=COVER)
+        g.add([i for i, h in enumerate(hit) if h], 1.0, "REPLACE")
+        mod = o.modifiers.get("cover_mask") or o.modifiers.new("cover_mask", "MASK")
+        mod.vertex_group, mod.invert_vertex_group = COVER, True
+        o.modifiers.move(o.modifiers.find("cover_mask"), 0)
+
+
+# {
+#   "責務": {"show": "指定の衣装だけを表示する"},
+#   "処理": ["他を隠す", "覆いを更新する"],
+#   "引数": {"key": "衣装のキー"},
+#   "戻り値": []
+# }
 def show(key):
     """衣装 key だけを表示する。"""
     for c in bpy.data.collections:
         if c.name.startswith(PREFIX):
             c.hide_viewport = c.hide_render = c.name != PREFIX + key
+    update_cover()
 
 
 # ---------------------------------------------------------------- 部品の色・柄
+# {
+#   "責務": {"list_parts": "衣装の部品の一覧を返す"},
+#   "処理": ["部品名に日本語名を付ける"],
+#   "引数": {"key": "衣装のキー"},
+#   "戻り値": {"result": "衣装の部品の一覧を返した値"}
+# }
 def list_parts(key):
     """作成済みの衣装の部品一覧 {部品名: 日本語名}。"""
     c = _coll(key)
@@ -322,6 +584,12 @@ def list_parts(key):
     return {n: D.PART_LABELS.get(n, n) for n in names}
 
 
+# {
+#   "責務": {"_edit": "作成済みの衣装を素の体型で編集する"},
+#   "処理": ["素の体型にする", "fn を実行する", "戻す"],
+#   "引数": {"key": "衣装のキー", "ctx": "体・骨・頭などをまとめた Ctx", "fn": "処理する関数"},
+#   "戻り値": {"r": "半径や距離"}
+# }
 def _edit(key, ctx, fn):
     ctx = _ctx(ctx)
     coll = build_outfit(key, ctx)
@@ -329,17 +597,28 @@ def _edit(key, ctx, fn):
     try:
         f = T.Fit(ctx.V, ctx.arm, ctx.body, coll, key)
         r = fn(f, coll)
-        if key != "maid":
-            T.sit_keys(f, [o for o in coll.objects if "decor_id" in o])
+        T.sit_keys(f, [o for o in coll.objects if "decor_id" in o])
         _track(ctx.arm, coll.objects)
         return r
     finally:
         _restore(ctx.arm, saved)
 
 
+# {
+#   "責務": {"set_part": "部品の色と柄を変える"},
+#   "処理": ["編集関数を作って実行する"],
+#   "引数": {"key": "衣装のキー", "ctx": "体・骨・頭などをまとめた Ctx", "part": "部品名 (色・柄の指定に使う分類)", "spec": "指定の辞書"},
+#   "戻り値": {"result": "部品の色と柄を変える"}
+# }
 def set_part(key, ctx, part, **spec):
     """部品 part (list_parts の名前。"sleeve" は左右両方) の色・柄を変える。
     spec: color, pattern (D.PATTERNS), color2, scale (1 マスの cm), angle (度), image (pattern="image"), gloss"""
+    # {
+    #   "責務": {"fn": "指定を記録して該当部品に適用する"},
+    #   "処理": ["記録に重ねる", "色柄を差し替える"],
+    #   "引数": {"f": "衣装を作る対象の体型情報 Fit", "coll": "衣装のコレクション"},
+    #   "戻り値": {"result": "指定を記録して該当部品に適用した結果"}
+    # }
     def fn(f, coll):
         parts = json.loads(coll.get("parts", "{}"))
         parts.setdefault(part, {}).update(spec)
@@ -352,13 +631,31 @@ def set_part(key, ctx, part, **spec):
 
 
 # ---------------------------------------------------------------- 飾り
+# {
+#   "責務": {"list_decor": "衣装の飾りの一覧を返す"},
+#   "処理": ["記録を読む"],
+#   "引数": {"key": "衣装のキー"},
+#   "戻り値": {"result": "衣装の飾りの一覧を返した値"}
+# }
 def list_decor(key):
     c = _coll(key)
     return json.loads(c.get("decor", "{}")) if c else {}
 
 
+# {
+#   "責務": {"add_decor": "飾りを 1 件足す"},
+#   "処理": ["編集関数を作って実行する"],
+#   "引数": {"key": "衣装のキー", "ctx": "体・骨・頭などをまとめた Ctx", "spec": "指定の辞書"},
+#   "戻り値": {"result": "飾りを 1 件足す"}
+# }
 def add_decor(key, ctx, spec):
     """飾りを 1 件足して ID を返す。spec は outfit_decor.py の先頭を参照。"""
+    # {
+    #   "責務": {"fn": "空いている ID で飾りを作って記録する"},
+    #   "処理": ["ID を探す", "飾りを作る", "記録する"],
+    #   "引数": {"f": "衣装を作る対象の体型情報 Fit", "coll": "衣装のコレクション"},
+    #   "戻り値": {"did": "飾りの ID"}
+    # }
     def fn(f, coll):
         entries = json.loads(coll.get("decor", "{}"))
         n = 0
@@ -373,6 +670,12 @@ def add_decor(key, ctx, spec):
     return _edit(key, ctx, fn)
 
 
+# {
+#   "責務": {"remove_decor": "指定 ID の飾りを消す"},
+#   "処理": ["オブジェクトと記録を消す"],
+#   "引数": {"key": "衣装のキー", "ctx": "体・骨・頭などをまとめた Ctx", "did": "飾りの ID"},
+#   "戻り値": {"result": "指定 ID の飾りを消す"}
+# }
 def remove_decor(key, ctx, did):
     c = _coll(key)
     entries = list_decor(key)
@@ -386,7 +689,32 @@ def remove_decor(key, ctx, did):
     return True
 
 
+# {
+#   "責務": {"_push_outside": "肌にめり込む頂点を外へ出す"},
+#   "処理": ["胴・腕・脚の近い面を探す", "ゆとりの距離まで押し出す"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "obj": "対象のメッシュ", "ease": "体からのゆとり (m)"},
+#   "戻り値": []
+# }
+def _push_outside(f, obj, ease):
+    trees = [f.torso, f.arms[1], f.arms[-1], f.legs[1], f.legs[-1]]
+    for v in obj.data.vertices:
+        hits = [h for h in (t.find_nearest(v.co, 0.08) for t in trees) if h[0] is not None]
+        if not hits:
+            continue
+        loc, nor, _, dist = min(hits, key=lambda h: h[3])
+        inside = (v.co - loc).dot(nor) < 0
+        if inside or dist < ease:
+            d = nor if (inside or dist < 1e-6) else (v.co - loc).normalized()
+            v.co = loc + d * ease
+
+
 # ---------------------------------------------------------------- 手作りのメッシュ
+# {
+#   "責務": {"fit_to_body": "手作りのメッシュを体に沿わせて衣装に入れる"},
+#   "処理": ["変換を焼き込む", "肌から押し出す", "ウェイトと輪郭線を付ける"],
+#   "引数": {"obj": "対象のメッシュ", "ctx": "体・骨・頭などをまとめた Ctx", "key": "衣装のキー", "ease": "体からのゆとり (m)", "weights": "ウェイトの取り方 (部位名か座標から重みを返す関数)", "outline": "輪郭線の太さ", "part": "部品名 (色・柄の指定に使う分類)"},
+#   "戻り値": {"obj": "対象のメッシュ"}
+# }
 def fit_to_body(obj, ctx, key="custom", ease=0.006, weights="all", outline=0.0009, part="other"):
     """手で作ったメッシュを体の外へ押し出し、体のウェイトを移して骨と体型調整に追従させる。
 
@@ -408,16 +736,7 @@ def fit_to_body(obj, ctx, key="custom", ease=0.006, weights="all", outline=0.000
         obj.parent = None
         obj.data.transform(mw)
         obj.matrix_world.identity()
-        trees = [f.torso, f.arms[1], f.arms[-1], f.legs[1], f.legs[-1]]
-        for v in obj.data.vertices:
-            hits = [h for h in (t.find_nearest(v.co, 0.08) for t in trees) if h[0] is not None]
-            if not hits:
-                continue
-            loc, nor, _, dist = min(hits, key=lambda h: h[3])
-            inside = (v.co - loc).dot(nor) < 0
-            if inside or dist < ease:
-                d = nor if (inside or dist < 1e-6) else (v.co - loc).normalized()
-                v.co = loc + d * ease
+        _push_outside(f, obj, ease)
         f.adopt(obj)
         obj["part"] = part
         skirt = weights == "skirt"

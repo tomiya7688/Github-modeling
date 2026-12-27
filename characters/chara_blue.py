@@ -14,12 +14,14 @@ sys.path.insert(0, ROOT)
 import bpy, bmesh
 import numpy as np
 from mathutils import Vector, Matrix
-from mathutils.bvhtree import BVHTree
 import vr_maid as V
 import maid_hair
 import hair_style
 import outfits
-import outfit_templates as T
+# 服を作る部分は templates/chara_blue.py にある。髪や小物でも使う色と部品だけをそこから読む
+import templates.chara_blue as outfit_parts
+from templates.chara_blue import cloth, mats
+outfit_parts.V = V                                # 読み込んだ部品が使う補助モジュールを渡す
 
 OUT = os.path.join(ROOT, "output", "blue")
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
@@ -27,31 +29,19 @@ QUICK = "--quick" in ARGS
 HEAD = "J_Bip_C_Head"
 HAIR_COLOR = (172, 220, 246)
 
-BLACK = (58, 52, 76)
-WHITE = (250, 248, 253)
-PINK = (244, 142, 178)
 
 
-def cloth(key, rgb, shadow=(0.62, 0.56, 0.80), rim=0.0, gloss=0.0):
-    return V.mat(key, rgb, shadow=shadow, rim=rim, gloss=gloss)
 
 
-def mats():
-    # 黒は面の向きの差が見えにくいので、影を深く・縁を明るくしてしわを出す
-    return dict(black=cloth("blue_black", BLACK, shadow=(0.46, 0.43, 0.56), rim=0.2),
-                fold=cloth("blue_fold", (92, 84, 116), shadow=(0.55, 0.5, 0.66)),
-                white=cloth("blue_white", WHITE, shadow=(0.70, 0.66, 0.86)),
-                frill=cloth("blue_frill", (240, 236, 250), shadow=(0.64, 0.56, 0.82)),
-                lace=cloth("blue_lace", (182, 200, 236)),
-                pink=cloth("blue_pink", PINK, shadow=(0.74, 0.48, 0.66), rim=0.15),
-                pink2=cloth("blue_pink2", (255, 190, 212), gloss=0.7),
-                ear=cloth("blue_ear", (36, 32, 46), shadow=(0.55, 0.5, 0.65), rim=0.35),
-                earin=cloth("blue_earin", (112, 78, 104), shadow=(0.7, 0.55, 0.7)),
-                plush=cloth("blue_plush", (253, 240, 232), shadow=(0.82, 0.68, 0.76), rim=0.25),
-                eye=cloth("blue_eye", (52, 34, 52), gloss=0.9))
 
 
 # ---------------------------------------------------------------- 顔と体 (色だけ)
+# {
+#   "責務": {"paint_iris": "瞳のテクスチャを水色に塗り直す"},
+#   "処理": ["明るさに応じて色の階調を当てる", "白いハイライトの点を打つ"],
+#   "引数": {"a": "瞳の RGBA 配列"},
+#   "戻り値": {"a": "塗り直した配列"}
+# }
 def paint_iris(a):
     a = a.copy()
     h, w = a.shape[:2]
@@ -66,7 +56,13 @@ def paint_iris(a):
     return a
 
 
-def materials(body, face):
+# {
+#   "責務": {"recolored_images": "素体と顔の元テクスチャから塗り直し画像を作る"},
+#   "処理": ["肌と瞳の元画像を探す", "塗り直した画像を登録する"],
+#   "引数": {"body": "体のオブジェクト", "face": "顔のオブジェクト"},
+#   "戻り値": {"skin": "肌の画像", "iris": "瞳の画像"}
+# }
+def recolored_images(body, face):
     iris = None
     skin_img = None
     for m in body.data.materials:
@@ -76,28 +72,52 @@ def materials(body, face):
         if "EyeIris" in m.name:
             iris = V.new_img("iris_blue", paint_iris(V.get_px(V.tex_of(m))))
     skin = V.new_img("body_blue", V.paint_body_tex(V.get_px(skin_img)))
+    return skin, iris
+
+
+# {
+#   "責務": {"toon_for": "元マテリアルの部位に応じたトゥーンマテリアルを作る"},
+#   "処理": ["名前で肌・顔・瞳・眉・まつ毛などに分ける"],
+#   "引数": {"m": "元のマテリアル", "skin": "肌の画像", "iris": "瞳の画像", "face": "顔のオブジェクト"},
+#   "戻り値": {"nm": "新しいマテリアル"}
+# }
+def toon_for(m, skin, iris, face):
+    n, img = m.name, V.tex_of(m)
+    if "Body_00_SKIN" in n:
+        return V.toon(n, skin, shadow=(0.84, 0.60, 0.60), lit_range=(-0.05, 0.4), neck=V.chin_z(face))
+    if "Face_00_SKIN" in n:
+        return V.toon(n, img, shadow=(0.97, 0.86, 0.86), lit_range=(-0.75, -0.35))
+    if "EyeIris" in n:
+        return V.toon(n, iris, shadow=(0.85, 0.8, 0.9), alpha="BLEND")
+    if "Brow" in n:
+        return V.toon(n, img, tint=V.lin((118, 164, 212)), alpha="BLEND", shadow=(1, 1, 1))
+    if "Eyelash" in n or "Eyeline" in n:
+        return V.toon(n, img, tint=V.lin((70, 64, 104)), alpha="BLEND", shadow=(1, 1, 1))
+    if "Highlight" in n or "Extra" in n:
+        return V.toon(n, img, alpha="BLEND", shadow=(1, 1, 1))
+    return V.toon(n, img, shadow=(1, 1, 1), cull=True)
+
+
+# {
+#   "責務": {"materials": "体と顔の全マテリアルを塗り直し版に差し替える"},
+#   "処理": ["塗り直し画像を作る", "スロットごとに差し替える"],
+#   "引数": {"body": "体のオブジェクト", "face": "顔のオブジェクト"},
+#   "戻り値": []
+# }
+def materials(body, face):
+    skin, iris = recolored_images(body, face)
     for o in (body, face):
         for i, m in enumerate(o.data.materials):
-            n, img = m.name, V.tex_of(m)
-            if "Body_00_SKIN" in n:
-                nm = V.toon(n, skin, shadow=(0.84, 0.60, 0.60), lit_range=(-0.05, 0.4), neck=V.chin_z(face))
-            elif "Face_00_SKIN" in n:
-                nm = V.toon(n, img, shadow=(0.97, 0.86, 0.86), lit_range=(-0.75, -0.35))
-            elif "EyeIris" in n:
-                nm = V.toon(n, iris, shadow=(0.85, 0.8, 0.9), alpha="BLEND")
-            elif "Brow" in n:
-                nm = V.toon(n, img, tint=V.lin((118, 164, 212)), alpha="BLEND", shadow=(1, 1, 1))
-            elif "Eyelash" in n or "Eyeline" in n:
-                nm = V.toon(n, img, tint=V.lin((70, 64, 104)), alpha="BLEND", shadow=(1, 1, 1))
-            elif "Highlight" in n or "Extra" in n:
-                nm = V.toon(n, img, alpha="BLEND", shadow=(1, 1, 1))
-            else:
-                nm = V.toon(n, img, shadow=(1, 1, 1), cull=True)
-            o.data.materials[i] = nm
+            o.data.materials[i] = toon_for(m, skin, iris, face)
 
 
+# {
+#   "責務": {"point_ears": "耳の上のふちだけを外上へ引いて尖らせる (顔の輪郭は変えない)"},
+#   "処理": ["左右の耳の頂点を選ぶ", "先端に近いほど大きく全シェイプキーを動かす"],
+#   "引数": {"face": "顔のオブジェクト", "head": "頭の骨の位置"},
+#   "戻り値": []
+# }
 def point_ears(face, head):
-    """耳の上のふちだけを外上へ引いて尖らせる (顔の輪郭は変えない)。全シェイプキーに同じ移動。"""
     me = face.data
     keys = me.shape_keys.key_blocks
     skin = {v for p in me.polygons if "Face_00_SKIN" in me.materials[p.material_index].name for v in p.vertices}
@@ -121,7 +141,13 @@ def point_ears(face, head):
         v.co = keys[0].data[i].co
 
 
-def load():
+# {
+#   "責務": {"import_base": "VRM を読み込み髪と飾りの不要物を消す"},
+#   "処理": ["空のシーンに読み込む", "髪と球のオブジェクトを消す"],
+#   "引数": {},
+#   "戻り値": {"arm": "アーマチュア", "face": "顔", "body": "体"}
+# }
+def import_base():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     S = V.import_vrm("Victoria_Rubin")
     arm, face, body = S["Armature"], S["Face"], S["Body"]
@@ -129,6 +155,16 @@ def load():
     for o in list(bpy.data.objects):
         if o.name.startswith("Icosphere"):
             bpy.data.objects.remove(o)
+    return arm, face, body
+
+
+# {
+#   "責務": {"strip_clothes": "体のメッシュから元の服・靴・後ろ髪の面を消す"},
+#   "処理": ["対象の材質の面と孤立点を消す", "材質スロットを消す", "元の高さを属性に残す"],
+#   "引数": {"body": "体のオブジェクト"},
+#   "戻り値": []
+# }
+def strip_clothes(body):
     bm = bmesh.new()
     bm.from_mesh(body.data)
     names = [m.name for m in body.data.materials]
@@ -141,6 +177,17 @@ def load():
         body.data.materials.pop(index=i)
     body.data.attributes.new("rest_z", "FLOAT", "POINT").data.foreach_set(
         "value", [v.co.z for v in body.data.vertices])
+
+
+# {
+#   "責務": {"load": "素体を用意する"},
+#   "処理": ["読み込む", "服を消す", "色を差し替え下着を足す", "耳と口の形を直す"],
+#   "引数": {},
+#   "戻り値": {"arm": "アーマチュア", "body": "体", "face": "顔", "head": "頭の骨の位置"}
+# }
+def load():
+    arm, face, body = import_base()
+    strip_clothes(body)
     materials(body, face)
     V.add_underwear(arm, body)
     head = arm.matrix_world @ arm.data.bones[HEAD].head_local
@@ -149,408 +196,72 @@ def load():
     return arm, body, face, head
 
 
-# ---------------------------------------------------------------- 服
-class Surf:
-    """服の表面を前後左右から探る。"""
-
-    def __init__(self, objs):
-        vs, ps = [], []
-        for o in objs:
-            b = len(vs)
-            vs += [v.co.copy() for v in o.data.vertices]
-            ps += [[b + i for i in p.vertices] for p in o.data.polygons]
-        self.t = BVHTree.FromPolygons(vs, ps)
-
-    def at(self, x, z, side=1, gap=0.004):
-        h = self.t.ray_cast(Vector((x, 0.8 * side, z)), Vector((0, -side, 0)))
-        return None if h[0] is None else h[0] + Vector((0, gap * side, 0))
-
-    def around(self, z, th, cy, gap=0.004):
-        d = Vector((math.sin(th), math.cos(th), 0))
-        h = self.t.ray_cast(Vector((0, cy, z)) + d * 0.7, -d)
-        return (Vector((0, cy, z)) + d * 0.1) if h[0] is None else h[0] + d * gap
 
 
-def wrinkle(f, coll):
-    """黒い服にしわを彫る: スカートは下へ深くなる縦ひだ、胴は腰の寄りじわ、袖は肘のしわ。"""
-    zw, ze = f.z(1.05), f.z(0.53)
-    for o in coll.objects:
-        part = o.get("part", "")
-        me = o.data
-        if part in ("skirt", "hem", "body"):
-            for v in me.vertices:
-                c = v.co
-                r = Vector((c.x, c.y - f.cy, 0))
-                if r.length < 1e-5:
-                    continue
-                th = math.atan2(r.x, r.y)
-                if part == "body":
-                    k = math.exp(-((c.z - zw - 0.035) / 0.045) ** 2)
-                    d = 0.0030 * k * math.sin(th * 26 + 3 * math.sin(th * 5)) * math.sin((c.z - zw) * 60 + 1)
-                    d = max(d, -0.0006)
-                else:
-                    t = min(max((zw - c.z) / (zw - ze), 0.0), 1.0)
-                    wave = math.sin(th * 14 + 1.3 * math.sin(th * 3)) + 0.3 * math.sin(th * 33 + 2)
-                    d = (0.002 + 0.019 * t ** 1.1) * wave * min(1.0, t * 5 + 0.25)
-                    d = max(d, -0.009 * t)
-                v.co += r.normalized() * d
-        elif part.startswith("sleeve"):
-            elbow = f.x(0.33)
-            for v in me.vertices:
-                c = v.co
-                radial = Vector((0, c.y - f.arm_y, c.z - (f.z(1.378) - 0.006)))
-                if radial.length < 1e-5:
-                    continue
-                x = abs(c.x)
-                k = math.exp(-((x - elbow) / 0.04) ** 2) + 0.7 * math.exp(-((x - f.x(0.49)) / 0.025) ** 2)
-                a = math.atan2(radial.z, radial.y)
-                v.co += radial.normalized() * max(0.0, 0.0034 * k * math.sin(x * 330 + 2.2 * math.sin(a * 2)))
-        me.update()
 
 
-def puffs(f, m):
-    """長袖の上に重ねるパフスリーブと、袖口の白いカフス。"""
-    for s, side in ((1, "R"), (-1, "L")):
-        def axis(x):
-            t = min(max((x - f.x(0.33)) / (f.x(0.52) - f.x(0.33)), 0), 1)
-            return Vector((s * x, f.arm_y + 0.001 + 0.016 * t, f.z(1.378) - 0.006 - 0.004 * t))
-
-        def rad(x):
-            o = axis(x)
-            rr = [f._ray(f.arms[s], o, Vector((0, math.cos(i * math.pi / 8), math.sin(i * math.pi / 8))), 0.08)
-                  for i in range(16)]
-            rr = sorted(r for r in rr if r)
-            return rr[len(rr) // 2] if rr else 0.03
-
-        n, k = 64, 16
-        xa, xb = f.x(0.118), f.x(0.225)
-        r0, r1 = rad(f.x(0.16)) + 0.012, rad(xb) + 0.012
-        rows = []
-        for j in range(k):
-            t = j / (k - 1)
-            bulge = max(0.0, math.sin(math.pi * (0.08 + 0.92 * t))) ** 0.8
-            gather = 1 - math.sin(math.pi * t) * 0.6
-            row = []
-            for i in range(n):
-                a = 2 * math.pi * i / n
-                r = r0 + (r1 - r0) * t + 0.020 * bulge + 0.0035 * gather * math.sin(a * 13 + 1.5 * math.sin(a * 3))
-                row.append(axis(xa + (xb - xa) * t) + Vector((0, math.cos(a), math.sin(a))) * r)
-            rows.append(row)
-        f.grid("puff_" + side, rows, m["black"], "arm", part="puff")
-        ring = [p.copy() for p in rows[-1]]
-        f.tube("puff_band_" + side, [axis(xb) + (p - axis(xb)) * 0.99 for p in ring], 0.0045, m["white"], "arm",
-               closed=True, part="trim")
-        # カフス
-        x0, x1 = f.x(0.468), f.x(0.515)
-        cuff = []
-        for x, g in ((x0, 0.012), ((x0 + x1) / 2, 0.0125), (x1, 0.012)):
-            cuff.append([axis(x) + Vector((0, math.cos(a), math.sin(a) * 0.85)) * (rad(x) + g)
-                         for a in (2 * math.pi * i / 40 for i in range(40))])
-        f.grid("cuff_" + side, cuff, m["white"], "arm", part="cuff")
-        radial = [(p - axis(x1)).normalized() for p in cuff[-1]]
-        f.frill("cuff_frill_" + side, [p.copy() for p in cuff[-1]],
-                [d * 0.55 + Vector((s, 0, 0)) * 0.8 for d in radial], radial, 0.022, m["frill"], "arm", pleats=14)
 
 
-def button(name, c, n, r):
-    """丸ボタンの (名前, 頂点, 面)。"""
-    a, u, n = V.frame_of(n)
-    N = 16
-    verts = [c + (a * math.cos(t) + u * math.sin(t)) * (r * k) + n * h
-             for k, h in ((1.0, 0.0), (0.8, r * 0.55)) for t in (2 * math.pi * i / N for i in range(N))]
-    verts.append(c + n * r * 0.7)
-    faces = [(i, (i + 1) % N, N + (i + 1) % N, N + i) for i in range(N)]
-    faces += [(N + i, N + (i + 1) % N, 2 * N) for i in range(N)]
-    return name, verts, faces
 
 
-def fbow(f, name, c, normal, w, m, weights, tail=1.0, roll=0.0, hang=False):
-    """vr_maid のリボンを作って衣装の部品にする。"""
-    before = set(bpy.data.objects)
-    V.bow(name, c, normal, w, m, tail=tail, roll=roll)
-    for o in set(bpy.data.objects) - before:
-        f.adopt(o)
-        o["part"] = "trim"
-        f.bind(o, weights, hang)
-        o.modifiers.move(o.modifiers.find("arm"), 0)
 
 
-def collar(f, coll, m):
-    """詰め襟の下に重ねる白い丸襟 (前で左右に分かれる)。胸の中の一点から服の面をなぞって置く。"""
-    s = Surf([o for o in coll.objects if o.get("part") in ("body", "apron", "strap")])
-    c = Vector((0, f.neck_y, f.z(1.27)))
-    r0 = max(math.hypot(v.co.x, v.co.y - f.neck_y) for o in coll.objects if o.name.endswith("stand_collar")
-             for v in o.data.vertices if abs(v.co.x) < 0.006 and v.co.y > f.neck_y and v.co.z < f.z(1.43))
-
-    def ray(th, phi, gap):
-        d = Vector((math.sin(th) * math.cos(phi), math.cos(th) * math.cos(phi), math.sin(phi)))
-        h = s.t.ray_cast(c + d * 0.5, -d)
-        return None if h[0] is None else h[0] + d * gap
-
-    for sx in (1, -1):
-        rows = [[], [], [], [], []]
-        for a in range(33):
-            u = a / 32                                   # 0 = 前の中心, 1 = 後ろの中心
-            th = sx * (0.02 + u * (math.pi - 0.02))
-            lo, hi = math.radians(5), math.radians(89)
-            for _ in range(20):                          # 首まわりの半径になる角度
-                mid = (lo + hi) / 2
-                p = ray(th, mid, 0)
-                if p is not None and math.hypot(p.x, p.y - f.neck_y) > r0 + 0.004:
-                    lo = mid
-                else:
-                    hi = mid
-            start = ray(th, lo, 0.004)
-            width = 0.040 * (0.35 + 0.65 * T.smooth01(u / 0.2) ** 0.5)
-            span = width / max((start - c).length, 0.05)
-            for k, row in enumerate(rows):
-                t = k / 4
-                row.append(ray(th, lo - span * t, 0.012 + 0.003 * math.sin(t * math.pi)) or start)
-        f.grid("round_collar", rows, m["white"], "torso", 0.0008, loop=False, part="collar")
-        edge = [r[0] for r in rows] + rows[-1][1:]
-        f.tube("round_collar_lace", [p + Vector((0, 0, 0.001)) for p in edge], 0.0022, m["lace"], "torso", part="trim")
 
 
-def stand_collar(f, coll, m):
-    """首に沿って閉じる黒い詰め襟 (上の縁に白い細い線)。"""
-    for o in [o for o in coll.objects if "_collar" in o.name and not o.name.endswith("round_collar")
-              and "round_collar" not in o.name]:
-        bpy.data.objects.remove(o)
-    s = Surf([o for o in coll.objects if o.get("part") == "body"])
-    c = Vector((0, f.neck_y, f.z(1.27)))
-    n, k, rows = 72, 7, []
-    zt = f.z(1.447)
-    for i in range(n):
-        th = 2 * math.pi * i / n
-        d = Vector((math.sin(th), math.cos(th), 0))
-        neck = max(f._ray(f.torso, Vector((0, f.neck_y, z)), d, 0.07) or 0.028 for z in (f.z(1.43), zt))
-        neck = min(neck, 0.040)
-        top = Vector((0, f.neck_y, zt - 0.006 * max(0.0, math.cos(th)))) + d * (neck + 0.0048)
-        v1 = (top - c).normalized()
-        v0 = Vector((d.x * math.cos(1.0), d.y * math.cos(1.0), math.sin(1.0)))
-        lo, hi = math.radians(5), math.radians(89)
-        for _ in range(20):                                  # 身頃の上で首まわりになる向き
-            mid = (lo + hi) / 2
-            v = Vector((d.x * math.cos(mid), d.y * math.cos(mid), math.sin(mid)))
-            h = s.t.ray_cast(c + v * 0.5, -v)
-            if h[0] is not None and math.hypot(h[0].x, h[0].y - f.neck_y) > neck + 0.050:
-                lo, v0 = mid, v
-            else:
-                hi = mid
-        col = []
-        for j in range(k - 1):
-            v = v0.slerp(v1, j / (k - 1))
-            hits = [t.ray_cast(c + v * 0.5, -v) for t in (s.t, f.torso)]
-            r = max([(h[0] - c).length + 0.005 for h in hits if h[0] is not None] or [(top - c).length])
-            col.append(c + v * r)
-        rows.append(col + [top])
-    top = [r[-1] for r in rows]
-    f.grid("stand_collar", [[r[j] for r in rows] for j in range(k)], m["black"], "torso", 0.0007, part="collar")
-    f.tube("stand_edge", top, 0.0018, m["white"], "torso", closed=True, part="trim")
 
 
-def apron(f, coll, m):
-    s = Surf([o for o in coll.objects if o.get("part") in ("body", "skirt", "hem")])
-    sw = lambda p: f.skirt_weights(p)
-    zw = f.z(1.05)
-    # ---- 前掛け (ひだつき)
-    nu, nv = 49, 26
-    zb = f.z(0.70)
-
-    def point(q, t):
-        half = (0.078 + 0.060 * T.smooth01(t * 1.5)) * (1 if t < 0.72 else math.sqrt(max(0.05, 1 - ((t - 0.72) / 0.36) ** 2)))
-        x = q * half
-        z = zw - 0.012 + (zb - zw) * t + 0.010 * q * q * t
-        return x, z
-
-    grid = []
-    for i in range(nu):
-        q = i / (nu - 1) * 2 - 1
-        col = []
-        for j in range(nv):
-            x, z = point(q, j / (nv - 1))
-            p = s.at(x, z, gap=0.0)
-            col.append(p if p else Vector((x, 0.1, z)))
-        grid.append(col)
-    # 布は服のひだの山に乗り、谷には沈まない
-    for _ in range(4):
-        for j in range(nv):
-            ys = [grid[i][j].y for i in range(nu)]
-            for i in range(1, nu - 1):
-                grid[i][j].y = max(ys[i], (ys[i - 1] + ys[i + 1]) / 2)
-    for i in range(nu):
-        q = i / (nu - 1) * 2 - 1
-        for j in range(nv):
-            t = j / (nv - 1)
-            grid[i][j].y += 0.009 + 0.0045 * t * math.sin(q * math.pi * 7) + 0.0015 * math.sin(q * 23) * (1 - t)
-    f.grid("apron", grid, m["white"], sw, 0.0008, loop=False, part="apron", hang=True)
-    border = [grid[0][j] for j in range(1, nv)] + [grid[i][-1] for i in range(1, nu)] + \
-             [grid[-1][j] for j in range(nv - 2, 0, -1)]
-    cen = Vector((0, 0, zw - 0.07))
-    outs = [Vector((p.x, 0, p.z - cen.z)).normalized() for p in border]
-    front = [Vector((0, 1, 0))] * len(border)
-    f.frill("apron_frill", [p + Vector((0, 0.001, 0)) for p in border], outs, front, 0.030, m["frill"], sw,
-            closed=False, pleats=34, hang=True)
-    f.tube("apron_lace", [p + Vector((0, 0.003, 0)) for p in border], 0.0022, m["lace"], sw, part="trim", hang=True)
-    # ポケットとうさぎの刺しゅう
-    for sx in (1, -1):
-        rows = []
-        for j in range(5):
-            t = j / 4
-            row = []
-            for i in range(9):
-                u = i / 8 * 2 - 1
-                x = sx * 0.062 + u * 0.028 * (1 - 0.25 * t * t * u * u)
-                z = zw - 0.095 - 0.050 * t * (1 - 0.18 * u * u)
-                i_ = (x / 0.138 + 1) / 2 * (nu - 1)
-                j_ = (z - zw + 0.012) / (zb - zw) * (nv - 1)
-                y = max(grid[min(max(int(i_) + a, 0), nu - 1)][min(max(int(j_) + b, 0), nv - 1)].y
-                        for a in (0, 1) for b in (0, 1))
-                row.append(Vector((x, y + 0.006, z)))
-            rows.append(row)
-        f.grid("pocket", rows, m["white"], sw, 0.0008, loop=False, part="apron", hang=True)
-        f.tube("pocket_top", [p + Vector((0, 0.002, 0)) for p in rows[0]], 0.0026, m["pink"], sw, part="trim", hang=True)
-        fbow(f, "pocket_bow", rows[0][4] + Vector((0, 0.006, -0.002)), Vector((0, 1, 0)), 0.018, m["pink"], sw,
-             tail=0.9, hang=True)
-    # ---- 胸当てと肩ひも
-    z0, z1 = zw + 0.012, f.z(1.215)
-    bib = []
-    for j in range(9):
-        t = j / 8
-        half = 0.052 + 0.016 * t
-        z = z0 + (z1 - z0) * t
-        bib.append([s.at(half * (i / 6 - 1), z, gap=0.011) or Vector((half * (i / 6 - 1), 0.1, z)) for i in range(13)])
-    f.grid("bib", bib, m["white"], "torso", 0.0008, loop=False, part="apron")
-    f.tube("bib_top", [p + Vector((0, 0.002, 0)) for p in bib[-1]], 0.0028, m["lace"], "torso", part="trim")
-    f.frill("bib_frill", [p.copy() for p in bib[-1]], [Vector((0, 0.1, 1))] * 13, [Vector((0, 1, 0))] * 13,
-            0.016, m["frill"], "torso", closed=False, pleats=10)
-    top_z = f.z(1.36)
-    for sx in (1, -1):
-        def strap(side):
-            pts = []
-            for k in range(13):
-                t = k / 12
-                z = (z0 if side > 0 else zw) + (top_z - (z0 if side > 0 else zw)) * t
-                x = sx * ((0.048 if side > 0 else 0.022) + (0.022 if side > 0 else 0.050) * t ** 1.2)
-                p = s.at(x, z, side, 0.013)
-                if p:
-                    pts.append(p)
-            return pts
-
-        fr, bk = strap(1), strap(-1)
-        h = s.t.ray_cast(Vector((sx * 0.072, f.neck_y, f.z(1.45))), Vector((0, 0, -1)))
-        over = [h[0] + Vector((0, 0, 0.012))] if h[0] is not None else []
-        path = fr + over + bk[::-1]
-        for _ in range(2):
-            path = [path[0]] + [(path[i - 1] + path[i] * 2 + path[i + 1]) / 4 for i in range(1, len(path) - 1)] + [path[-1]]
-        nrm = [Vector((0, p.y - f.cy, max(0.0, p.z - f.z(1.3)) * 2)).normalized() for p in path]
-        f.grid("strap", [[p + Vector((dx, 0, 0)) + n * (0.0015 if dx == 0 else 0) for dx in (-0.009, 0, 0.009)]
-                         for p, n in zip(path, nrm)], m["white"], "torso", 0.0007, loop=False, part="strap")
-        outs = [(Vector((sx, 0, 0)) + n * 0.55) * (0.25 + 0.75 * max(0.0, math.sin(math.pi * i / (len(path) - 1))) ** 0.5)
-                for i, n in enumerate(nrm)]
-        f.frill("strap_frill", [p + Vector((sx * 0.008, 0, 0)) + n * 0.003 for p, n in zip(path, nrm)], outs, nrm, 0.018, m["frill"], "torso",
-                closed=False, pleats=22)
-    # ---- 腰帯と背中の大きなリボン・たれ紐
-    for z, mm, gap, nm in ((zw - 0.004, "white", 0.009, "waist"),):
-        rows = [[s.around(z + dz, 2 * math.pi * i / 72, f.cy, 0.0075 + g + gap * max(0.0, math.cos(2 * math.pi * i / 72)) ** 2)
-                 for i in range(72)]
-                for dz, g in ((-0.028, 0.0), (-0.011, 0.002), (0.0, -0.001), (0.011, 0.002), (0.028, 0.0))]
-        f.grid(nm, rows, m[mm], "torso", 0.0008, part="sash")
-        for k in (0, -1):
-            f.tube(nm + "_edge", rows[k], 0.0022, m["lace"], "torso", closed=True, part="trim")
-    back = s.around(zw, math.pi, f.cy, 0.016)
-    fbow(f, "back_bow", back, Vector((0, -1, 0)), 0.105, m["white"], "torso", tail=0.0)
-    for sx in (1, -1):
-        rows = []
-        for k in range(15):
-            t = k / 14
-            z = zw - 0.012 - 0.27 * t
-            x = sx * (0.012 + 0.070 * t ** 1.3 + 0.008 * math.sin(t * 7))
-            p = s.at(x, z, -1, 0.014 + 0.012 * t) or back
-            w = 0.010 + 0.014 * t
-            rows.append([p + Vector((dx * w, -0.004 * math.cos(dx * 4) * math.sin(t * 9), 0.006 * abs(dx) if k == 14 else 0))
-                         for dx in (-1, -0.5, 0, 0.5, 1)])
-        f.grid("tie", rows, m["white"], sw, 0.0008, loop=False, part="trim", hang=True)
-    # ---- 襟もとのリボンと胸のボタン
-    p = s.at(0, f.z(1.318), gap=0.023)
-    if p:
-        fbow(f, "neck_bow", p, Vector((0, 1, 0.2)), 0.040, m["pink"], "torso", tail=1.6)
-    for z in (1.275, 1.248, 1.221):
-        q = s.at(0, f.z(z), gap=0.003)
-        if q:
-            f.mesh(*button("btn", q, Vector((0, 1, 0)), 0.0055), m["pink2"], "torso", part="trim")
-    # ---- 背中の合わせ (閉じた前立てとボタン)
-    line = [s.at(0, f.z(1.07 + 0.30 * k / 12), -1, 0.0015) for k in range(13)]
-    f.tube("back_placket", [p for p in line if p], 0.0024, m["fold"], "torso", part="trim")
-    for z in (1.12, 1.18, 1.24, 1.30):
-        q = s.at(0, f.z(z), -1, 0.004)
-        if q:
-            f.mesh(*button("back_btn", q, Vector((0, -1, 0)), 0.005), m["white"], "torso", part="trim")
-    # ---- 白い丸いしっぽ
-    zt = f.z(0.945)
-    base = s.at(0, zt, -1, 0.0) or Vector((0, -0.12, zt))
-    c = base + Vector((0, -0.046, -0.012))
-    bm = bmesh.new()
-    bmesh.ops.create_icosphere(bm, subdivisions=4, radius=1.0)
-    bm.verts.ensure_lookup_table()
-    verts = []
-    for v in bm.verts:
-        d = v.co.normalized()
-        fuzz = math.sin(d.x * 17 + 1) * math.sin(d.y * 19) * math.sin(d.z * 16 + 2)
-        verts.append(c + d * (0.058 + 0.008 * abs(fuzz) ** 0.5))
-    faces = [[v.index for v in fc.verts] for fc in bm.faces]
-    bm.free()
-    f.mesh("pompon", verts, faces, m["white"], sw, line=0.0011, part="other", hang=True)
 
 
-def build_dress(f):
-    m = mats()
-    mat0 = f.mat                                             # 型の派生色が小数でも材質名を作れるように
-    f.mat = lambda rgb, *a, **k: mat0(tuple(int(round(c)) for c in rgb), *a, **k)
-    T.dress(f, BLACK, length=0.50, sleeve=1.0, ease=0.009, flare=0.085, collar="stand", collar_color=BLACK,
-            neck=0.033, frill=False, sash_color=BLACK)
-    coll = f.coll
-    wrinkle(f, coll)
-    T.clear_under(f, list(coll.objects))
-    puffs(f, m)
-    stand_collar(f, coll, m)
-    apron(f, coll, m)
-    collar(f, coll, m)
-    # 裾のレースと白フリル
-    skirt_ob = next(o for o in coll.objects if o.name.endswith("_skirt_tier"))
-    zmin = min(v.co.z for v in skirt_ob.data.vertices)
-    ring = sorted((v.co.copy() for v in skirt_ob.data.vertices if v.co.z < zmin + 1e-3),
-                  key=lambda p: math.atan2(p.x, p.y - f.cy))
-    out = [Vector((p.x, p.y - f.cy, 0)).normalized() for p in ring]
-    w = lambda p: f.skirt_weights(p)
-    f.frill("hem_frill", [p - o * 0.003 + Vector((0, 0, 0.004)) for p, o in zip(ring, out)],
-            [o * 0.25 + Vector((0, 0, -1)) for o in out], out, 0.026, m["frill"], w, pleats=60, hang=True)
-    for dz, r, mm in ((0.030, 0.0030, "white"), (0.046, 0.0018, "lace")):
-        pts = [Surf([skirt_ob]).around(zmin + dz, 2 * math.pi * i / 144, f.cy, 0.0022) for i in range(144)]
-        f.tube("hem_line", pts, r, m[mm], w, closed=True, part="hemline", hang=True)
-    # 靴下 (横じま) と靴
-    T.socks(f, WHITE, top_z=0.70, band=(52, 48, 68), ease=0.0016)
-    stripe_socks(f, coll, cloth("blue_sock_dark", (84, 100, 156), shadow=(0.66, 0.6, 0.82)))
-    T.shoes(f, color=(36, 32, 46), sole_color=(28, 24, 34), style="strap", accent=(62, 54, 78), gloss=0.8)
 
 
-def stripe_socks(f, coll, dark):
-    top, h = f.z(0.70) - 0.022, 0.036
-    for o in [o for o in coll.objects if o.get("part", "").startswith("socks")]:
-        o.data.materials.append(dark)                        # 2: 輪郭線の後ろに足す
-        idx = len(o.data.materials) - 1
-        bm = bmesh.new()
-        bm.from_mesh(o.data)
-        for k in range(20):
-            z = top - h * k
-            bmesh.ops.bisect_plane(bm, geom=list(bm.faces) + list(bm.edges) + list(bm.verts),
-                                   plane_co=(0, 0, z), plane_no=(0, 0, 1))
-        for x in bm.faces:
-            z = x.calc_center_median().z
-            if z < top and int((top - z) / h) % 2 == 0 and z > f.z(0.12):
-                x.material_index = idx
-        bm.to_mesh(o.data)
-        bm.free()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 # ---------------------------------------------------------------- 髪と頭の飾り
@@ -561,6 +272,12 @@ HAIR_PAL = {"stops": [0.0, 0.16, 0.45, 0.75, 1.0],
             "shadow": (0.66, 0.74, 0.90), "shadow_back": (0.64, 0.72, 0.90)}
 
 
+# {
+#   "責務": {"make_hair": "長い髪を作る"},
+#   "処理": ["髪型定義から前側と後ろ側のメッシュを作る", "骨に付けて輪郭線を足す"],
+#   "引数": {"arm": "アーマチュア", "face": "顔", "body": "体", "head": "頭の骨の位置"},
+#   "戻り値": {"hm": "前側の髪", "back": "後ろ側の髪"}
+# }
 def make_hair(arm, face, body, head):
     style = dict(maid_hair.definition("long"), palette=HAIR_PAL)
     b = hair_style.Builder(V, head, face, body, style, length=0.76, volume=0.95)
@@ -573,8 +290,13 @@ def make_hair(arm, face, body, head):
     return hm, back
 
 
+# {
+#   "責務": {"loft": "平たい断面の筒を作る (ウサ耳・ぬいぐるみの耳)"},
+#   "処理": ["中心線に沿って幅を変えた楕円を並べる", "両端を閉じる"],
+#   "引数": {"name": "名前", "spine": "中心線の制御点", "widths": "(位置, 幅) の一覧", "thick": "厚み", "mat_": "マテリアル", "arm": "アーマチュア", "front": "平面の表の向き", "seg": "周の分割数", "line": "輪郭線の太さ"},
+#   "戻り値": {"ob": "オブジェクト"}
+# }
 def loft(name, spine, widths, thick, mat_, arm, front=Vector((0, 1, 0)), seg=20, line=0.001):
-    """平たい断面の筒 (ウサ耳・ぬいぐるみの耳)。"""
     path = V.bez(spine, 8)
     n = len(path)
     rows = []
@@ -593,8 +315,13 @@ def loft(name, spine, widths, thick, mat_, arm, front=Vector((0, 1, 0)), seg=20,
                       group=HEAD if arm else None, arm=arm)
 
 
+# {
+#   "責務": {"cover_ears": "耳の根元に刺さる髪を外へ逃がす (尖った先だけを髪の間から出す)"},
+#   "処理": ["耳の高さの髪頂点を顔の外側へ押し出す"],
+#   "引数": {"face": "顔", "head": "頭の骨の位置", "hairs": "髪のオブジェクト"},
+#   "戻り値": []
+# }
 def cover_ears(face, head, hairs):
-    """耳の根元に刺さる髪を外へ逃がし、尖った先だけを髪の間から出す。"""
     skin = {i for i, m in enumerate(face.data.materials) if "Face_00_SKIN" in m.name}
     t = V.bvh_of(face, mats=skin)
     for o in hairs:
@@ -608,84 +335,177 @@ def cover_ears(face, head, hairs):
                 c.x = s * (abs(h[0].x) + 0.005)
 
 
-def head_items(arm, head, hairs):
-    m = mats()
-    bvh = V.bvh_of(hairs[0])
-    center = Vector((0, head.y + 0.002, head.z + 0.085))
+# {
+#   "責務": {"on_head": "髪の上面の点を返す"},
+#   "処理": ["頭の中心へ向けて光線を当てて外へ浮かせる"],
+#   "引数": {"bvh": "髪の探索木", "center": "頭の中心", "th": "左右の角度", "yoff": "前後の傾き", "out": "浮き"},
+#   "戻り値": {"p": "点"}
+# }
+def on_head(bvh, center, th, yoff, out):
+    d = Vector((math.sin(th), yoff, math.cos(th))).normalized()
+    hit = bvh.ray_cast(center + d * 0.5, -d)
+    return (hit[0] if hit[0] else center + d * 0.13) + d * out
 
-    def onhead(th, yoff, out):
-        d = Vector((math.sin(th), yoff, math.cos(th))).normalized()
-        hit = bvh.ray_cast(center + d * 0.5, -d)
-        return (hit[0] if hit[0] else center + d * 0.13) + d * out
 
-    pts = [onhead(math.radians(-72 + 144 * i / 36), -0.02, 0.005) for i in range(37)]
+# {
+#   "責務": {"on_hair": "髪の前面の点を返す"},
+#   "処理": ["周囲9点に光線を当てて一番手前を取る"],
+#   "引数": {"bvh": "髪の探索木", "head": "頭の骨の位置", "x": "横位置", "z": "頭の骨からの高さ", "lift": "浮き"},
+#   "戻り値": {"p": "点"}
+# }
+def on_hair(bvh, head, x, z, lift):
+    hit = bvh.ray_cast(Vector((x, 0.6, head.z + z)), Vector((0, -1, 0)))
+    y = max(bvh.ray_cast(Vector((x + dx, 0.6, head.z + z + dz)), Vector((0, -1, 0)))[0].y
+            for dx in (-0.008, 0, 0.008) for dz in (-0.008, 0, 0.008)
+            if bvh.ray_cast(Vector((x + dx, 0.6, head.z + z + dz)), Vector((0, -1, 0)))[0]) if hit[0] else head.y + 0.06
+    return Vector((x, y + lift, head.z + z))
+
+
+# {
+#   "責務": {"head_band": "カチューシャの帯を作る"},
+#   "処理": ["頭の上を渡る点列をならして筒を通す"],
+#   "引数": {"arm": "アーマチュア", "m": "名前→マテリアルの辞書", "bvh": "髪の探索木", "center": "頭の中心"},
+#   "戻り値": []
+# }
+def head_band(arm, m, bvh, center):
+    pts = [on_head(bvh, center, math.radians(-72 + 144 * i / 36), -0.02, 0.005) for i in range(37)]
     for _ in range(8):
         pts = [pts[0]] + [(pts[i - 1] + pts[i] * 2 + pts[i + 1]) / 4 for i in range(1, len(pts) - 1)] + [pts[-1]]
     V.tube("band", pts, 0.0065, m["ear"], group=HEAD, arm=arm)
-    # ウサ耳: 右は立て、左は先を少し折る
-    widths = [(0, 0.022), (0.15, 0.034), (0.55, 0.054), (0.82, 0.044), (1.0, 0.006)]
-    for s in (1, -1):
-        b = onhead(math.radians(s * 27), -0.02, -0.004)
-        if s > 0:
-            rel = [(0, 0, 0), (0.014, -0.006, 0.052), (0.030, -0.014, 0.112), (0.046, -0.022, 0.170), (0.056, -0.028, 0.208)]
-        else:
-            rel = [(0, 0, 0), (0.014, -0.006, 0.055), (0.030, -0.010, 0.110), (0.058, -0.002, 0.148), (0.100, 0.020, 0.140)]
-        sp = [b + Vector((s * x, y, z)) for x, y, z in rel]
-        loft("ear", sp, widths, 0.0085, m["ear"], arm)
-        inner = [p + Vector((0, 0.0085, 0)) for p in sp]
-        inner[0] = inner[0].lerp(inner[1], 0.45)
-        inner[-1] = inner[-1].lerp(inner[-2], 0.3)
-        loft("ear_in", inner, [(0, 0.008), (0.5, 0.028), (0.85, 0.018), (1.0, 0.003)], 0.0022, m["earin"], arm, line=0)
-    # 黒いリボン (左右の横髪) と桃色の飾り
-    def on_hair(x, z, lift):
-        hit = bvh.ray_cast(Vector((x, 0.6, head.z + z)), Vector((0, -1, 0)))
-        y = max(bvh.ray_cast(Vector((x + dx, 0.6, head.z + z + dz)), Vector((0, -1, 0)))[0].y
-                for dx in (-0.008, 0, 0.008) for dz in (-0.008, 0, 0.008)
-                if bvh.ray_cast(Vector((x + dx, 0.6, head.z + z + dz)), Vector((0, -1, 0)))[0]) if hit[0] else head.y + 0.06
-        return Vector((x, y + lift, head.z + z))
 
+
+# {
+#   "責務": {"bunny_ear": "片方のウサ耳を作る (右は立て、左は先を少し折る)"},
+#   "処理": ["付け根から中心線を作る", "外側と内側を作る"],
+#   "引数": {"arm": "アーマチュア", "m": "名前→マテリアルの辞書", "bvh": "髪の探索木", "center": "頭の中心", "s": "左右の符号"},
+#   "戻り値": []
+# }
+def bunny_ear(arm, m, bvh, center, s):
+    widths = [(0, 0.022), (0.15, 0.034), (0.55, 0.054), (0.82, 0.044), (1.0, 0.006)]
+    b = on_head(bvh, center, math.radians(s * 27), -0.02, -0.004)
+    if s > 0:
+        rel = [(0, 0, 0), (0.014, -0.006, 0.052), (0.030, -0.014, 0.112), (0.046, -0.022, 0.170), (0.056, -0.028, 0.208)]
+    else:
+        rel = [(0, 0, 0), (0.014, -0.006, 0.055), (0.030, -0.010, 0.110), (0.058, -0.002, 0.148), (0.100, 0.020, 0.140)]
+    sp = [b + Vector((s * x, y, z)) for x, y, z in rel]
+    loft("ear", sp, widths, 0.0085, m["ear"], arm)
+    inner = [p + Vector((0, 0.0085, 0)) for p in sp]
+    inner[0] = inner[0].lerp(inner[1], 0.45)
+    inner[-1] = inner[-1].lerp(inner[-2], 0.3)
+    loft("ear_in", inner, [(0, 0.008), (0.5, 0.028), (0.85, 0.018), (1.0, 0.003)], 0.0022, m["earin"], arm, line=0)
+
+
+# {
+#   "責務": {"side_bows": "左右の横髪の黒いリボンと桃色の飾りを作る"},
+#   "処理": ["髪の上に蝶結びを置く", "ハートを重ねる"],
+#   "引数": {"arm": "アーマチュア", "m": "名前→マテリアルの辞書", "bvh": "髪の探索木", "head": "頭の骨の位置"},
+#   "戻り値": []
+# }
+def side_bows(arm, m, bvh, head):
     black = cloth("blue_ribbon_black", (34, 30, 44), shadow=(0.6, 0.55, 0.7), rim=0.3)
     for s in (1, -1):
-        p = on_hair(s * 0.084, 0.152, 0.014)
+        p = on_hair(bvh, head, s * 0.084, 0.152, 0.014)
         V.bow("hair_bow", p, Vector((s * 0.55, 1, 0.15)), 0.046, black, tail=2.1, roll=-s * 0.3, group=HEAD, arm=arm)
         V.heart("hair_bow_gem", p + Vector((s * 0.006, 0.014, 0)), Vector((s * 0.5, 1, 0.1)), 0.010, m["pink2"],
                 group=HEAD, arm=arm)
 
-    def flower(c, n, r):
-        a, u, n = V.frame_of(n)
-        for k in range(5):
-            t = 2 * math.pi * k / 5 + 0.3
-            d = a * math.cos(t) + u * math.sin(t)
-            V.heart("flower_petal", c + d * r * 0.72, n, r * 0.62, m["pink"], depth=0.3,
-                    roll=t - math.pi / 2, group=HEAD, arm=arm)
-        V.heart("flower_core", c + n * r * 0.35, n, r * 0.34, m["white"], group=HEAD, arm=arm)
 
-    flower(on_hair(0.052, 0.170, 0.009), Vector((0.45, 1, 0.3)), 0.020)
-    flower(on_hair(0.072, 0.192, 0.008), Vector((0.6, 1, 0.5)), 0.012)
+# {
+#   "責務": {"flower": "ハート形の花びら5枚の花飾りを作る"},
+#   "処理": ["花びらを放射状に置く", "中心を置く"],
+#   "引数": {"arm": "アーマチュア", "m": "名前→マテリアルの辞書", "c": "中心", "n": "面の向き", "r": "半径"},
+#   "戻り値": []
+# }
+def flower(arm, m, c, n, r):
+    a, u, n = V.frame_of(n)
+    for k in range(5):
+        t = 2 * math.pi * k / 5 + 0.3
+        d = a * math.cos(t) + u * math.sin(t)
+        V.heart("flower_petal", c + d * r * 0.72, n, r * 0.62, m["pink"], depth=0.3,
+                roll=t - math.pi / 2, group=HEAD, arm=arm)
+    V.heart("flower_core", c + n * r * 0.35, n, r * 0.34, m["white"], group=HEAD, arm=arm)
+
+
+# {
+#   "責務": {"hair_pins": "2本のヘアピンを作る"},
+#   "処理": ["髪の上の2点を少し膨らませて結ぶ"],
+#   "引数": {"arm": "アーマチュア", "m": "名前→マテリアルの辞書", "bvh": "髪の探索木", "head": "頭の骨の位置"},
+#   "戻り値": []
+# }
+def hair_pins(arm, m, bvh, head):
     for k, dz in enumerate((0.0, -0.017)):
-        a = on_hair(-0.064, 0.140 + dz, 0.007)
-        b = on_hair(-0.036, 0.150 + dz, 0.007)
+        a = on_hair(bvh, head, -0.064, 0.140 + dz, 0.007)
+        b = on_hair(bvh, head, -0.036, 0.150 + dz, 0.007)
         V.tube("hair_pin", [a, (a + b) / 2 + Vector((0, 0.004, 0)), b], 0.0036, m["pink" if k == 0 else "pink2"],
                group=HEAD, arm=arm)
 
 
+# {
+#   "責務": {"head_items": "頭の飾り一式を作る"},
+#   "処理": ["帯・ウサ耳・横のリボン・花2個・ヘアピンの順に作る"],
+#   "引数": {"arm": "アーマチュア", "head": "頭の骨の位置", "hairs": "髪のオブジェクト"},
+#   "戻り値": []
+# }
+def head_items(arm, head, hairs):
+    m = mats()
+    bvh = V.bvh_of(hairs[0])
+    center = Vector((0, head.y + 0.002, head.z + 0.085))
+    head_band(arm, m, bvh, center)
+    for s in (1, -1):
+        bunny_ear(arm, m, bvh, center, s)
+    side_bows(arm, m, bvh, head)
+    flower(arm, m, on_hair(bvh, head, 0.052, 0.170, 0.009), Vector((0.45, 1, 0.3)), 0.020)
+    flower(arm, m, on_hair(bvh, head, 0.072, 0.192, 0.008), Vector((0.6, 1, 0.5)), 0.012)
+    hair_pins(arm, m, bvh, head)
+
+
 # ---------------------------------------------------------------- ポーズとぬいぐるみ
-def pose(arm):
-    bpy.context.view_layer.update()
-    # 右手: ぬいぐるみを胸の下で支える
+# {
+#   "責務": {"pose_right_arm": "右腕をぬいぐるみを胸の下で支える形にする"},
+#   "処理": ["腕の IK・手の向き・指の曲げを設定する"],
+#   "引数": {"arm": "アーマチュア"},
+#   "戻り値": []
+# }
+def pose_right_arm(arm):
     V.ik(arm, "R", Vector((0.130, 0.200, 1.050)), Vector((0.8, -0.35, -0.7)), 0)
     V.aim_hand(arm, "R", (-0.85, 0.45, 0.15), (-0.15, -0.15, 0.95))
     V.curl_fingers(arm, "R", {"Index": (18, 26, 18), "Middle": (24, 32, 22), "Ring": (30, 38, 24), "Little": (34, 40, 26)})
-    # 左手: 体の横へ自然に下ろす
+
+
+# {
+#   "責務": {"pose_left_arm": "左腕を体の横へ自然に下ろす"},
+#   "処理": ["腕の IK・手の向き・指の曲げを設定する"],
+#   "引数": {"arm": "アーマチュア"},
+#   "戻り値": []
+# }
+def pose_left_arm(arm):
     V.ik(arm, "L", Vector((-0.270, 0.040, 0.880)), Vector((-0.6, -0.8, 0.1)), 0)
     V.aim_hand(arm, "L", (-0.30, 0.10, -0.95), (0.95, 0.15, -0.30))
     V.curl_fingers(arm, "L", {"Index": (8, 14, 10), "Middle": (14, 22, 14), "Ring": (20, 28, 18), "Little": (22, 28, 18)})
+
+
+# {
+#   "責務": {"pose": "立ち姿のポーズを付ける"},
+#   "処理": ["右腕・左腕を設定する", "首と頭を傾ける", "脚を少し開く"],
+#   "引数": {"arm": "アーマチュア"},
+#   "戻り値": []
+# }
+def pose(arm):
+    bpy.context.view_layer.update()
+    pose_right_arm(arm)
+    pose_left_arm(arm)
     V.rot_world(arm, "J_Bip_C_Neck", V.Q((0, 1, 0), -2))
     V.rot_world(arm, "J_Bip_C_Head", V.Q((0, 1, 0), -5))
     for side, s in (("R", 1), ("L", -1)):
         V.rot_world(arm, "J_Bip_%s_UpperLeg" % side, V.Q((0, 1, 0), s * 1.0))
 
 
+# {
+#   "責務": {"ellipsoid": "楕円体を作る"},
+#   "処理": ["ico 球を半径で伸ばして回転する"],
+#   "引数": {"name": "名前", "c": "中心", "r": "(x, y, z) の半径", "mat_": "マテリアル", "rot": "回転行列", "line": "輪郭線の太さ"},
+#   "戻り値": {"ob": "オブジェクト"}
+# }
 def ellipsoid(name, c, r, mat_, rot=None, line=0.001):
     bm = bmesh.new()
     bmesh.ops.create_icosphere(bm, subdivisions=4, radius=1.0)
@@ -697,31 +517,74 @@ def ellipsoid(name, c, r, mat_, rot=None, line=0.001):
     return V.mesh_obj(name, verts, faces, mat_, line=line)
 
 
-def plush(arm):
-    m = mats()
-    hand = V.pbhead(arm, "J_Bip_R_Middle1").lerp(V.pbhead(arm, "J_Bip_R_Hand"), 0.3)
-    o = hand + Vector((-0.012, 0.028, 0.050))          # 胴の中心
-    before = set(bpy.data.objects)
-    R = Matrix.Rotation(math.radians(9), 3, "Y")
-    at = lambda x, y, z: o + R @ Vector((x, y, z))
-    ellipsoid("plush_body", o, (0.043, 0.036, 0.047), m["plush"], R)
-    head = at(0, 0.006, 0.076)
-    ellipsoid("plush_head", head, (0.052, 0.045, 0.044), m["plush"], R)
-    for s in (1, -1):
-        ellipsoid("plush_leg", at(s * 0.028, 0.026, -0.034), (0.018, 0.028, 0.017), m["plush"], R)
-        ellipsoid("plush_arm", at(s * 0.040, 0.020, 0.008), (0.014, 0.018, 0.028), m["plush"],
-                  Matrix.Rotation(math.radians(s * 28), 3, "Y") @ R)
-        ellipsoid("plush_eye", at(s * 0.019, 0.048, 0.082), (0.0062, 0.004, 0.0078), m["eye"], R, line=0)
-        ellipsoid("plush_glint", at(s * 0.019 + 0.002, 0.0523, 0.085), (0.0022, 0.0012, 0.0022), m["white"], R, line=0)
-        ellipsoid("plush_cheek", at(s * 0.031, 0.042, 0.066), (0.0085, 0.003, 0.0055), m["pink2"], R, line=0)
-        tip = (s * 0.052, -0.008, 0.190) if s > 0 else (s * 0.085, 0.006, 0.150)
-        sp = [at(s * 0.020, 0, 0.108), at(s * 0.032, -0.004, 0.150), at(*tip)]
-        loft("plush_ear", sp, [(0, 0.020), (0.55, 0.031), (1.0, 0.012)], 0.0075, m["plush"], None)
-        loft("plush_earin", [p + Vector((0, 0.0076, 0)) for p in sp],
-             [(0, 0.006), (0.55, 0.016), (1.0, 0.004)], 0.0016, m["pink2"], None, line=0)
-    ellipsoid("plush_muzzle", at(0, 0.044, 0.064), (0.017, 0.010, 0.012), m["white"], R, line=0.0005)
-    ellipsoid("plush_nose", at(0, 0.0545, 0.069), (0.0052, 0.003, 0.0038), m["pink"], R, line=0)
-    V.bow("plush_bow", at(0, 0.043, 0.036), Vector((0, 1, 0)), 0.030, m["pink"], tail=1.0)
+# {
+#   "責務": {"plush_at": "ぬいぐるみの胴の座標を世界座標にする"},
+#   "処理": ["回転して胴の中心に足す"],
+#   "引数": {"o": "胴の中心", "R": "傾き", "x": "横", "y": "前", "z": "上"},
+#   "戻り値": {"p": "世界座標"}
+# }
+def plush_at(o, R, x, y, z):
+    return o + R @ Vector((x, y, z))
+
+
+# {
+#   "責務": {"plush_limbs": "ぬいぐるみの片側の脚と腕を作る"},
+#   "処理": ["脚と腕の楕円体を置く"],
+#   "引数": {"m": "名前→マテリアルの辞書", "o": "胴の中心", "R": "傾き", "s": "左右の符号"},
+#   "戻り値": []
+# }
+def plush_limbs(m, o, R, s):
+    ellipsoid("plush_leg", plush_at(o, R, s * 0.028, 0.026, -0.034), (0.018, 0.028, 0.017), m["plush"], R)
+    ellipsoid("plush_arm", plush_at(o, R, s * 0.040, 0.020, 0.008), (0.014, 0.018, 0.028), m["plush"],
+              Matrix.Rotation(math.radians(s * 28), 3, "Y") @ R)
+
+
+# {
+#   "責務": {"plush_eye": "ぬいぐるみの片側の目・光・頬を作る"},
+#   "処理": ["顔の前面に楕円体を置く"],
+#   "引数": {"m": "名前→マテリアルの辞書", "o": "胴の中心", "R": "傾き", "s": "左右の符号"},
+#   "戻り値": []
+# }
+def plush_eye(m, o, R, s):
+    ellipsoid("plush_eye", plush_at(o, R, s * 0.019, 0.048, 0.082), (0.0062, 0.004, 0.0078), m["eye"], R, line=0)
+    ellipsoid("plush_glint", plush_at(o, R, s * 0.019 + 0.002, 0.0523, 0.085), (0.0022, 0.0012, 0.0022),
+              m["white"], R, line=0)
+    ellipsoid("plush_cheek", plush_at(o, R, s * 0.031, 0.042, 0.066), (0.0085, 0.003, 0.0055), m["pink2"], R, line=0)
+
+
+# {
+#   "責務": {"plush_ear": "ぬいぐるみの片耳を作る (右は立て、左は倒し気味)"},
+#   "処理": ["中心線を作る", "外側と内側を作る"],
+#   "引数": {"m": "名前→マテリアルの辞書", "o": "胴の中心", "R": "傾き", "s": "左右の符号"},
+#   "戻り値": []
+# }
+def plush_ear(m, o, R, s):
+    tip = (s * 0.052, -0.008, 0.190) if s > 0 else (s * 0.085, 0.006, 0.150)
+    sp = [plush_at(o, R, s * 0.020, 0, 0.108), plush_at(o, R, s * 0.032, -0.004, 0.150), plush_at(o, R, *tip)]
+    loft("plush_ear", sp, [(0, 0.020), (0.55, 0.031), (1.0, 0.012)], 0.0075, m["plush"], None)
+    loft("plush_earin", [p + Vector((0, 0.0076, 0)) for p in sp],
+         [(0, 0.006), (0.55, 0.016), (1.0, 0.004)], 0.0016, m["pink2"], None, line=0)
+
+
+# {
+#   "責務": {"plush_muzzle": "ぬいぐるみの鼻先と首のリボンを作る"},
+#   "処理": ["口元・鼻・蝶結びを置く"],
+#   "引数": {"m": "名前→マテリアルの辞書", "o": "胴の中心", "R": "傾き"},
+#   "戻り値": []
+# }
+def plush_muzzle(m, o, R):
+    ellipsoid("plush_muzzle", plush_at(o, R, 0, 0.044, 0.064), (0.017, 0.010, 0.012), m["white"], R, line=0.0005)
+    ellipsoid("plush_nose", plush_at(o, R, 0, 0.0545, 0.069), (0.0052, 0.003, 0.0038), m["pink"], R, line=0)
+    V.bow("plush_bow", plush_at(o, R, 0, 0.043, 0.036), Vector((0, 1, 0)), 0.030, m["pink"], tail=1.0)
+
+
+# {
+#   "責務": {"attach_to_hand": "ぬいぐるみの部品を右手の骨に付ける"},
+#   "処理": ["専用コレクションへ移す", "位置を保ったまま骨の子にする"],
+#   "引数": {"arm": "アーマチュア", "before": "作る前のオブジェクト集合"},
+#   "戻り値": []
+# }
+def attach_to_hand(arm, before):
     coll = bpy.data.collections.new("plush")
     bpy.context.scene.collection.children.link(coll)
     bpy.context.view_layer.update()
@@ -735,9 +598,37 @@ def plush(arm):
         ob.matrix_world = mw
 
 
+# {
+#   "責務": {"plush": "右手に抱えるぬいぐるみを作る"},
+#   "処理": ["胴の位置を手から決める", "胴・頭・手足・顔・耳・鼻先を作る", "手の骨に付ける"],
+#   "引数": {"arm": "アーマチュア"},
+#   "戻り値": []
+# }
+def plush(arm):
+    m = mats()
+    hand = V.pbhead(arm, "J_Bip_R_Middle1").lerp(V.pbhead(arm, "J_Bip_R_Hand"), 0.3)
+    o = hand + Vector((-0.012, 0.028, 0.050))          # 胴の中心
+    before = set(bpy.data.objects)
+    R = Matrix.Rotation(math.radians(9), 3, "Y")
+    ellipsoid("plush_body", o, (0.043, 0.036, 0.047), m["plush"], R)
+    head = plush_at(o, R, 0, 0.006, 0.076)
+    ellipsoid("plush_head", head, (0.052, 0.045, 0.044), m["plush"], R)
+    for s in (1, -1):
+        plush_limbs(m, o, R, s)
+        plush_eye(m, o, R, s)
+        plush_ear(m, o, R, s)
+    plush_muzzle(m, o, R)
+    attach_to_hand(arm, before)
+
+
 # ---------------------------------------------------------------- 撮影
-def render(arm):
-    os.makedirs(OUT, exist_ok=True)
+# {
+#   "責務": {"setup_camera": "レンダー設定とカメラを用意する"},
+#   "処理": ["Cycles と透明背景を設定する", "正投影カメラを作る"],
+#   "引数": {},
+#   "戻り値": {"co": "カメラのオブジェクト", "cam": "カメラ"}
+# }
+def setup_camera():
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
     sc.cycles.samples = 8 if QUICK else 32
@@ -753,12 +644,34 @@ def render(arm):
     co = bpy.data.objects.new("cam", cam)
     sc.collection.objects.link(co)
     sc.camera = co
-    head = V.pbhead(arm, HEAD)
+    return co, cam
+
+
+# {
+#   "責務": {"view_table": "撮影する視点の表を作る"},
+#   "処理": ["頭の高さに合わせて顔と耳の注視点を決める"],
+#   "引数": {"head": "頭の骨の位置"},
+#   "戻り値": {"views": "名前→(角度, 写す大きさ, 注視点, 解像度)"}
+# }
+def view_table(head):
     full = (2.08, (0, 0, 0.955), (900, 1500))
-    views = {"front": (0,) + full, "angle": (35,) + full, "back": (180,) + full,
-             "face": (0, 0.64, (0, 0, head.z + 0.095), (1200, 1200)),
-             "chest": (20, 0.62, (0, 0, 1.17), (1000, 1000)), "hip": (140, 0.7, (0, 0, 0.95), (900, 900)),
-             "feet": (25, 0.5, (0, 0, 0.17), (900, 900)), "ear": (65, 0.2, (0.05, 0, head.z + 0.06), (700, 700))}
+    return {"front": (0,) + full, "angle": (35,) + full, "back": (180,) + full,
+            "face": (0, 0.64, (0, 0, head.z + 0.095), (1200, 1200)),
+            "chest": (20, 0.62, (0, 0, 1.17), (1000, 1000)), "hip": (140, 0.7, (0, 0, 0.95), (900, 900)),
+            "feet": (25, 0.5, (0, 0, 0.17), (900, 900)), "ear": (65, 0.2, (0.05, 0, head.z + 0.06), (700, 700))}
+
+
+# {
+#   "責務": {"render": "指定視点の画像を撮影する"},
+#   "処理": ["視点を選ぶ", "カメラを回して撮り背景を付ける", "主要4視点がそろえば比較画像を作る"],
+#   "引数": {"arm": "アーマチュア"},
+#   "戻り値": []
+# }
+def render(arm):
+    os.makedirs(OUT, exist_ok=True)
+    sc = bpy.context.scene
+    co, cam = setup_camera()
+    views = view_table(V.pbhead(arm, HEAD))
     only = [a.split("=")[1].split(",") for a in ARGS if a.startswith("--views=")]
     only = only[0] if only else ["front", "angle", "back", "face"]
     scale = 0.6 if QUICK else 1.0
@@ -777,8 +690,13 @@ def render(arm):
         compare()
 
 
+# {
+#   "責務": {"compare": "正面・斜め・後ろ・顔を横に並べた比較画像を作る"},
+#   "処理": ["4枚を読み込む", "高さをそろえて連結し保存する"],
+#   "引数": {},
+#   "戻り値": []
+# }
 def compare():
-    """正面・斜め・後ろ・顔を横に並べる。"""
     ims = []
     for n in ("front", "angle", "back", "face"):
         im = bpy.data.images.load(os.path.join(OUT, n + ".png"))
@@ -795,10 +713,14 @@ def compare():
     bpy.data.images.remove(out)
 
 
+# {
+#   "責務": {"build": "キャラ全体を組み立てる"},
+#   "処理": ["素体を用意する", "templates の衣装を呼んで着せる", "髪・頭の飾り・ポーズ・ぬいぐるみを足す"],
+#   "引数": {},
+#   "戻り値": {"arm": "アーマチュア"}
+# }
 def build():
     arm, body, face, head = load()
-    outfits.OUTFITS["chara_blue"] = "黒ワンピースとエプロン"
-    outfits._BUILDERS["chara_blue"] = build_dress
     ctx = outfits.Ctx(V, arm, body, head)
     outfits.build_outfit("chara_blue", ctx)
     outfits.follow_underwear(ctx)
