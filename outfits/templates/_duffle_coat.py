@@ -2,6 +2,7 @@
 # ファイル名が _ で始まるので一覧には出ない。
 import math
 
+import bmesh
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
@@ -38,7 +39,7 @@ def _folds(f, p, th):
     d += 0.0050 * low * max(0.0, math.sin(th * 8 + 1.3))
     # 上前: x が -0.016 より右側を一段持ち上げる
     if front > 0 and z < f.z(1.36):
-        d += 0.0034 * T.smooth01((p.x + 0.0185) / 0.004) * (1 - T.smooth01((p.x - 0.030) / 0.055))
+        d += 0.0016 * T.smooth01((p.x + 0.0100) / 0.004) * (1 - T.smooth01((p.x - 0.030) / 0.055))
     return d
 
 
@@ -68,7 +69,7 @@ def _lower_rows(f):
     z0, z1, count = f.z(HEM_Z), f.z(1.29), 30
     zs = [z0 + (z1 - z0) * j / (count - 1) for j in range(count)]
     trees = [f.torso, f.legs[1], f.legs[-1]]
-    R = [[r + 0.0085 for r in f.section(trees if z < f.z(1.07) else [f.torso], z, f.cy)] for z in zs]
+    R = [[r + 0.0070 for r in f.section(trees if z < f.z(1.07) else [f.torso], z, f.cy)] for z in zs]
     for j in range(count - 2, -1, -1):
         drop = 0.10 * (zs[j + 1] - zs[j])
         R[j] = [max(a, b - drop) for a, b in zip(R[j], R[j + 1])]
@@ -171,8 +172,30 @@ def _cover_skin(f, ob):
 
 
 # {
+#   "責務": {"_open_hem": "前合わせの下を本当に切り離して、左右の身頃が分かれる裾にする"},
+#   "処理": ["前合わせの列の縦の辺を切る", "裾へ向かって左右へ開く"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "ob": "身頃"},
+#   "戻り値": []
+# }
+def _open_hem(f, ob):
+    top = f.z(0.945)
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    low = [v for v in bm.verts if v.co.z < top and v.co.y > f.cy]
+    x0 = min(low, key=lambda v: abs(v.co.x + 0.008)).co.x
+    seam = [e for e in bm.edges if all(v.co.z < top and v.co.y > f.cy and abs(v.co.x - x0) < 0.0025 for v in e.verts)]
+    bmesh.ops.split_edges(bm, edges=seam)
+    for v in bm.verts:
+        if v.co.z < top and v.co.y > f.cy and abs(v.co.x - x0) < 0.0025 and v.link_faces:
+            side = 1 if sum(p.calc_center_median().x for p in v.link_faces) / len(v.link_faces) > v.co.x else -1
+            v.co.x += side * 0.0050 * ((top - v.co.z) / (top - f.z(HEM_Z))) ** 1.5
+    bm.to_mesh(ob.data)
+    bm.free()
+
+
+# {
 #   "責務": {"body": "裾から襟ぐりまで継ぎ目のないコートの身頃を作る"},
-#   "処理": ["胴の輪と肩の輪を作る", "細かくしてしわを付ける", "裾の折り返しと上前の縁を付ける"],
+#   "処理": ["胴の輪と肩の輪を作る", "細かくしてしわを付ける", "裾の縫い目と前の裾の開きと襟ぐりの縁を付ける"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
 #   "戻り値": {"ob": "身頃"}
 # }
@@ -186,11 +209,10 @@ def body(f):
     T.clear_under(f, [ob])
     _cover_skin(f, ob)
     T.bridge_chest([ob], f.z(1.19), f.z(1.32), f.cy)
-    out = [Vector((p.x, p.y - f.cy, 0)).normalized() for p in rows[0]]
-    hem = [[p + o * g + Vector((0, 0, dz)) for p, o in zip(rows[0], out)]
-           for g, dz in ((-0.004, 0.004), (0.0004, -0.002), (0.0022, 0.003), (0.0014, 0.020), (0.0, 0.0215))]
-    f.grid("coat_hem", hem, f.mat(COAT), w, 0.0005, part="body", hang=True)
-    f.tube("coat_neckedge", rows[-1], 0.0038, f.mat(SHADE), "torso", closed=True, part="collar")
+    f.tube("coat_hemstitch", [p + Vector((p.x, p.y - f.cy, 0)).normalized() * 0.0004 for p in rows[4]],
+           0.0008, f.mat(STITCH), w, closed=True, part="body", line=0, hang=True)
+    _open_hem(f, ob)
+    f.tube("coat_neckedge", rows[-1], 0.0022, f.mat(SHADE), "torso", closed=True, part="collar")
     return ob
 
 
@@ -244,11 +266,11 @@ def _leather(f, on, s, z):
         t = k / 6                              # 0 が内側の広い辺、1 が尖った先
         half = 0.0135 * (1 - t) + 0.0012
         x = s * (0.036 + 0.027 * t)
-        rows.append([on(x, z + half * v, 0.0028 + (0.0012 if abs(v) < 0.9 else 0)) for v in (-1, -0.6, 0, 0.6, 1)])
+        rows.append([on(x, z + half * v, 0.0008 + (0.0004 if abs(v) < 0.9 else 0)) for v in (-1, -0.6, 0, 0.6, 1)])
     f.grid("toggle_patch", rows, f.mat(LEATHER), on.w, 0.0006, loop=False, part="strap", hang=True)
     edge = [r[0] for r in rows] + [r[-1] for r in rows[::-1]]
-    f.tube("toggle_patchedge", edge, 0.0016, f.mat(CORD), on.w, closed=True, part="strap", line=0.0003, hang=True)
-    p = on(s * 0.043, z, 0.0052)
+    f.tube("toggle_patchedge", edge, 0.0009, f.mat(CORD), on.w, closed=True, part="strap", line=0.0003, hang=True)
+    p = on(s * 0.043, z, 0.0020)
     f.button("toggle_rivet", p, Vector((0, 1, 0)), 0.0030, f.mat(HORN, gloss=0.6), on.w, part="strap", hang=True)
 
 
@@ -263,8 +285,8 @@ def _cord(f, on, s, z):
     for k in range(20):
         a = 2 * math.pi * k / 20
         x = s * (0.019 + 0.020 * math.cos(a))
-        loop.append(on(x, z + 0.0068 * math.sin(a), 0.0048 + 0.002 * (1 - abs(x) / 0.04)))
-    f.tube("toggle_cord", loop, 0.0021, f.mat(CORD), on.w, closed=True, part="strap", line=0.0004, hang=True)
+        loop.append(on(x, z + 0.0068 * math.sin(a), 0.0026 + 0.0015 * (1 - abs(x) / 0.04)))
+    f.tube("toggle_cord", loop, 0.0016, f.mat(CORD), on.w, closed=True, part="strap", line=0.0004, hang=True)
 
 
 # {
@@ -278,7 +300,7 @@ def _horn(f, on, z):
     for k in range(13):
         t = k / 12 * 2 - 1
         r = 0.0064 * (1 - 0.72 * t * t) * (1 + 0.10 * math.cos(t * 9))
-        c = on(t * 0.0045, z + t * 0.019, 0.0098 - 0.002 * t * t)
+        c = on(t * 0.0045, z + t * 0.019, 0.0082 - 0.002 * t * t)
         rows.append([c + Vector((math.cos(a) * r, math.sin(a) * r, 0)) for a in (2 * math.pi * i / 10 for i in range(10))])
     for end, r in ((0, rows[0]), (-1, rows[-1])):
         mid = sum(r, Vector()) / len(r)
@@ -313,7 +335,7 @@ def pockets(f, on):
             t = k / 9
             x, z = s * (0.082 - 0.016 * t), 0.985 - 0.072 * t + 0.01
             rows.append([on(x + s * dx, z - dx * 0.22 * s * s, g) for dx, g in
-                         ((-0.0085, 0.0008), (-0.0065, 0.0036), (0.0, 0.0044), (0.0065, 0.0036), (0.0085, 0.0008))])
+                         ((-0.0085, 0.0006), (-0.0065, 0.0014), (0.0, 0.0017), (0.0065, 0.0014), (0.0085, 0.0006))])
         f.grid("coat_welt", rows, f.mat(COAT), on.w, 0.0006, loop=False, part="body", hang=True)
         edge = [r[1] for r in rows] + [r[-2] for r in rows[::-1]]
         f.tube("coat_weltedge", edge, 0.0011, f.mat(STITCH), on.w, closed=True, part="body", line=0, hang=True)
@@ -326,9 +348,25 @@ def pockets(f, on):
 #   "戻り値": []
 # }
 def placket(f, on):
-    for x, r in ((-0.0165, 0.0014), (-0.0100, 0.0007)):
-        pts = [on(x, HEM_Z + 0.004 + (1.33 - HEM_Z) * k / 120, 0.0017) for k in range(121)]
+    for x, r in ((-0.0080, 0.0011), (-0.0015, 0.0006)):
+        pts = [on(x, 0.995 + 0.335 * k / 120, 0.0008) for k in range(121)]
         f.tube("coat_placket", pts, r, f.mat(STITCH), on.w, part="body", line=0, hang=True)
+
+
+# {
+#   "責務": {"back_seam": "背中の中心に左右の身頃を縫い合わせる線を通す"},
+#   "処理": ["後ろから面を探して裾まで線を通す"],
+#   "引数": {"f": "体型情報 Fit", "on": "身頃の Front"},
+#   "戻り値": []
+# }
+def back_seam(f, on):
+    pts = []
+    for k in range(61):
+        z = f.z(HEM_Z + 0.004 + (1.33 - HEM_Z) * k / 60)
+        h = on.tree.ray_cast(Vector((0, -0.7, z)), Vector((0, 1, 0)))[0]
+        if h is not None:
+            pts.append(h + Vector((0, -0.0006, 0)))
+    f.tube("coat_backseam", pts, 0.0008, f.mat(STITCH), on.w, part="body", line=0, hang=True)
 
 
 # {
@@ -362,7 +400,7 @@ def shoulder_flaps(f, put):
                 u = i / 10
                 x = s * (0.044 + 0.070 * u)
                 low = 1.272 - 0.030 * u + 0.018 * max(0.0, u - 0.8) / 0.2
-                gap = 0.0046 if 0 < i < 10 and 0 < j < 32 else 0.0012
+                gap = 0.0011 if 0 < i < 10 and 0 < j < 32 else 0.0005
                 row.append(put(_flap_path(f, x, v, low), gap))
             rows.append(row)
         f.grid("coat_flap", rows, f.mat(COAT), "torso", 0.0009, loop=False, part="collar")
@@ -380,6 +418,9 @@ def _hood_point(f, tree, u, t):
     a = math.pi + u * 1.75
     top = Vector((math.sin(a) * 0.058, f.neck_y + math.cos(a) * 0.052, f.z(1.405)))
     end = Vector((u * 0.100, top.y, f.z(1.405) - 0.200 * (1 - abs(u) ** 2.4) - 0.018))
+    # 上の縁は身頃の襟ぐりに縫い付ける
+    loc, nor = tree.find_nearest(top)[:2]
+    top = loc + Vector((math.sin(a), math.cos(a), 0.4)).normalized() * 0.0008
     p = top.lerp(end, t)
     p.x = top.x + (end.x - top.x) * t + u * 0.034 * math.sin(math.pi * t)
     puff = math.sin(math.pi * min(t * 0.92 + 0.04, 1.0)) ** 0.6 * (1 - u * u)
@@ -409,36 +450,14 @@ def hood(f, on):
 
 
 # {
-#   "責務": {"sleeves": "しわを形で付けた両袖と袖口の縁を作る"},
-#   "処理": ["単色の布で袖を作る", "袖口を内へ折り返す"],
+#   "責務": {"sleeves": "しわを形で付けた両袖を作る"},
+#   "処理": ["単色の布で袖を作る"],
 #   "引数": {"f": "体型情報 Fit"},
 #   "戻り値": []
 # }
 def sleeves(f):
     for s in (1, -1):
         T._sleeve(f, s, 1.0, 0.0055, 0.015, 0.0, "coat", f.mat(COAT), None, COAT, False, None, None)
-        side = "R" if s > 0 else "L"
-        ob = next(o for o in f.coll.objects if "coat_sleeve" in o.name and o.get("part") == "sleeve_" + side)
-        co = [v.co.copy() for v in ob.data.vertices]
-        end = co[-48:]
-        c = sum(end, Vector()) / len(end)
-        lip = [[p + (p - c).normalized() * g + Vector((s * dx, 0, 0)) for p in end]
-               for g, dx in ((0.0, -0.004), (0.0016, 0.0), (0.0, 0.0018), (-0.0035, -0.004))]
-        f.grid("coat_cufflip", lip, f.mat(SHADE), "arm", 0.0004, part="cuff_" + side)
-        _gusset(f, s, co[:48])
-
-
-# {
-#   "責務": {"_gusset": "脇の下の身頃と袖のすき間を布でふさぐ"},
-#   "処理": ["袖の付け根の下半分を胴の内側へ伸ばす"],
-#   "引数": {"f": "体型情報 Fit", "s": "左右の向き", "ring": "袖の付け根の輪"},
-#   "戻り値": []
-# }
-def _gusset(f, s, ring):
-    c = sum(ring, Vector()) / len(ring)
-    low = [ring[i % 48] for i in range(22, 51)]              # 角度 165〜375 度 (下側)
-    rows = [[c + (p - c) * k + Vector((-s * dx, 0, 0)) for p in low] for dx, k in ((0.034, 0.80), (0.018, 0.93), (-0.004, 0.99))]
-    f.grid("coat_gusset", rows, f.mat(COAT), "torso", 0.0005, loop=False, part="other")
 
 
 # {
@@ -480,17 +499,17 @@ def cuff_straps(f):
         x = f.x(0.470)
         at = _arm_ring(f, side, x)
         band = [[at(x + dx, 2 * math.pi * i / 40, g) for i in range(40)]
-                for dx, g in ((-0.010, 0.0006), (-0.008, 0.0028), (0.008, 0.0028), (0.010, 0.0006))]
+                for dx, g in ((-0.010, 0.0004), (-0.008, 0.0010), (0.008, 0.0010), (0.010, 0.0004))]
         f.grid("coat_strap", band, f.mat(COAT), "arm", 0.0006, part="cuff_" + side)
         rows = []
         for k in range(9):
             t = k / 8
             a = -1.0 + 1.55 * t
             half = 0.012 if t < 0.75 else 0.012 * (1 - (t - 0.75) / 0.25) + 0.001
-            rows.append([at(x + half * v, a, 0.0058 if abs(v) < 0.9 else 0.0040) for v in (-1, -0.7, 0, 0.7, 1)])
+            rows.append([at(x + half * v, a, 0.0022 if abs(v) < 0.9 else 0.0014) for v in (-1, -0.7, 0, 0.7, 1)])
         f.grid("coat_tab", rows, f.mat(COAT), "arm", 0.0008, loop=False, part="cuff_" + side)
         edge = [r[1] for r in rows] + [r[-2] for r in rows[::-1]]
         f.tube("coat_tabstitch", edge, 0.0007, f.mat(STITCH), "arm", closed=True, part="cuff_" + side, line=0)
         a = 0.22
-        p = at(x, a, 0.0072)
+        p = at(x, a, 0.0030)
         f.button("coat_tabbtn", p, Vector((0, math.sin(a), math.cos(a))), 0.0062, f.mat(SHADE, gloss=0.5), "arm")

@@ -22,6 +22,7 @@ def coat(f):
     on = D.Front(f, body)
     D.sleeves(f)
     D.placket(f, on)
+    D.back_seam(f, on)
     D.toggles(f, on)
     D.pockets(f, on)
     D.shoulder_flaps(f, C.drape(f, C.pick(f, "body", "sleeve_R", "sleeve_L")))

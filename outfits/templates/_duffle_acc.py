@@ -2,6 +2,8 @@
 # ファイル名が _ で始まるので一覧には出ない。
 import math
 
+import bmesh
+import bpy
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
@@ -9,6 +11,8 @@ import outfit_templates as T
 
 RED, RED_D = (184, 58, 40), (150, 40, 32)
 NAVY, GREEN = (52, 64, 98), (112, 180, 76)
+LOW_WRAP = (0.070, 0.063, 1.392, 0.036, 0.025)  # 下の巻き (_wrap_path の指定)
+SHORTS_HEM = 0.755                              # 裾の高さ (基準の体の m)
 TAN, STRIPE, PINK, FLUFF = (218, 176, 112), (104, 72, 52), (232, 156, 160), (250, 244, 232)
 
 
@@ -82,30 +86,32 @@ def _wrap(f, tree, name, spec, twist):
 
 # {
 #   "責務": {"_tail_rows": "胸の前へ垂れるマフラーの端の断面の輪を作る"},
-#   "処理": ["服の面に沿って下げる", "縦の折れと横のたわみを付ける", "表と裏を一周の輪にする"],
+#   "処理": ["根元を下の巻きにつなぐ", "服の面に沿って下げる", "1 枚の面に縦の折れを付ける"],
 #   "引数": {"f": "体型情報 Fit", "tree": "身頃の当たり判定"},
-#   "戻り値": {"rows": "上から下への輪", "lows": "下端の表の点"}
+#   "戻り値": {"rows": "上から下への列", "lows": "下端の点"}
 # }
 def _tail_rows(f, tree):
+    path = _wrap_path(f, tree, LOW_WRAP, 96)
+    knot = min(path[:24] + path[72:], key=lambda p: abs(p.x + 0.050))     # 下の巻きの前左
     rows, last = [], None
     for k in range(33):
         t = k / 32
         z = f.z(1.392 - 0.290 * t)
         cx, half = -0.048 - 0.050 * T.smooth01(t / 0.5), 0.022 + 0.011 * t
-        face, back = [], []
+        tie = 1 - T.smooth01(t / 0.22)
+        row = []
         for i in range(17):
             v = i / 8 - 1
             x = cx + half * v
             h = tree.ray_cast(Vector((x, 0.7, z)), Vector((0, -1, 0)))[0]
             y = h.y if h else (last[i] if last else 0.06)
-            fold = 0.0062 * math.sin(v * 4.6 + t * 3.0) * (0.55 + 0.45 * t) + 0.0028 * math.sin(t * 19 + v * 2.2)
-            y += 0.0150 + fold + 0.022 * math.exp(-(t / 0.16) ** 2)
-            thick = 0.0040 * (1 - v ** 6) + 0.0008
-            face.append(Vector((x, y + thick, z)))
-            back.append(Vector((x, y - thick, z)))
-        last = [p.y - 0.0150 for p in face]
-        rows.append(face + back[::-1])
-    return rows, rows[-1][:17]
+            fold = 0.0050 * math.sin(v * 4.6 + t * 3.0) * (0.3 + 0.7 * t) + 0.0022 * math.sin(t * 19 + v * 2.2) * t
+            p = Vector((x, y + 0.0085 + fold, z))
+            # 根元は巻きの中へ差し込み、そこから服の面へ下ろす
+            row.append(p.lerp(Vector((knot.x + half * v * 0.8, knot.y + 0.008, knot.z)), tie))
+        last = [p.y - 0.0085 for p in row]
+        rows.append(row)
+    return rows, rows[-1]
 
 
 # {
@@ -117,8 +123,8 @@ def _tail_rows(f, tree):
 def _fringe(f, lows):
     for i in range(14):
         a = lows[1].lerp(lows[-2], i / 13)
-        j = int(i / 13 * 14) + 1
-        a.y = lows[j].y - 0.003
+        j = min(int(i / 13 * 14) + 1, len(lows) - 1)
+        a.y = lows[j].y
         length = 0.036 + 0.006 * math.sin(i * 2.7)
         sway = 0.0035 * math.sin(i * 1.9)
         pts = [a + Vector((0, 0, 0.003)), a + Vector((sway * 0.4, 0.001, -length * 0.5)), a + Vector((sway, 0, -length))]
@@ -132,80 +138,160 @@ def _fringe(f, lows):
 #   "戻り値": []
 # }
 def muffler(f, tree):
-    _wrap(f, tree, "muffler_low", (0.070, 0.063, 1.392, 0.036, 0.025), 0.4)
+    _wrap(f, tree, "muffler_low", LOW_WRAP, 0.4)
     _wrap(f, tree, "muffler_high", (0.053, 0.048, 1.427, 0.020, 0.022), 2.6)
     rows, lows = _tail_rows(f, tree)
-    f.grid("muffler_tail", rows, f.mat(RED), "torso", 0.0009, part="other")
+    f.grid("muffler_tail", rows, f.mat(RED), "torso", 0.0004, loop=False, part="other")
     _fringe(f, lows)
 
 
 # {
-#   "責務": {"_shorts_hip": "ショートパンツの腰から股までを作る"},
-#   "処理": ["体の断面を積む", "股をふさぐ"],
+#   "責務": {"_plain_pants": "共通のズボンを短丈で作り、デニム向けの飾りと塗りを外す"},
+#   "処理": ["T.pants を短丈で呼ぶ", "ベルト・前あき・ポケットを消す", "無地の紺にする"],
 #   "引数": {"f": "体型情報 Fit"},
-#   "戻り値": []
+#   "戻り値": {"parts": "腰と左右の脚のオブジェクト"}
 # }
-def _shorts_hip(f):
-    cy = f.cy - 0.004
-    top, crotch = f.z(0.955), f.z(0.845)     # 上はコートに隠れるので低く止める
-    rows, prev = [], None
-    for j in range(15):
-        z = top - (top - crotch) * j / 14
-        r = [x + 0.0034 for x in f.section([f.torso, f.legs[1], f.legs[-1]], z, cy, default=0.05)]
-        r = [max(a, b - 0.004) for a, b in zip(r, prev)] if prev else r
-        prev = r
-        rows.append([f.around(z, cy, 2 * math.pi * i / T.N, r[i]) for i in range(T.N)])
-    rows.append([Vector((p.x * 0.75, cy + (p.y - cy) * 0.55, crotch - 0.022)) for p in rows[-1]])
-    w = lambda p: f.skirt_weights(p, 0.99, 0.15)
-    f.grid("shorts_hip", rows, f.mat(NAVY), w, part="hip", hang=True)
+def _plain_pants(f):
+    before = set(f.coll.objects)
+    T.pants(f, color=NAVY, ankle_z=SHORTS_HEM, waist_z=0.955, loose=0.004, name="shorts")
+    parts = {}
+    for o in [o for o in f.coll.objects if o not in before]:
+        if o["part"] in ("hip", "leg_R", "leg_L") and len(o.data.polygons) > 100 and "line" not in o.name:
+            o.data.materials[0] = f.mat(NAVY)
+            parts[o["part"]] = o
+        else:
+            bpy.data.objects.remove(o)
+    return parts
 
 
 # {
-#   "責務": {"_shorts_leg": "ショートパンツの片脚と緑の縁取りを作る"},
-#   "処理": ["脚の断面からゆとりのある筒を作る", "股から外へ寄るしわを付ける", "裾と脇の切れ込みに縁を通す"],
-#   "引数": {"f": "体型情報 Fit", "s": "左右の向き"},
-#   "戻り値": []
+#   "責務": {"_leg_axis": "脚の骨から指定の高さの軸の点を求める"},
+#   "処理": ["股・ひざ・足首の骨を高さで補間する"],
+#   "引数": {"f": "体型情報 Fit", "s": "左右の向き", "z": "高さ (この体の m)"},
+#   "戻り値": {"point": "軸の点"}
 # }
-def _shorts_leg(f, s):
-    n, k = 64, 24
+def _leg_axis(f, s, z):
     side = "R" if s > 0 else "L"
-    hi, lo = f.z(0.93), f.z(0.792)
-    legrows = T._leg_sections(f, k, hi, lo, f.zs[2], f.zs[1], s, n)
-    out = T._leg_surface(f, legrows, k, n, 0.0, s)
-    for j, row in enumerate(out):
-        c = legrows[j][0]
-        for i, p in enumerate(row):
-            a = 2 * math.pi * i / n
-            front, inner = max(0.0, math.cos(a)), max(0.0, -s * math.sin(a))
-            g = -0.0030 + 0.0040 * T.smooth01((f.z(0.86) - c.z) / 0.06)
-            g += 0.0032 * front * max(0.0, math.sin((c.z - inner * 0.03 + 0.012 * math.sin(a)) * 240)) * math.exp(-((c.z - f.z(0.84)) / 0.03) ** 2)
-            row[i] = p + Vector((p.x - c.x, p.y - c.y, 0)).normalized() * g
-    zc = f.z(0.86)
-    w = lambda p: f.skirt_weights(p, 0.99, 0.15) if p.z > zc else f.weights_at(p, side)
-    f.grid("shorts_leg", out, f.mat(NAVY), w, part="leg_" + side, hang=True)
-    f.tube("shorts_piping", out[-1], 0.0029, f.mat(GREEN), w, closed=True, part="trim", line=0.0004, hang=True)
-    q = n // 4 if s > 0 else 3 * n // 4                       # 真横の列
-    vent = []
-    for m in range(9):
-        t = m / 8
-        i = (q - s * round(5 * (1 - t) ** 2)) % n              # 裾で前へ曲がって裾の縁につながる
-        j = k - 1 - round(t * 8)
-        c = legrows[j][0]
-        p = out[j][i]
-        vent.append(p + Vector((p.x - c.x, p.y - c.y, 0)).normalized() * 0.0018)
-    f.tube("shorts_vent", vent, 0.0024, f.mat(GREEN), w, part="trim", line=0.0003, hang=True)
+    a, b, c = (f.arm.data.bones["J_Bip_%s_%s" % (side, n)].head_local for n in ("UpperLeg", "LowerLeg", "Foot"))
+    hi, lo = (a, b) if z > b.z else (b, c)
+    p = lo.lerp(hi, min(max((z - lo.z) / (hi.z - lo.z), 0.0), 1.0))
+    return Vector((p.x, p.y, z))
 
 
 # {
-#   "責務": {"shorts": "緑の縁取りが入った紺のショートパンツを作る"},
-#   "処理": ["腰", "左右の脚"],
+#   "責務": {"_split_leg": "片脚の筒を股で左右に分け、裾を股と脇で上げた形にする"},
+#   "処理": ["反対の脚への重なりを戻す", "内またと脇の裾を持ち上げる"],
+#   "引数": {"f": "体型情報 Fit", "ob": "脚のオブジェクト", "s": "左右の向き"},
+#   "戻り値": []
+# }
+def _split_leg(f, ob, s):
+    top, low = f.z(0.882), f.z(SHORTS_HEM)
+    for v in ob.data.vertices:
+        p = v.co
+        if p.z >= top:
+            continue
+        d = p - _leg_axis(f, s, p.z)
+        side = s * d.x / max(math.hypot(d.x, d.y), 1e-6)
+        # 股より下は中央に細いすき間を残し、脚ごとの筒にする
+        k = T.smooth01((top - p.z) / (top - f.z(0.855)))
+        inner = -0.0012 + 0.0038 * T.smooth01((f.z(0.830) - p.z) / 0.03)    # 股の近くは左右が合わさる
+        p.x = s * (s * p.x + (max(s * p.x, inner) - s * p.x) * k)
+        hem = low + (f.z(0.838) - low) * max(0.0, -side) ** 5 + (f.z(0.772) - low) * max(0.0, side) ** 8
+        p.z = top - (top - p.z) * (top - hem) / (top - low)
+    ob.data.update()
+
+
+# {
+#   "責務": {"_pull_in": "腰と脚が重なる高さで布を内へ寄せ、面の交差と上着からの突き抜けを防ぐ"},
+#   "処理": ["指定の高さの範囲で脚の軸へ向けて寄せる"],
+#   "引数": {"f": "体型情報 Fit", "ob": "対象オブジェクト", "amount": "寄せる量 (m)", "weight": "高さから 0〜1 を返す関数"},
+#   "戻り値": []
+# }
+def _pull_in(f, ob, amount, weight):
+    for v in ob.data.vertices:
+        k = weight(v.co.z)
+        if k > 0:
+            d = v.co - _leg_axis(f, 1 if v.co.x > 0 else -1, v.co.z)
+            v.co -= Vector((d.x, d.y, 0)).normalized() * (amount * k)
+    ob.data.update()
+
+
+# {
+#   "責務": {"_tidy_leg": "脚の筒の細かい凹凸をならし、腰に隠れて重なる上の面を消す"},
+#   "処理": ["裾以外の頂点をならす", "股より上に隠れる面を削除する"],
+#   "引数": {"f": "体型情報 Fit", "ob": "脚のオブジェクト"},
+#   "戻り値": []
+# }
+def _tidy_leg(f, ob):
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    inner = [v for v in bm.verts if not v.is_boundary]
+    for _ in range(10):
+        bmesh.ops.smooth_vert(bm, verts=inner, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    hidden = [p for p in bm.faces if min(v.co.z for v in p.verts) > f.z(0.896)]
+    bmesh.ops.delete(bm, geom=hidden, context="FACES")
+    bm.to_mesh(ob.data)
+    bm.free()
+
+
+# {
+#   "責務": {"_hem_loop": "脚の筒の下の開口を一周の点列にする"},
+#   "処理": ["境目の辺を集める", "低い方の輪を順にたどる"],
+#   "引数": {"ob": "脚のオブジェクト"},
+#   "戻り値": {"pts": "裾の一周の点列"}
+# }
+def _hem_loop(ob):
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    bm.verts.ensure_lookup_table()
+    left = {e for e in bm.edges if e.is_boundary}
+    start = min((v for e in left for v in e.verts), key=lambda v: v.co.z)   # 一番低い輪が裾
+    pts, v = [], start
+    while True:
+        e = next((e for e in v.link_edges if e in left), None)
+        if e is None:
+            break
+        left.remove(e)
+        pts.append(v.co.copy())
+        v = e.other_vert(v)
+    bm.free()
+    return pts
+
+
+# {
+#   "責務": {"_trim_hip": "脚の筒の内側に隠れる腰の下の面を消す"},
+#   "処理": ["指定の高さより下の面を削除する"],
+#   "引数": {"f": "体型情報 Fit", "ob": "腰のオブジェクト"},
+#   "戻り値": []
+# }
+def _trim_hip(f, ob):
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    hidden = [p for p in bm.faces if max(v.co.z for v in p.verts) < f.z(0.872)]
+    bmesh.ops.delete(bm, geom=hidden, context="FACES")
+    bm.to_mesh(ob.data)
+    bm.free()
+
+
+# {
+#   "責務": {"shorts": "両脚に分かれた紺のショートパンツに緑の裾線を付ける"},
+#   "処理": ["共通のズボンを短丈で作る", "股の底を上げる", "脚を左右に分ける", "裾に沿って縁を通す"],
 #   "引数": {"f": "体型情報 Fit"},
 #   "戻り値": []
 # }
 def shorts(f):
-    _shorts_hip(f)
-    for s in (1, -1):
-        _shorts_leg(f, s)
+    parts = _plain_pants(f)
+    for v in parts["hip"].data.vertices:              # 腰の底が脚の間へ垂れないようにする
+        v.co.z = max(v.co.z, f.z(0.850))
+    _pull_in(f, parts["hip"], 0.0030, lambda z: T.smooth01((f.z(0.91) - z) / 0.025))
+    _trim_hip(f, parts["hip"])
+    for s, side in ((1, "R"), (-1, "L")):
+        ob = parts["leg_" + side]
+        _split_leg(f, ob, s)
+        _tidy_leg(f, ob)
+        _pull_in(f, ob, 0.0028, lambda z: T.smooth01((z - f.z(0.835)) / 0.025))
+        w = lambda p, side=side: f.skirt_weights(p, 0.99, 0.15) if p.z > f.z(0.86) else f.weights_at(p, side)
+        f.tube("shorts_piping", _hem_loop(ob), 0.0022, f.mat(GREEN), w, closed=True, part="trim", line=0.0004)
 
 
 # {
