@@ -495,7 +495,10 @@ def add_jawline(face, thickness, arm=None):
     return ob
 
 
-def shape_mouth(face):
+MOUTH_SHRINK = 0.24
+
+
+def shape_mouth(face, shrink=0.30, lift=0.14):
     """口を小さくし、口からあご先までを詰める (全シェイプキーに同じ変形)。"""
     me = face.data
     keys = me.shape_keys.key_blocks
@@ -507,9 +510,9 @@ def shape_mouth(face):
     for i, co in enumerate(base):
         r2 = (co.x / 0.030) ** 2 + ((co.z - mz) / 0.018) ** 2
         near = math.exp(-r2 * r2) * min(max((co.y - front + 0.045) / 0.02, 0.0), 1.0)
-        dx = -co.x * 0.30 * near
+        dx = -co.x * shrink * near
         t = min(max((mz - co.z) / (mz - z0), 0.0), 1.0) if z0 - 0.004 < co.z < mz else 0.0
-        dz = (mz - co.z) * 0.14 * t
+        dz = (mz - co.z) * lift * t
         for k in keys:
             k.data[i].co.x += dx
             k.data[i].co.z += dz
@@ -1125,6 +1128,8 @@ def build():
     dress(arm, body, hair, off, head)
 
     add_outline(body, 0.00105)
+    if RAW:
+        shape_mouth(face, shrink=MOUTH_SHRINK, lift=0.0)     # 依頼者指定: 口は少し小さく (顔の他の形は素のまま)
     if not RAW:
         shape_mouth(face)
         shape_jaw(face)

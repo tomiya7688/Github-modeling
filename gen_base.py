@@ -1566,6 +1566,7 @@ def apply_preset(name):
     PRESET = dict(PRESETS[name], name=name)
     P.height = d["height_m"]
     pts = [px2xt(c, r) for c, r in PRESET["mouth"]]
+    pts = [(x * 0.76, t) for x, t in pts]          # 依頼者指定: 口はお手本より小さめ
     MOUTH_HW = max(x for x, _ in pts) * 0.86
     PRESET["mouth_xt"] = pts
 
