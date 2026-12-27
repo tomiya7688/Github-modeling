@@ -1,0 +1,182 @@
+# 灰色の長袖ロングドレス。白い詰め襟の付け襟、白い袖口、裾の白いフリル。
+import math, os, sys
+from mathutils import Vector
+import outfit_templates as T
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import _cute_parts as C
+import _presetA_parts as P
+
+NAME = "付け襟のグレーロングドレス"
+ORDER = 303
+GRAY, WHITE, LINE = (146, 141, 160), (250, 249, 253), (196, 192, 214)
+
+
+# {
+#   "責務": {"bodice": "ゆったりした長袖と白い詰め襟・袖口の身頃を作る"},
+#   "処理": ["長袖の上着を詰め襟で作る"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
+#   "戻り値": {"top": "身頃"}
+# }
+def bodice(f):
+    return T.top(f, GRAY, hem_z=1.02, sleeve=1.0, ease=0.010, collar="stand", neck=0.035, collar_color=WHITE,
+                 cuff_color=WHITE, sleeve_loose=0.016, drape=0.75, placket=False,
+                 parts={"body": {"color": GRAY}, "sleeve": {"color": GRAY}})
+
+
+# {
+#   "責務": {"long_skirt": "すねまでの長いスカートを作る"},
+#   "処理": ["ゆるく広がるギャザースカートを作る"],
+#   "引数": {"f": "Fit"},
+#   "戻り値": []
+# }
+def long_skirt(f):
+    T.skirt(f, GRAY, length=0.80, waist_z=1.045, flare=0.13, ease=0.018)
+
+
+# {
+#   "責務": {"skirt_folds": "長いスカートに縦の深いひだを形で付ける"},
+#   "処理": ["腰まわりは下着が出ないよう少し広げる", "下ほど大きく外へ波打たせる", "UV の縦を高さにそろえる", "ひだの形に合わせた影の布に替える"],
+#   "引数": {"f": "Fit"},
+#   "戻り値": []
+# }
+def skirt_folds(f):
+    z0, z1 = f.z(0.98), f.z(0.25)
+    for ob in C.pick(f, "skirt", "hem"):
+        for v in ob.data.vertices:
+            t = T.smooth01((z0 - v.co.z) / (z0 - z1))
+            d = Vector((v.co.x, v.co.y - f.cy, 0)).normalized()
+            u = math.atan2(d.x, d.y) / (2 * math.pi) % 1.0
+            waist = 0.013 * T.smooth01((v.co.z - f.z(0.84)) / 0.08)
+            v.co += d * (waist + 0.015 * t * (P.fold_wave(u, 13) + 0.8))     # 内へは入れすぎない
+        ob.data.update()
+        # 裾の段が別の部品でも影がつながるように、UV の縦を高さで振り直す
+        layer = ob.data.uv_layers["outfit_uv"]
+        for loop in ob.data.loops:
+            z = ob.data.vertices[loop.vertex_index].co.z
+            layer.data[loop.index].uv.y = min(max((z0 - z) / (z0 - z1), 0.0), 1.0)
+        # 塗りのしわが入った布は、形と同じ波の影だけを持つ布に替える
+        if len(ob.data.polygons) >= 200:
+            ob.data.materials[0] = P.valley_cloth(f, GRAY, 13)
+
+
+# {
+#   "責務": {"hem_frill": "裾に白いひだ飾りを付ける"},
+#   "処理": ["裾の上の輪を取る", "短いひだ布を垂らす"],
+#   "引数": {"f": "Fit"},
+#   "戻り値": []
+# }
+def hem_frill(f):
+    pts, outs = C.ring_on(f, C.pick(f, "skirt", "hem"), f.z(0.292), 0.003, n=144)
+    under = P.tree_of(C.pick(f, "skirt", "hem"))
+    rows = P.flounce_rows(f, pts, outs, 0.062, 0.34, 0.010, 30, under)
+    P.flounce(f, "hemfrill", rows, WHITE, C.skirt_w(f), 30, edge=LINE, seam=WHITE)
+
+
+# {
+#   "責務": {"waist_seam": "ウエストの切り替えに細い帯を巻く"},
+#   "処理": ["同じ灰色の帯を一周させる"],
+#   "引数": {"f": "Fit"},
+#   "戻り値": []
+# }
+def waist_seam(f):
+    C.band(f, "sash", C.pick(f, "body", "skirt"), 1.016, 1.052, T.shade_of(GRAY, 0.8), edge=GRAY, gap=0.002)
+
+
+# {
+#   "責務": {"collar_lines": "付け襟の内周と波形の外周の線を作る"},
+#   "処理": ["首の周りの内周を置く", "前は胸、横は肩、後ろは背中へ下がる外周を置く"],
+#   "引数": {"f": "Fit", "n": "分割数"},
+#   "戻り値": {"inner": "内周の点列", "outer": "外周の点列"}
+# }
+def collar_lines(f, n):
+    inner, outer = [], []
+    for i in range(n):
+        a = 2 * math.pi * i / n
+        s, c = math.sin(a), math.cos(a)
+        inner.append(Vector((0.038 * s, f.neck_y + 0.040 * c, f.z(1.415))))
+        scallop = 1 + 0.07 * abs(math.sin(a * 11))
+        drop = (0.165 if c > 0 else 0.125) * abs(c) ** 1.3
+        outer.append(Vector((0.112 * s * scallop, f.neck_y + 0.075 * c * scallop, f.z(1.425 - drop * scallop))))
+    return inner, outer
+
+
+# {
+#   "責務": {"clear_front": "胸の谷の橋渡しに埋まらない位置まで襟の点を前へ出す"},
+#   "処理": ["前側で胸の高さの点だけ、胸の前面より前にする"],
+#   "引数": {"f": "Fit", "body": "身頃", "p": "襟の点"},
+#   "戻り値": {"p": "直した点"}
+# }
+def clear_front(f, body, p):
+    if p.y > f.neck_y and f.z(1.17) < p.z < f.z(1.385):
+        q = P.front_y(f, body, p.x, p.z, gap=0.012)
+        if q and q.y > p.y:
+            return Vector((p.x, q.y, p.z))
+    return p
+
+
+# {
+#   "責務": {"collar_rows": "付け襟の面を服の上に浮かせた格子にする"},
+#   "処理": ["内周と外周の間を埋める", "肩は上から、胸と背中は前後から布に沿わせる"],
+#   "引数": {"f": "Fit"},
+#   "戻り値": {"rows": "内から外への輪の列"}
+# }
+def collar_rows(f):
+    put = C.drape(f, C.pick(f, "body", "collar"))
+    inner, outer = collar_lines(f, 132)
+    body = [o for o in C.pick(f, "body") if o.name.endswith("_body")][0]
+    rows = []
+    for j in range(13):
+        t = j / 12
+        rows.append([clear_front(f, body, put(a.lerp(b, t), 0.0115 + 0.003 * t)) for a, b in zip(inner, outer)])
+    return rows
+
+
+# {
+#   "責務": {"detached_collar": "縁にフリルの付いた白い付け襟を作る"},
+#   "処理": ["面", "縁取り", "内側の飾り線", "外周の小さなフリル"],
+#   "引数": {"f": "Fit"},
+#   "戻り値": []
+# }
+def detached_collar(f):
+    rows = collar_rows(f)
+    f.grid("capecollar", rows, f.cloth(WHITE, (("grad", 0.5, 0.0, T.shade_of(WHITE), 0.3),), size=(256, 256)),
+           "torso", 0.0009, part="collar")
+    edge = rows[-1]
+    mid = sum(edge, Vector()) / len(edge)
+    outs = [(p - mid).normalized() for p in edge]
+    f.tube("capecollar_edge", edge, 0.0024, f.mat(LINE), "torso", closed=True, part="collar", line=0.0003)
+    f.tube("capecollar_line", [p + Vector((0, 0, 0.002)) for p in rows[9]], 0.0012, f.mat(LINE), "torso",
+           closed=True, part="collar", line=0)
+    f.frill("capecollar_frill", edge, [(o + Vector((0, 0, -0.9))).normalized() for o in outs], outs, 0.013,
+            f.mat(WHITE), "torso", pleats=66, part="collar")
+
+
+# {
+#   "責務": {"front_buttons": "付け襟の前に小さな包みボタンを並べる"},
+#   "処理": ["襟の前面にボタンを置く"],
+#   "引数": {"f": "Fit"},
+#   "戻り値": []
+# }
+def front_buttons(f):
+    collar = [o for o in C.pick(f, "collar") if o.name.endswith("capecollar")]
+    if collar:
+        C.buttons(f, collar[0], 0.0, (1.352, 1.320, 1.288), 0.0050, LINE, gap=0.004)
+
+
+# {
+#   "責務": {"build": "付け襟のロングドレス一式を組み立てる"},
+#   "処理": ["身頃", "スカート", "ひだ", "裾飾り", "腰の切り替え", "付け襟", "靴下と靴"],
+#   "引数": {"f": "Fit"},
+#   "戻り値": []
+# }
+def build(f):
+    bodice(f)
+    long_skirt(f)
+    skirt_folds(f)
+    hem_frill(f)
+    waist_seam(f)
+    detached_collar(f)
+    front_buttons(f)
+    T.socks(f, WHITE, top_z=0.50)
+    T.shoes(f, color=(96, 78, 86), sole_color=(62, 48, 56), style="strap", accent=(70, 56, 66), gloss=0.7)
