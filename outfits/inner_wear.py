@@ -10,6 +10,7 @@ import math
 
 import bpy, bmesh
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 
 # {
@@ -124,8 +125,30 @@ def underwear_trim(V, ob, z, material, side=0):
     c = sum(ring, Vector()) / len(ring)
     ring = sorted(ring, key=lambda p: math.atan2(p.x - c.x, p.y - c.y))
     before = set(bpy.data.objects)
-    V.tube(ob.name + "_lace", [p.copy() for p in ring] + [ring[0].copy()], 0.0028, material, seg=6, cap=False, line=0)
+    V.tube(ob.name + "_lace", [p.copy() for p in ring] + [ring[0].copy()], 0.0008, material, seg=6, cap=False, line=0)
     return created_since(before)
+
+
+# {
+#   "責務": {"lay_on": "下着の飾りを下着の表面に沿わせ、浮きをなくす"},
+#   "処理": ["下着の面の探索木を作る", "飾りの各頂点の正面方向の面を調べる", "奥行きを薄くして面の 0.1mm 上へ移す"],
+#   "引数": {"objs": "飾りのオブジェクト一覧", "ob": "飾りを乗せる下着"},
+#   "戻り値": {"objs": "渡した飾りの一覧"}
+# }
+def lay_on(objs, ob):
+    tree = BVHTree.FromPolygons([ob.matrix_world @ v.co for v in ob.data.vertices], [list(p.vertices) for p in ob.data.polygons])
+    for o in objs:
+        if o.type != "MESH" or not o.data.vertices:
+            continue
+        inv = o.matrix_world.inverted()
+        pts = [o.matrix_world @ v.co for v in o.data.vertices]
+        back = min(p.y for p in pts)
+        for v, p in zip(o.data.vertices, pts):
+            hit = tree.ray_cast(Vector((p.x, p.y + 0.08, p.z)), Vector((0, -1, 0)), 0.2)[0]
+            if hit is not None:
+                # 立体感は元の奥行きの 1 割だけ残す
+                v.co = inv @ Vector((p.x, hit.y + 0.0001 + (p.y - back) * 0.1, p.z))
+    return objs
 
 
 # {
@@ -141,7 +164,8 @@ def underwear_ribbon(V, name, ob, z, size, material):
     y = max(c.y for c in near)
     before = set(bpy.data.objects)
     V.bow(name, Vector((0, y + 0.004, z)), Vector((0, 1, 0.1)), size, material, tail=0.8)
-    return created_since(before)
+    bpy.context.view_layer.update()
+    return lay_on(created_since(before), ob)
 
 
 # {
@@ -204,7 +228,7 @@ def drawers_hem(V, drawers, frill_m, lace):
 #   "戻り値": {"ob": "ショーツ"}
 # }
 def make_panties(body, m):
-    return underwear_layer(body, "panties", 0.825, 0.945, 0.20, 0.0018, m["inner"], leg=0.55)
+    return underwear_layer(body, "panties", 0.825, 0.945, 0.20, 0.0001, m["inner"], leg=0.55)
 
 
 # {
@@ -215,7 +239,7 @@ def make_panties(body, m):
 # }
 def make_drawers(body, m):
     # 体に沿う形。大きくふくらませるとスカートの腰まわりが太って見える
-    return underwear_layer(body, "drawers", 0.755, 0.995, 0.22, 0.0045, m["outer"])
+    return underwear_layer(body, "drawers", 0.755, 0.995, 0.22, 0.0006, m["outer"])
 
 
 # {
@@ -225,7 +249,7 @@ def make_drawers(body, m):
 #   "戻り値": {"ob": "ブラ"}
 # }
 def make_bra(body, m):
-    return underwear_layer(body, "bra", 1.195, 1.305, 0.135, 0.0018, m["inner"])
+    return underwear_layer(body, "bra", 1.195, 1.305, 0.135, 0.0001, m["inner"])
 
 
 # {
