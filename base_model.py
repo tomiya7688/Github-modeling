@@ -1,10 +1,12 @@
 # ベースモデル (骨・表情・体型調整つきの着衣素体) を作る。
 # 使い方: blender -b --python base_model.py -- 出力.blend
+import math
 import os
 import sys
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils.bvhtree import BVHTree
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -18,13 +20,61 @@ import vr_maid as V   # noqa: E402
 # 体と髪の土台 (腰まわりの肌が欠けていないもの) と、顔の土台
 BASE = "HairSample_Female"
 FACE_OWNER = "Victoria_Rubin"
-HIP_RATIO = 0.93      # おしり回りの初期値 (土台を 1.0 とした倍率)。体型調整で変えられる
-INNER_GAP = 0.00003   # インナーの体からの浮き (m)。服 (0.1mm) より内側
+# 腰の輪郭の目標 (高さ m, 中心からの半幅 m)。ウエストから太ももまでをなめらかにつなぐ
+HIP_CURVE = ((0.62, 0.118), (0.70, 0.127), (0.80, 0.134), (0.88, 0.132), (0.95, 0.124),
+             (1.00, 0.116), (1.07, 0.103), (1.12, 0.096))
+INNER_GAP = -0.0040   # インナーは体の表面より少し内側 (下の面は抜くので隠れず、服は突き抜けない)
+
+
+# {
+#   "責務": { "half_widths": "高さごとの肌の横幅の半分を測る" },
+#   "処理": ["肌の面の辺を集める", "各高さの水平面と交わる点を求める", "一番外の左右位置を取る"],
+#   "引数": { "body": "体のメッシュ", "heights": "測る高さの一覧" },
+#   "戻り値": { "widths": "高さごとの半幅 (m)" }
+# }
+def half_widths(body, heights):
+    skin = skin_slots(body)
+    co = [v.co for v in body.data.vertices]
+    edges = [(co[a], co[b]) for f in body.data.polygons if f.material_index in skin for a, b in f.edge_keys]
+    widths = []
+    for z in heights:
+        cuts = [abs(a.x + (b.x - a.x) * (z - a.z) / (b.z - a.z))
+                for a, b in edges if (a.z - z) * (b.z - z) <= 0 and a.z != b.z]
+        widths.append(max((x for x in cuts if x < 0.25), default=0.0))
+    return widths
+
+
+# {
+#   "責務": { "smooth_hips": "ウエストから太ももまでの輪郭を、角のない曲線に整える" },
+#   "処理": ["今の半幅を測る", "目標の曲線との差を求める", "外側の頂点ほど大きく内へ寄せる"],
+#   "引数": { "body": "体のメッシュ" },
+#   "戻り値": [],
+#   "副作用": { "体のメッシュ": "腰まわりの頂点の位置が変わる" }
+# }
+def smooth_hips(body):
+    heights = np.arange(0.62, 1.121, 0.01)
+    now = np.array(half_widths(body, heights))
+    knots = [z for z, _ in HIP_CURVE]
+    want = np.interp(heights, knots, [w for _, w in HIP_CURVE])
+    # 折れ目が残らないように目標の曲線をならす。両端は今の形につなぐ
+    kernel = np.ones(11) / 11
+    want = np.convolve(np.pad(want, 5, mode="edge"), kernel, mode="valid")
+    blend = np.clip(np.minimum(heights - 0.62, 1.12 - heights) / 0.05, 0.0, 1.0)
+    shift = (now - want) * blend
+    shift = np.convolve(np.pad(shift, 2, mode="edge"), np.ones(5) / 5, mode="valid")
+    for v in body.data.vertices:
+        if not 0.62 < v.co.z < 1.12 or abs(v.co.x) >= 0.25:
+            continue
+        width = max(float(np.interp(v.co.z, heights, now)), 0.01)
+        part = min(max((abs(v.co.x) / width - 0.3) / 0.7, 0.0), 1.0)   # 内ももは動かさない
+        move = float(np.interp(v.co.z, heights, shift)) * part
+        if v.co.x:
+            v.co.x -= math.copysign(move, v.co.x)
 
 
 # {
 #   "責務": { "load_base": "土台の VRoid モデルを体型調整できる状態で読み込む" },
-#   "処理": ["vr_body で体を読み込む", "顔を差し替える", "体と髪を取り出す"],
+#   "処理": ["vr_body で体を読み込む", "顔を差し替える", "腰の輪郭を整える", "体と髪を取り出す"],
 #   "引数": {},
 #   "戻り値": ["骨 (Armature)", "顔", "体", "髪"]
 # }
@@ -33,6 +83,7 @@ def load_base():
     parts = {o.name.split(".")[0]: o for o in vr_body.meshes(arm)}
     hair = next(o for n, o in parts.items() if n.startswith("Hair"))
     face = V.swap_face(arm, parts["Face"], FACE_OWNER)
+    smooth_hips(parts["Body"])
     vr_body._remember(arm)   # 差し替えた顔も体型調整の対象にする
     return arm, face, parts["Body"], hair
 
@@ -188,7 +239,7 @@ def hollow_under_inner(body):
 
 # {
 #   "責務": { "press_to_body": "インナーを体の表面ぎりぎりに寄せる" },
-#   "処理": ["体の面の探索木を作る", "各頂点を一番近い面の少し上へ移す"],
+#   "処理": ["体の面の探索木を作る", "各頂点を一番近い面の少し内側へ移す"],
 #   "引数": { "body": "体のメッシュ (面を抜く前)", "pieces": "インナーの部品の一覧" },
 #   "戻り値": []
 # }
@@ -238,7 +289,7 @@ def dress_base(arm, body, hair):
 
 # {
 #   "責務": { "main": "ベースモデルを組み立てて保存する" },
-#   "処理": ["読み込む", "元の服を外す", "塗る", "服を着せる", "おしり回りを合わせる", "輪郭線を付ける", "保存する"],
+#   "処理": ["読み込む", "元の服を外す", "塗る", "服を着せる", "輪郭線を付ける", "保存する"],
 #   "引数": {},
 #   "戻り値": []
 # }
@@ -250,7 +301,6 @@ def main():
     vr_body.fill_skin(arm, plain=True)
     paint_model([face, body, hair])
     dress_base(arm, body, hair)
-    vr_body.apply(arm, hip=HIP_RATIO)
     V.add_outline(body, 0.00105)
     V.add_outline(hair, 0.0009)
     bpy.ops.wm.save_as_mainfile(filepath=out)

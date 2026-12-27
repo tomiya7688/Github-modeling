@@ -283,8 +283,10 @@ def build_outfit(key, ctx, rebuild=False):
             _maid(f, ctx)
         else:
             _BUILDERS[key](f)
-            T.clear_under(f, list(coll.objects))
-            T.sit_keys(f, list(coll.objects))
+            # 体に密着させる服は、外へ押し出すと形が変わるので後処理をしない
+            if not getattr(_BUILDERS[key], "skin_tight", False):
+                T.clear_under(f, list(coll.objects))
+                T.sit_keys(f, list(coll.objects))
         for part, spec in f.parts.items():
             for o in coll.objects:
                 if D.part_matches(o.get("part", "other"), part):

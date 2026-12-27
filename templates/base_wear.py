@@ -105,3 +105,6 @@ def build_shorts(f):
 def build(f):
     build_shirt(f)
     build_shorts(f)
+
+
+build.skin_tight = True   # 体の面をなぞる服。outfits の押し出し処理をしない
