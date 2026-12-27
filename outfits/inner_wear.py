@@ -184,7 +184,8 @@ def bra_straps(V, tree, material, name, z, x, gap, w=0.006):
     # }
     def hit(origin, d):
         h = tree.ray_cast(origin, d)
-        return None if h[0] is None else h[0] - d * gap
+        # 体を外れた光線が脚や足に当たると肩ひもが下まで伸びるので、身頃より下の点は捨てる
+        return None if h[0] is None or h[0].z < z - 0.05 else h[0] - d * gap
 
     straps = []
     for sx in (1, -1):
