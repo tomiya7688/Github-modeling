@@ -267,7 +267,8 @@ def compare(name):
     out = os.path.join(ROOT, "output", name)
     paths = [os.path.join(ROOT, cfg["reference"])]
     paths += [os.path.join(out, n + ".png") for n in ("front", "angle", "back", "face")]
-    images = [Image.open(p).convert("RGB") for p in paths]
+    # 参考画像は公開していないので、無ければ描画した画像だけを並べる
+    images = [Image.open(p).convert("RGB") for p in paths if os.path.exists(p)]
     images = [i.resize((round(i.width * 1040 / i.height), 1040)) for i in images]
     sheet = Image.new("RGB", (sum(i.width for i in images), 1040), (255, 255, 255))
     x = 0

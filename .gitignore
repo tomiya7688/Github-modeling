@@ -9,3 +9,4 @@ output/*.blend
 __pycache__/
 *.blend1
 *.zip
+output/
