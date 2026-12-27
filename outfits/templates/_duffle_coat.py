@@ -1,0 +1,496 @@
+# ダッフルコートの部品 (身頃、袖、フード、肩あて、留め具、ポケット、袖口のベルト)。
+# ファイル名が _ で始まるので一覧には出ない。
+import math
+
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+import outfit_templates as T
+
+COAT, SHADE, STITCH = (216, 184, 116), (190, 156, 94), (164, 130, 78)
+LEATHER, HORN, CORD = (86, 74, 62), (124, 104, 82), (70, 62, 56)
+HEM_Z = 0.882                                   # コートの裾 (基準の体の m)
+
+
+# {
+#   "責務": {"_bump": "中心からの距離で 1 から 0 へ下がる重みを返す"},
+#   "処理": ["ガウス関数を計算する"],
+#   "引数": {"v": "値", "c": "中心", "w": "広がり"},
+#   "戻り値": {"k": "0〜1 の重み"}
+# }
+def _bump(v, c, w):
+    return math.exp(-((v - c) / w) ** 2)
+
+
+# {
+#   "責務": {"_folds": "身頃の布のしわと前合わせの段差を外向きの量で返す"},
+#   "処理": ["脇の下の斜めじわ", "腰の曲がりじわ", "裾の波", "上前を重ねる段差を足し合わせる"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "p": "身頃の点", "th": "胴の軸まわりの角度"},
+#   "戻り値": {"d": "外へ出す量 (m)"}
+# }
+def _folds(f, p, th):
+    z, side, front = p.z, abs(math.sin(th)), math.cos(th)
+    d = 0.0038 * _bump(z, f.z(1.215), 0.035) * side ** 3 * max(0.0, math.sin((z + abs(p.x) * 0.9) * 190))
+    d += 0.0042 * _bump(z, f.z(1.075), 0.040) * side ** 2 * max(0.0, math.sin(z * 205 + 2.2 * math.sin(th * 2)))
+    d += 0.0028 * _bump(z, f.z(1.135), 0.050) * max(0.0, front) * max(0.0, math.sin((z - abs(p.x) * 0.7) * 150)) * _bump(side, 0.65, 0.25)
+    # 裾へ向かって広がる縦の波
+    low = T.smooth01((f.z(1.02) - z) / (f.z(1.02) - f.z(HEM_Z)))
+    d += 0.0050 * low * max(0.0, math.sin(th * 8 + 1.3))
+    # 上前: x が -0.016 より右側を一段持ち上げる
+    if front > 0 and z < f.z(1.36):
+        d += 0.0034 * T.smooth01((p.x + 0.0185) / 0.004) * (1 - T.smooth01((p.x - 0.030) / 0.055))
+    return d
+
+
+# {
+#   "責務": {"_straight": "縦の 1 列の半径を、くびれないまっすぐな落ち方にする"},
+#   "処理": ["高さと半径の上側の凸包を取り、その線より内側を持ち上げる"],
+#   "引数": {"zs": "高さの列", "col": "半径の列"},
+#   "戻り値": {"out": "半径の列"}
+# }
+def _straight(zs, col):
+    hull = []
+    for z, r in zip(zs, col):
+        while len(hull) > 1 and ((hull[-1][0] - hull[-2][0]) * (r - hull[-2][1])
+                                 - (hull[-1][1] - hull[-2][1]) * (z - hull[-2][0])) >= 0:
+            hull.pop()
+        hull.append((z, r))
+    return [T.interp(z, [h[0] for h in hull], [h[1] for h in hull]) for z in zs]
+
+
+# {
+#   "責務": {"_lower_rows": "裾から脇の下までの身頃の輪を作る"},
+#   "処理": ["体の断面にゆとりを足す", "上の張り出しから布をまっすぐ下げる", "ならす"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
+#   "戻り値": {"R": "高さと角度ごとの半径", "rows": "下から上への輪"}
+# }
+def _lower_rows(f):
+    z0, z1, count = f.z(HEM_Z), f.z(1.29), 30
+    zs = [z0 + (z1 - z0) * j / (count - 1) for j in range(count)]
+    trees = [f.torso, f.legs[1], f.legs[-1]]
+    R = [[r + 0.0085 for r in f.section(trees if z < f.z(1.07) else [f.torso], z, f.cy)] for z in zs]
+    for j in range(count - 2, -1, -1):
+        drop = 0.10 * (zs[j + 1] - zs[j])
+        R[j] = [max(a, b - drop) for a, b in zip(R[j], R[j + 1])]
+    # ダッフルは箱形なので、胸から腰へ絞らない (くびれの 8 割を埋める)
+    cols = [_straight(zs, [R[j][i] for j in range(count)]) for i in range(T.N)]
+    R = [[R[j][i] + 0.8 * (cols[i][j] - R[j][i]) for i in range(T.N)] for j in range(count)]
+    for _ in range(6):
+        R = [[max(R[j][i] - 0.0015, (R[max(j - 1, 0)][i] + 2 * R[j][i] + R[min(j + 1, count - 1)][i]) / 4)
+              for i in range(T.N)] for j in range(count)]
+    rows = [[f.around(z, f.cy, 2 * math.pi * i / T.N, R[j][i]) for i in range(T.N)] for j, z in enumerate(zs)]
+    return R, rows
+
+
+# {
+#   "責務": {"_refine": "輪の点数を 2 倍にしてしわを形で付ける"},
+#   "処理": ["間の点を滑らかに補間する", "胴の軸から外へしわの量だけ出す"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "row": "一周の点列"},
+#   "戻り値": {"out": "2 倍の点数の輪"}
+# }
+def _refine(f, row):
+    n, dense = len(row), []
+    for i in range(n):
+        a, b, c, d = (row[(i + k) % n] for k in (-1, 0, 1, 2))
+        dense += [b, (b * 9 + c * 9 - a - d) / 16]
+    out = []
+    for p in dense:
+        v = Vector((p.x, p.y - f.cy, 0))
+        out.append(p + v.normalized() * _folds(f, p, math.atan2(v.x, v.y)))
+    return out
+
+
+# {
+#   "責務": {"_drape_front": "胸の張り出しを出さないよう、前の縦の線をゆるく落とす"},
+#   "処理": ["列ごとに高さと半径の凸包を取る", "前側ほど凸包へ近づける"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "rows": "下から上への身頃の輪"},
+#   "戻り値": {"rows": "直した輪"}
+# }
+def _drape_front(f, rows):
+    for i in range(T.N):
+        front = max(0.0, math.cos(2 * math.pi * i / T.N)) ** 1.5
+        idx = []
+        for j, row in enumerate(rows):                 # 高さが増える間だけを対象にする
+            if not idx or row[i].z > rows[idx[-1]][i].z + 1e-4:
+                idx.append(j)
+        zs = [rows[j][i].z for j in idx]
+        rad = [math.hypot(rows[j][i].x, rows[j][i].y - f.cy) for j in idx]
+        for j, r, h in zip(idx, rad, _straight(zs, rad)):
+            if r > 1e-4:
+                k = 1 + 0.85 * front * (h - r) / r
+                p = rows[j][i]
+                rows[j][i] = Vector((p.x * k, f.cy + (p.y - f.cy) * k, p.z))
+    return rows
+
+
+# {
+#   "責務": {"_body_weights": "身頃の骨の重みを返す。脇の付け根は肌と同じ重みにする"},
+#   "処理": ["胴と脚の重みと、近くの肌の重みを混ぜる"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "p": "点"},
+#   "戻り値": {"w": "骨の重み"}
+# }
+def _body_weights(f, p):
+    base = f.skirt_weights(p)
+    k = T.smooth01((abs(p.x) - 0.050) / 0.035) * T.smooth01((p.z - f.z(1.23)) / 0.05)
+    if k <= 0:
+        return base
+    skin = f.weights_at(p, "all")
+    return {n: base.get(n, 0.0) * (1 - k) + skin.get(n, 0.0) * k for n in set(base) | set(skin)}
+
+
+# {
+#   "責務": {"_cover_skin": "脇の前で肌が身頃より外へ出る所を覆う"},
+#   "処理": ["脇の付け根の肌の点を集める", "身頃の外側にある深さを求めて周りの布を押し出す"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "ob": "身頃"},
+#   "戻り値": []
+# }
+def _cover_skin(f, ob):
+    me = ob.data
+    co = [v.co.copy() for v in me.vertices]
+    tree = BVHTree.FromPolygons(co, [list(p.vertices) for p in me.polygons])
+    push = [Vector() for _ in co]
+    for u in (v.co for v in f.body.data.vertices):
+        if not (0.060 < abs(u.x) < 0.140 and f.z(1.22) < u.z < f.z(1.36)):
+            continue
+        loc = tree.find_nearest(u, 0.02)[0]
+        if loc is None:
+            continue
+        out = Vector((u.x, u.y - f.cy, 0)).normalized()
+        depth = (u - loc).dot(out) + 0.0085
+        if depth <= 0.001:
+            continue
+        for i, p in enumerate(co):
+            d = (p - loc).length
+            if d < 0.022:
+                want = out * min(depth, 0.012) * min(1.0, (0.022 - d) / 0.012)
+                if want.length > push[i].length:
+                    push[i] = want
+    for v, m in zip(me.vertices, push):
+        v.co += m
+    me.update()
+
+
+# {
+#   "責務": {"body": "裾から襟ぐりまで継ぎ目のないコートの身頃を作る"},
+#   "処理": ["胴の輪と肩の輪を作る", "細かくしてしわを付ける", "裾の折り返しと上前の縁を付ける"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
+#   "戻り値": {"ob": "身頃"}
+# }
+def body(f):
+    R, rows = _lower_rows(f)
+    _, rows = T._shoulder_rows(f, f.cy, f.z(1.29), 0.042, R, 0.0075, rows)
+    rows = [_refine(f, r) for r in _drape_front(f, rows)]
+    w = lambda p: _body_weights(f, p)
+    ob = f.grid("coat_body", rows, f.mat(COAT), w, part="body", hang=True)
+    # 組み立て後の共通補正を先にかけ、後で載せる飾りが埋もれないようにする
+    T.clear_under(f, [ob])
+    _cover_skin(f, ob)
+    T.bridge_chest([ob], f.z(1.19), f.z(1.32), f.cy)
+    out = [Vector((p.x, p.y - f.cy, 0)).normalized() for p in rows[0]]
+    hem = [[p + o * g + Vector((0, 0, dz)) for p, o in zip(rows[0], out)]
+           for g, dz in ((-0.004, 0.004), (0.0004, -0.002), (0.0022, 0.003), (0.0014, 0.020), (0.0, 0.0215))]
+    f.grid("coat_hem", hem, f.mat(COAT), w, 0.0005, part="body", hang=True)
+    f.tube("coat_neckedge", rows[-1], 0.0038, f.mat(SHADE), "torso", closed=True, part="collar")
+    return ob
+
+
+# {
+#   "責務": {"Front": "身頃の前面に飾りを沿わせる"},
+#   "フィールド": {"f": "体型情報 Fit", "tree": "身頃の当たり判定"},
+#   "処理": ["当たり判定を作る", "左右位置と高さから表面の外の点を返す"]
+# }
+class Front:
+    # {
+    #   "責務": {"__init__": "身頃の当たり判定を作る"},
+    #   "処理": ["BVH を作る"],
+    #   "引数": {"self": "このインスタンス", "f": "体型情報 Fit", "ob": "身頃"},
+    #   "戻り値": []
+    # }
+    def __init__(self, f, ob):
+        self.f = f
+        self.tree = BVHTree.FromPolygons([v.co for v in ob.data.vertices], [list(p.vertices) for p in ob.data.polygons])
+
+    # {
+    #   "責務": {"__call__": "前面の表面から浮かせた点を返す"},
+    #   "処理": ["前から光線を当てる", "外れたら近い面を使う"],
+    #   "引数": {"self": "このインスタンス", "x": "左右位置", "z": "基準の体の高さ", "gap": "浮き"},
+    #   "戻り値": {"p": "点"}
+    # }
+    def __call__(self, x, z, gap):
+        h = self.tree.ray_cast(Vector((x, 0.7, self.f.z(z))), Vector((0, -1, 0)))[0]
+        if h is None:
+            h = self.tree.find_nearest(Vector((x, 0.2, self.f.z(z))))[0]
+        return h + Vector((0, gap, 0))
+
+    # {
+    #   "責務": {"w": "飾りのウェイトを身頃と同じにする"},
+    #   "処理": ["スカート用の重みを使う"],
+    #   "引数": {"self": "このインスタンス", "p": "点"},
+    #   "戻り値": {"weights": "骨の重み"}
+    # }
+    def w(self, p):
+        return self.f.skirt_weights(p)
+
+
+# {
+#   "責務": {"_leather": "留め具の根元の三角の革を片側に付ける"},
+#   "処理": ["外へ尖る三角を面に沿わせる", "縁を丸める", "縫い目の鋲を打つ"],
+#   "引数": {"f": "体型情報 Fit", "on": "前面の点を返す Front", "s": "左右の向き", "z": "基準の体の高さ"},
+#   "戻り値": []
+# }
+def _leather(f, on, s, z):
+    rows = []
+    for k in range(7):
+        t = k / 6                              # 0 が内側の広い辺、1 が尖った先
+        half = 0.0135 * (1 - t) + 0.0012
+        x = s * (0.036 + 0.027 * t)
+        rows.append([on(x, z + half * v, 0.0028 + (0.0012 if abs(v) < 0.9 else 0)) for v in (-1, -0.6, 0, 0.6, 1)])
+    f.grid("toggle_patch", rows, f.mat(LEATHER), on.w, 0.0006, loop=False, part="strap", hang=True)
+    edge = [r[0] for r in rows] + [r[-1] for r in rows[::-1]]
+    f.tube("toggle_patchedge", edge, 0.0016, f.mat(CORD), on.w, closed=True, part="strap", line=0.0003, hang=True)
+    p = on(s * 0.043, z, 0.0052)
+    f.button("toggle_rivet", p, Vector((0, 1, 0)), 0.0030, f.mat(HORN, gloss=0.6), on.w, part="strap", hang=True)
+
+
+# {
+#   "責務": {"_cord": "革から中央へ渡すひもの輪を片側に付ける"},
+#   "処理": ["上下 2 本に分かれて中央で閉じる細長い輪を作る"],
+#   "引数": {"f": "体型情報 Fit", "on": "前面の点を返す Front", "s": "左右の向き", "z": "基準の体の高さ"},
+#   "戻り値": []
+# }
+def _cord(f, on, s, z):
+    loop = []
+    for k in range(20):
+        a = 2 * math.pi * k / 20
+        x = s * (0.019 + 0.020 * math.cos(a))
+        loop.append(on(x, z + 0.0068 * math.sin(a), 0.0048 + 0.002 * (1 - abs(x) / 0.04)))
+    f.tube("toggle_cord", loop, 0.0021, f.mat(CORD), on.w, closed=True, part="strap", line=0.0004, hang=True)
+
+
+# {
+#   "責務": {"_horn": "中央の角形トグルを付ける"},
+#   "処理": ["両端が細い反った角を太さを変えながら作る"],
+#   "引数": {"f": "体型情報 Fit", "on": "前面の点を返す Front", "z": "基準の体の高さ"},
+#   "戻り値": []
+# }
+def _horn(f, on, z):
+    rows = []
+    for k in range(13):
+        t = k / 12 * 2 - 1
+        r = 0.0064 * (1 - 0.72 * t * t) * (1 + 0.10 * math.cos(t * 9))
+        c = on(t * 0.0045, z + t * 0.019, 0.0098 - 0.002 * t * t)
+        rows.append([c + Vector((math.cos(a) * r, math.sin(a) * r, 0)) for a in (2 * math.pi * i / 10 for i in range(10))])
+    for end, r in ((0, rows[0]), (-1, rows[-1])):
+        mid = sum(r, Vector()) / len(r)
+        rows.insert(0 if end == 0 else len(rows), [mid] * 10)
+    f.grid("toggle_horn", rows, f.mat(HORN, gloss=0.7), on.w, 0.0007, part="strap", hang=True)
+
+
+# {
+#   "責務": {"toggles": "角形トグルと紐の留め具を 3 段付ける"},
+#   "処理": ["段ごとに左右の革とひも、中央の角を作る"],
+#   "引数": {"f": "体型情報 Fit", "on": "前面の点を返す Front"},
+#   "戻り値": []
+# }
+def toggles(f, on):
+    for z in (1.252, 1.160, 1.068):
+        for s in (1, -1):
+            _leather(f, on, s, z)
+            _cord(f, on, s, z)
+        _horn(f, on, z)
+
+
+# {
+#   "責務": {"pockets": "斜めの箱ポケットの口を左右に付ける"},
+#   "処理": ["傾いた帯を面に沿わせて中ほどを膨らませる", "周りに縫い目の縁を通す"],
+#   "引数": {"f": "体型情報 Fit", "on": "前面の点を返す Front"},
+#   "戻り値": []
+# }
+def pockets(f, on):
+    for s in (1, -1):
+        rows = []
+        for k in range(10):
+            t = k / 9
+            x, z = s * (0.082 - 0.016 * t), 0.985 - 0.072 * t + 0.01
+            rows.append([on(x + s * dx, z - dx * 0.22 * s * s, g) for dx, g in
+                         ((-0.0085, 0.0008), (-0.0065, 0.0036), (0.0, 0.0044), (0.0065, 0.0036), (0.0085, 0.0008))])
+        f.grid("coat_welt", rows, f.mat(COAT), on.w, 0.0006, loop=False, part="body", hang=True)
+        edge = [r[1] for r in rows] + [r[-2] for r in rows[::-1]]
+        f.tube("coat_weltedge", edge, 0.0011, f.mat(STITCH), on.w, closed=True, part="body", line=0, hang=True)
+
+
+# {
+#   "責務": {"placket": "上前の端に縫い目の線を通す"},
+#   "処理": ["段差に沿う線を 2 本通す"],
+#   "引数": {"f": "体型情報 Fit", "on": "前面の点を返す Front"},
+#   "戻り値": []
+# }
+def placket(f, on):
+    for x, r in ((-0.0165, 0.0014), (-0.0100, 0.0007)):
+        pts = [on(x, HEM_Z + 0.004 + (1.33 - HEM_Z) * k / 120, 0.0017) for k in range(121)]
+        f.tube("coat_placket", pts, r, f.mat(STITCH), on.w, part="body", line=0, hang=True)
+
+
+# {
+#   "責務": {"_flap_path": "肩あて布が前の胸から肩を越えて背中へ回る点を返す"},
+#   "処理": ["前の下端から肩の上、背中の下端へつなぐ"],
+#   "引数": {"f": "体型情報 Fit", "x": "左右位置", "v": "0 が前の下端、1 が背中の下端", "low": "前の下端の高さ (基準の体の m)"},
+#   "戻り値": {"p": "布に載せる前の点"}
+# }
+def _flap_path(f, x, v, low):
+    if v < 0.34:
+        return Vector((x, 0.3, f.z(low + (1.345 - low) * v / 0.34)))
+    if v > 0.66:
+        return Vector((x, -0.3, f.z(1.345 - (1.345 - 1.25) * (v - 0.66) / 0.34)))
+    a = math.pi * (v - 0.34) / 0.32
+    return Vector((x, f.neck_y + 0.045 * math.cos(a), f.z(1.40)))
+
+
+# {
+#   "責務": {"shoulder_flaps": "両肩のあて布を作る"},
+#   "処理": ["身頃と袖の外に沿う格子を作る", "端を内へ折って厚みを出す", "縫い目を通す"],
+#   "引数": {"f": "体型情報 Fit", "put": "布の外の点を返す関数"},
+#   "戻り値": []
+# }
+def shoulder_flaps(f, put):
+    for s in (1, -1):
+        rows = []
+        for j in range(33):
+            v = j / 32
+            row = []
+            for i in range(11):
+                u = i / 10
+                x = s * (0.044 + 0.070 * u)
+                low = 1.272 - 0.030 * u + 0.018 * max(0.0, u - 0.8) / 0.2
+                gap = 0.0046 if 0 < i < 10 and 0 < j < 32 else 0.0012
+                row.append(put(_flap_path(f, x, v, low), gap))
+            rows.append(row)
+        f.grid("coat_flap", rows, f.mat(COAT), "torso", 0.0009, loop=False, part="collar")
+        ring = [rows[j][1] for j in range(1, 32)] + rows[31][2:9] + [rows[j][9] for j in range(31, 0, -1)] + rows[1][8:1:-1]
+        f.tube("coat_flapstitch", ring, 0.0008, f.mat(STITCH), "torso", closed=True, part="collar", line=0)
+
+
+# {
+#   "責務": {"_hood_point": "背中に垂れたフードの表面の点を返す"},
+#   "処理": ["首の後ろの縁から下の丸い先へつなぐ", "背中の面から膨らませて中央の縫い目と垂れじわを付ける"],
+#   "引数": {"f": "体型情報 Fit", "tree": "身頃の当たり判定", "u": "左右 -1〜1", "t": "上の縁 0 から下の端 1"},
+#   "戻り値": {"p": "点"}
+# }
+def _hood_point(f, tree, u, t):
+    a = math.pi + u * 1.75
+    top = Vector((math.sin(a) * 0.058, f.neck_y + math.cos(a) * 0.052, f.z(1.405)))
+    end = Vector((u * 0.100, top.y, f.z(1.405) - 0.200 * (1 - abs(u) ** 2.4) - 0.018))
+    p = top.lerp(end, t)
+    p.x = top.x + (end.x - top.x) * t + u * 0.034 * math.sin(math.pi * t)
+    puff = math.sin(math.pi * min(t * 0.92 + 0.04, 1.0)) ** 0.6 * (1 - u * u)
+    gap = 0.005 + 0.046 * puff - 0.012 * puff * _bump(u, 0.0, 0.10)
+    gap += 0.008 * puff * math.sin(u * 7 + t * 5) * math.sin(math.pi * t)
+    h = tree.ray_cast(Vector((p.x, -0.7, p.z)), Vector((0, 1, 0)))[0]
+    if h is not None:
+        k = T.smooth01(t / 0.35)
+        p.y = min(p.y, h.y - gap) * k + min(p.y, h.y - gap * 0.5) * (1 - k)
+    return p
+
+
+# {
+#   "責務": {"hood": "背中に垂れる厚みのあるフードを作る"},
+#   "処理": ["膨らんだ面を作る", "顔まわりの縁を折り返す", "中央の縫い目を通す"],
+#   "引数": {"f": "体型情報 Fit", "on": "身頃の Front"},
+#   "戻り値": []
+# }
+def hood(f, on):
+    rows = [[_hood_point(f, on.tree, i / 16 - 1, j / 18) for i in range(33)] for j in range(19)]
+    f.grid("coat_hood", rows, f.mat(COAT), "torso", 0.0009, loop=False, part="hood")
+    edge = [r[0] for r in rows[::-1]] + rows[0][1:-1] + [r[-1] for r in rows]
+    f.tube("coat_hoodedge", edge, 0.0046, f.mat(SHADE), "torso", part="hood")
+    f.tube("coat_hoodhem", rows[-1], 0.0022, f.mat(STITCH), "torso", part="hood", line=0.0006)
+    f.tube("coat_hoodseam", [r[16] + Vector((0, -0.0006, 0)) for r in rows], 0.0012, f.mat(STITCH), "torso",
+           part="hood", line=0)
+
+
+# {
+#   "責務": {"sleeves": "しわを形で付けた両袖と袖口の縁を作る"},
+#   "処理": ["単色の布で袖を作る", "袖口を内へ折り返す"],
+#   "引数": {"f": "体型情報 Fit"},
+#   "戻り値": []
+# }
+def sleeves(f):
+    for s in (1, -1):
+        T._sleeve(f, s, 1.0, 0.0055, 0.015, 0.0, "coat", f.mat(COAT), None, COAT, False, None, None)
+        side = "R" if s > 0 else "L"
+        ob = next(o for o in f.coll.objects if "coat_sleeve" in o.name and o.get("part") == "sleeve_" + side)
+        co = [v.co.copy() for v in ob.data.vertices]
+        end = co[-48:]
+        c = sum(end, Vector()) / len(end)
+        lip = [[p + (p - c).normalized() * g + Vector((s * dx, 0, 0)) for p in end]
+               for g, dx in ((0.0, -0.004), (0.0016, 0.0), (0.0, 0.0018), (-0.0035, -0.004))]
+        f.grid("coat_cufflip", lip, f.mat(SHADE), "arm", 0.0004, part="cuff_" + side)
+        _gusset(f, s, co[:48])
+
+
+# {
+#   "責務": {"_gusset": "脇の下の身頃と袖のすき間を布でふさぐ"},
+#   "処理": ["袖の付け根の下半分を胴の内側へ伸ばす"],
+#   "引数": {"f": "体型情報 Fit", "s": "左右の向き", "ring": "袖の付け根の輪"},
+#   "戻り値": []
+# }
+def _gusset(f, s, ring):
+    c = sum(ring, Vector()) / len(ring)
+    low = [ring[i % 48] for i in range(22, 51)]              # 角度 165〜375 度 (下側)
+    rows = [[c + (p - c) * k + Vector((-s * dx, 0, 0)) for p in low] for dx, k in ((0.034, 0.80), (0.018, 0.93), (-0.004, 0.99))]
+    f.grid("coat_gusset", rows, f.mat(COAT), "torso", 0.0005, loop=False, part="other")
+
+
+# {
+#   "責務": {"_arm_ring": "袖の指定位置の一周を角度つきで返す"},
+#   "処理": ["近い頂点を角度順にする", "角度から半径を引く関数を作る"],
+#   "引数": {"f": "体型情報 Fit", "side": "R か L", "x": "左右位置 (m)"},
+#   "戻り値": {"at": "(左右位置, 角度, 浮き) から点を返す関数"}
+# }
+def _arm_ring(f, side, x):
+    ob = next(o for o in f.coll.objects if "coat_sleeve" in o.name and o.get("part") == "sleeve_" + side)
+    tree = BVHTree.FromPolygons([v.co for v in ob.data.vertices], [list(p.vertices) for p in ob.data.polygons])
+    near = [v.co for v in ob.data.vertices if abs(abs(v.co.x) - x) < 0.012]
+    c = sum(near, Vector()) / len(near)
+
+    # {
+    #   "責務": {"at": "袖の軸まわりの角度の表面の外の点を返す"},
+    #   "処理": ["外から軸へ光線を当てる"],
+    #   "引数": {"px": "左右位置 (m)", "a": "上 0 から前への角度", "gap": "浮き"},
+    #   "戻り値": {"p": "点"}
+    # }
+    def at(px, a, gap):
+        s = 1 if side == "R" else -1
+        d = Vector((0, math.sin(a), math.cos(a)))
+        o = Vector((s * px, c.y, c.z))
+        h = tree.ray_cast(o + d * 0.2, -d, 0.2)[0]
+        return (h if h else o + d * 0.035) + d * gap
+
+    return at
+
+
+# {
+#   "責務": {"cuff_straps": "袖口の手前のベルトとボタンを両腕に付ける"},
+#   "処理": ["袖を一周する帯を巻く", "外側に先の尖ったつまみを重ねる", "ボタンを打つ"],
+#   "引数": {"f": "体型情報 Fit"},
+#   "戻り値": []
+# }
+def cuff_straps(f):
+    for side in ("R", "L"):
+        x = f.x(0.470)
+        at = _arm_ring(f, side, x)
+        band = [[at(x + dx, 2 * math.pi * i / 40, g) for i in range(40)]
+                for dx, g in ((-0.010, 0.0006), (-0.008, 0.0028), (0.008, 0.0028), (0.010, 0.0006))]
+        f.grid("coat_strap", band, f.mat(COAT), "arm", 0.0006, part="cuff_" + side)
+        rows = []
+        for k in range(9):
+            t = k / 8
+            a = -1.0 + 1.55 * t
+            half = 0.012 if t < 0.75 else 0.012 * (1 - (t - 0.75) / 0.25) + 0.001
+            rows.append([at(x + half * v, a, 0.0058 if abs(v) < 0.9 else 0.0040) for v in (-1, -0.7, 0, 0.7, 1)])
+        f.grid("coat_tab", rows, f.mat(COAT), "arm", 0.0008, loop=False, part="cuff_" + side)
+        edge = [r[1] for r in rows] + [r[-2] for r in rows[::-1]]
+        f.tube("coat_tabstitch", edge, 0.0007, f.mat(STITCH), "arm", closed=True, part="cuff_" + side, line=0)
+        a = 0.22
+        p = at(x, a, 0.0072)
+        f.button("coat_tabbtn", p, Vector((0, math.sin(a), math.cos(a))), 0.0062, f.mat(SHADE, gloss=0.5), "arm")
