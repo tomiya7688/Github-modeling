@@ -1,0 +1,15 @@
+{
+ "reference": "refs/presets/duffle_coat.jpg",
+ "outfit": "preset_duffle_coat",
+ "remove": ["flower_"],
+ "hide_underwear": ["drawers"],
+ "hair": [232, 194, 128],
+ "hair_tip": [250, 240, 222],
+ "streak": [112, 82, 68],
+ "stops": [0.0, 0.1, 0.3, 0.38, 0.47],
+ "iris": [[14, 44, 14], [40, 96, 26], [86, 150, 40], [158, 206, 70], [236, 250, 170]],
+ "brow": [180, 134, 90],
+ "lash": [96, 60, 40],
+ "expression": {"MTH_Fun": 0.9},
+ "face_view": 0.55
+}

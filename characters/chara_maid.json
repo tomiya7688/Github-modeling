@@ -1,0 +1,12 @@
+{
+ "reference": "refs/presets/classic_maid.jpg",
+ "outfit": "preset_classic_maid",
+ "hair": [212, 210, 220],
+ "hair_tip": [196, 190, 210],
+ "iris": [[40, 20, 70], [84, 52, 130], [128, 96, 178], [176, 146, 220], [236, 224, 255]],
+ "brow": [150, 142, 160],
+ "lash": [86, 66, 84],
+ "expression": {"MTH_Fun": 0.1, "EYE_Sorrow": 0.2},
+ "face_view": 0.55,
+ "wrist_x": 0.33
+}

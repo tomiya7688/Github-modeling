@@ -1,0 +1,9 @@
+[
+ {"key": "ribbon_big", "name": "大きいリボン", "base": "ribbon", "params": {"size": 10, "tail": 1.6}},
+ {"key": "ribbon_hair", "name": "髪のリボン", "base": "ribbon", "category": "髪飾り", "params": {"size": 3.5}, "color": [96, 130, 220],
+  "anchor": {"target": "head", "ref": [-0.07, 0.09, 0.14], "normal": [-0.55, 0.75, 0.35]}},
+ {"key": "knee_socks", "name": "ニーハイ", "base": "socks", "params": {"top": 0.66}},
+ {"key": "skirt_mini_pleats", "name": "短めプリーツスカート", "base": "skirt", "params": {"length": 34, "pleats": 18}},
+ {"key": "skirt_long", "name": "ロングスカート", "base": "skirt", "params": {"length": 85, "pleats": 0, "flare": 12}},
+ {"key": "shorts", "name": "ハーフパンツ", "base": "pants", "params": {"ankle": 0.6}}
+]

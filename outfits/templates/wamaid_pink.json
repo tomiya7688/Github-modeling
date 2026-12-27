@@ -1,0 +1,15 @@
+{
+ "pink": [218, 112, 146], "pink_dark": [146, 50, 86], "white": [250, 249, 253], "white_shade": [222, 224, 244],
+ "black": [46, 40, 54], "black_edge": [106, 94, 132],
+ "pink_light": [228, 126, 158], "haneri": [232, 236, 250], "white_edge": [196, 190, 220], "sock": [252, 251, 255], "shoe": [58, 38, 48],
+ "top": {"hem_z": 1.028, "ease": 0.008, "neck": 0.040, "drape": 0.7},
+ "collar": {"neck_x": 0.042, "end_x": -0.062, "top_z": 1.405, "low_z": 1.055, "inner_w": 0.009, "outer_w": 0.032},
+ "sleeve": {"start": -0.025, "end": 1.0, "root_r": 0.046, "end_ry": 0.092, "end_up": 0.054, "end_down": 0.230, "elbow_blend": 0.05, "cuff": 0.092},
+ "skirt": {"length": 0.29, "waist_z": 1.05, "flare": 0.125, "frill_w": 0.042},
+ "apron_skirt": {"top_z": 1.04, "low_z": 0.815, "top_half": 0.100, "low_half": 0.165, "round": 0.055, "gap": 0.0015, "frill_w": 0.055},
+ "bib": {"low_z": 1.06, "top_z": 1.245, "low_half": 0.082, "top_half": 0.112, "gap": 0.0025, "frill_w": 0.032},
+ "strap": {"x": 0.086, "frill_w": 0.082, "gap": 0.0022},
+ "waist": {"z0": 1.028, "z1": 1.088},
+ "back_bow": {"z": 1.07, "width": 0.165, "tail_z": 0.76, "tail_out": 0.215, "gap": 0.003},
+ "socks": {"top_z": 0.70}
+}

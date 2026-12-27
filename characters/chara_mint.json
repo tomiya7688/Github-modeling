@@ -1,0 +1,13 @@
+{
+ "reference": "refs/presets/dress_tiered.jpg",
+ "outfit": "preset_dress_tiered",
+ "remove": ["crown"],
+ "hair": [172, 214, 170],
+ "hair_tip": [226, 238, 176],
+ "iris": [[70, 30, 0], [146, 80, 8], [208, 136, 20], [244, 188, 52], [255, 240, 170]],
+ "brow": [120, 150, 112],
+ "lash": [84, 72, 40],
+ "expression": {"MTH_Fun": 0.8, "BRW_Joy": 0.3},
+ "face_view": 0.6,
+ "wrist_x": 0.34
+}

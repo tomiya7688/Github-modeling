@@ -1,0 +1,12 @@
+{
+ "reference": "refs/presets/long_dress_collar.jpg",
+ "outfit": "preset_long_dress",
+ "hair": [72, 56, 62],
+ "hair_tip": [92, 66, 78],
+ "iris": [[44, 14, 10], [94, 40, 28], [140, 68, 44], [188, 112, 74], [250, 214, 170]],
+ "brow": [86, 64, 68],
+ "lash": [56, 30, 34],
+ "expression": {"MTH_O": 0.14, "BRW_Sorrow": 0.5, "EYE_Sorrow": 0.2},
+ "face_view": 0.55,
+ "wrist_x": 0.34
+}

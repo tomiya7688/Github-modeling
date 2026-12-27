@@ -1,0 +1,12 @@
+{
+ "reference": "refs/presets/gothic_cape.jpg",
+ "outfit": "preset_gothic_cape",
+ "hair": [84, 62, 60],
+ "hair_tip": [112, 86, 88],
+ "iris": [[40, 20, 70], [84, 52, 130], [128, 96, 178], [176, 146, 220], [236, 224, 255]],
+ "brow": [96, 74, 76],
+ "lash": [60, 36, 44],
+ "expression": {"MTH_Fun": 0.25, "BRW_Sorrow": 0.15},
+ "face_view": 0.55,
+ "wrist_x": 0.33
+}

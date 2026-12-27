@@ -1,0 +1,11 @@
+{
+ "reference": "refs/presets/school_cardigan.jpg",
+ "outfit": "preset_school",
+ "hair": [240, 208, 148],
+ "hair_tip": [250, 230, 180],
+ "iris": [[20, 22, 30], [48, 54, 68], [84, 94, 112], [134, 146, 164], [214, 222, 234]],
+ "brow": [196, 156, 110],
+ "lash": [92, 66, 52],
+ "expression": {"MTH_Fun": 0.6, "MTH_A": 0.1},
+ "face_view": 0.52
+}

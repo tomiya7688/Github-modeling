@@ -37,7 +37,7 @@ from mathutils.bvhtree import BVHTree
 ORIGINAL_HEAD = "original"     # 頭の一覧で「元の頭」を表すキー
 # 表示名・上下限などの表は dressup_config.json にあり、_apply_config() が同名の定数として読み込む
 CONFIG_FILE = "dressup_config.json"
-CONFIG_KEYS = ("INNER", "ROOT_COLL", "GIRTH", "COMMON_PARTS", "GROUPS", "SLOTS", "BOTTOM_PARTS", "INNER_SLOTS",
+CONFIG_KEYS = ("ADJUST", "INNER", "ROOT_COLL", "GIRTH", "COMMON_PARTS", "GROUPS", "SLOTS", "BOTTOM_PARTS", "INNER_SLOTS",
                "INNER_ITEMS", "HAIR_COLOR_NAMES", "HAIR_LABELS", "LIMITS", "DEFAULT_OUTFIT", "CHOICES",
                "SKIRT_SLIDERS", "NUMBERS", "COLORS", "COLOR_SLIDERS")
 
@@ -685,12 +685,14 @@ class at_default_size:
 
     # {
     #   "責務": {"__exit__": "作った部品を登録して体型を戻す"},
-    #   "処理": ["新規オブジェクトと衣装・インナーの服の形を記録する", "キャッシュを消して退避した体型を適用する"],
+    #   "処理": ["衣装の長さと高さの調整を外す", "新規オブジェクトと衣装・インナーの服の形を記録する", "キャッシュを消して退避した体型を適用する"],
     #   "引数": {"exc_type": "例外の型", "exc": "例外の値", "tb": "トレースバック"},
     #   "戻り値": {"suppress": "False (例外は握りつぶさない)"}
     # }
     def __exit__(self, exc_type, exc, tb):
         mod = vb()
+        garment = kit_module("garment_adjust", True)    # 長さと高さの調整は外してから形を記録する
+        garment.release([o for c in bpy.data.collections if c.name.startswith("outfit_") for o in c.objects])
         _sync_linings(self.arm)          # 衣装を作り直すと裏地が消え、形が変わるので作り直す
         clothes = {o for c in bpy.data.collections if c.name.startswith(("outfit_", INNER)) for o in c.objects}
         for o in bpy.data.objects:          # 作り直された服だけ記録し直す (毎回記録すると誤差が積もる)
@@ -1575,6 +1577,68 @@ def _restore_style(arm, key, parts, decor):
             pass                        # 丈を変えて置く場所が無くなった飾りは捨てる
 
 
+# ---------------------------------------------------------------- 部位の長さと高さ
+# {
+#   "責務": {"adjust_targets": "着ている衣装のうち、その部位を持つコレクションを返す"},
+#   "処理": ["枠ごとに選んだ衣装を見て、その枠に部位があるものを集める"],
+#   "引数": {"arm": "対象のアーマチュア", "group": "部位名"},
+#   "戻り値": {"colls": "衣装コレクションの一覧"}
+# }
+def adjust_targets(arm, group):
+    ga = kit_module("garment_adjust", True)
+    out = []
+    for slot in SLOTS:
+        coll = outfit_root(pick(arm, slot)) if worn(arm, slot) else None
+        if coll and coll not in out and any(ga.group_of(o.get("part", "other")) == group and slot_of(o) == slot
+                                            for o in coll.objects if o.type == "MESH"):
+            out.append(coll)
+    return out
+
+
+# {
+#   "責務": {"get_adjust": "部位の長さか高さの今の指定 (cm) を返す"},
+#   "処理": ["指定があれば返す", "無ければ長さは作った時の実寸、高さは 0"],
+#   "引数": {"arm": "対象のアーマチュア", "group": "部位名", "name": "length か height"},
+#   "戻り値": {"value": "cm"}
+# }
+def get_adjust(arm, group, name):
+    ga = kit_module("garment_adjust", True)
+    for coll in adjust_targets(arm, group):
+        v = ga.values(coll).get(group, {}).get(name)
+        if v is None:
+            v = ga.measure(arm, coll, group, natural=True) if name == "length" else 0.0
+        return float(v or 0.0)
+    return 0.0
+
+
+# {
+#   "責務": {"set_adjust": "着ている衣装の部位の長さか高さを変える"},
+#   "処理": ["指定を記録して形を合わせ直す", "覆いを更新する"],
+#   "引数": {"arm": "対象のアーマチュア", "group": "部位名", "length": "布の長さ cm", "height": "上下の移動 cm"},
+#   "戻り値": []
+# }
+def set_adjust(arm, group, length=None, height=None):
+    ga = kit_module("garment_adjust", True)
+    for coll in adjust_targets(arm, group):
+        ga.set_values(arm, coll, group, length, height)
+    update_cover()
+
+
+# {
+#   "責務": {"reset_adjust": "着ている衣装の長さと高さを作った時に戻す"},
+#   "処理": ["指定を消して合わせ直す", "覆いを更新する"],
+#   "引数": {"arm": "対象のアーマチュア"},
+#   "戻り値": []
+# }
+def reset_adjust(arm):
+    ga = kit_module("garment_adjust", True)
+    colls = [c for c in (outfit_root(pick(arm, s)) for s in SLOTS) if c]
+    for coll in colls:
+        ga.clear(coll)
+    ga.fit(arm, colls)
+    update_cover()
+
+
 # ---------------------------------------------------------------- 髪型
 # {
 #   "責務": {"_remove_hair": "作成済みの髪型を削除する"},
@@ -1998,6 +2062,50 @@ def _skirt_prop(name, label, lo, hi, default):
 
 
 # {
+#   "責務": {"_adjust_prop": "部位の長さか高さの入力欄を作る"},
+#   "処理": ["取得・設定の関数を持つ FloatProperty を作る"],
+#   "引数": {"group": "部位名", "name": "length か height", "label": "表示名"},
+#   "戻り値": {"prop": "FloatProperty"}
+# }
+def _adjust_prop(group, name, label):
+    # {
+    #   "責務": {"get": "部位の今の値を返す"},
+    #   "処理": ["get_adjust を呼ぶ"],
+    #   "引数": {},
+    #   "戻り値": {"value": "cm"}
+    # }
+    def get(self):
+        a = _ready()
+        return get_adjust(a, group, name) if a else 0.0
+
+    # {
+    #   "責務": {"set_": "部位の値を適用する"},
+    #   "処理": ["set_adjust を呼ぶ"],
+    #   "引数": {"v": "新しい値 (cm)"},
+    #   "戻り値": []
+    # }
+    def set_(self, v):
+        set_adjust(_ready(), group, **{name: v})
+
+    lo, hi = ADJUST[name]
+    return bpy.props.FloatProperty(name=label, min=lo, max=hi, step=50, precision=1, get=get, set=set_)
+
+
+# {
+#   "責務": {"_adjust_props": "全部位の長さと高さのプロパティを作る"},
+#   "処理": ["部位ごとに2つ定義する"],
+#   "引数": {},
+#   "戻り値": {"props": "定義の辞書"}
+# }
+def _adjust_props():
+    out = {}
+    for group, label in ADJUST["groups"].items():
+        out["al_" + group] = _adjust_prop(group, "length", label + "の長さ cm")
+        out["ah_" + group] = _adjust_prop(group, "height", label + "の高さ cm")
+    return out
+
+
+# {
 #   "責務": {"_lining_prop": "今の下衣の「裏地」チェックを作る"},
 #   "処理": ["取得・設定の関数を持つ BoolProperty を作る"],
 #   "引数": {},
@@ -2093,6 +2201,7 @@ def _edit_parts():
 def _props():
     a = {}
     a.update(_outfit_props())
+    a.update(_adjust_props())
     a.update(_hair_select_props())
     a.update(_head_props())
     a.update(_pattern_props())
@@ -2495,14 +2604,14 @@ class DU_OT_setup(bpy.types.Operator):
 
 # {
 #   "責務": {"DU_OT_reset": "体型・髪・色・付け外しを元に戻すボタン"},
-#   "フィールド": {"what": "戻す対象 (size / head / hair / color / parts)"},
+#   "フィールド": {"what": "戻す対象 (size / head / hair / color / parts / adjust)"},
 #   "処理": ["対象ごとに初期状態へ戻す"]
 # }
 class DU_OT_reset(bpy.types.Operator):
     bl_idname = "dressup.reset"
     bl_label = "元に戻す"
     bl_options = {"UNDO"}
-    what: bpy.props.EnumProperty(items=[(k, k, "") for k in ("size", "head", "hair", "color", "parts")])
+    what: bpy.props.EnumProperty(items=[(k, k, "") for k in ("size", "head", "hair", "color", "parts", "adjust")])
 
     # {
     #   "責務": {"execute": "指定の対象を元に戻す"},
@@ -2516,6 +2625,8 @@ class DU_OT_reset(bpy.types.Operator):
             return {"CANCELLED"}
         if self.what == "size":
             reset_size(arm)
+        elif self.what == "adjust":
+            reset_adjust(arm)
         elif self.what == "head":
             set_head(arm, ORIGINAL_HEAD)
         elif self.what == "hair":
@@ -2848,6 +2959,35 @@ class DU_PT_size(_Panel, bpy.types.Panel):
 
 
 # {
+#   "責務": {"DU_PT_adjust": "部位の長さと高さのパネル"},
+#   "フィールド": {"bl_idname": "パネル ID", "bl_label": "見出し", "bl_options": "初期は閉じる"},
+#   "処理": ["着ている衣装にある部位の長さと高さと戻すボタンを描く"]
+# }
+class DU_PT_adjust(_Panel, bpy.types.Panel):
+    bl_idname = "DU_PT_adjust"
+    bl_label = "長さと高さ (部位ごと)"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    # {
+    #   "責務": {"draw": "長さと高さの欄を描く"},
+    #   "処理": ["着ている衣装にある部位だけ並べる", "戻すボタンを置く"],
+    #   "引数": {"context": "Blender のコンテキスト"},
+    #   "戻り値": []
+    # }
+    def draw(self, context):
+        col, p, arm = self.layout.column(align=True), context.scene.dressup, _ready(context)
+        if not arm:
+            return
+        col.label(text="長さは布の実寸。体型を変えても変わりません")
+        for group in ADJUST["groups"]:
+            if adjust_targets(arm, group):
+                box = col.box().column(align=True)
+                box.prop(p, "al_" + group)
+                box.prop(p, "ah_" + group)
+        col.operator("dressup.reset", text="長さと高さを元に戻す").what = "adjust"
+
+
+# {
 #   "責務": {"DU_PT_hair": "髪型のパネル"},
 #   "フィールド": {"bl_idname": "パネル ID", "bl_label": "見出し"},
 #   "処理": ["髪型・色・調整と戻すボタンを描く"]
@@ -2938,7 +3078,7 @@ class DU_Prefs(bpy.types.AddonPreferences):
         self.layout.prop(self, "kit_dir")
 
 
-_PANELS = (DU_PT_main, DU_PT_size, DU_PT_head, DU_PT_hair, DU_PT_pattern, DU_PT_decor, DU_PT_make, DU_PT_color)
+_PANELS = (DU_PT_main, DU_PT_size, DU_PT_adjust, DU_PT_head, DU_PT_hair, DU_PT_pattern, DU_PT_decor, DU_PT_make, DU_PT_color)
 
 
 # {
@@ -2957,6 +3097,9 @@ def register():
         bpy.utils.register_class(c)
     bpy.types.Scene.dressup = bpy.props.PointerProperty(type=props)
     bpy.app.driver_namespace["dressup_classes"] = [props, DU_OT_setup, DU_OT_reset, DU_OT_edit, *_PANELS]
+    editor = kit_module("outfit_editor_ui")     # 衣装エディタのパネル
+    if editor:
+        editor.register()
 
 
 # {
@@ -2966,6 +3109,9 @@ def register():
 #   "戻り値": []
 # }
 def unregister():
+    editor = sys.modules.get("outfit_editor_ui")
+    if editor:
+        editor.unregister()
     if hasattr(bpy.types.Scene, "dressup"):
         del bpy.types.Scene.dressup
     # ファイルを開き直すと記録が消えるので、その場合はこのモジュールのクラスを対象にする

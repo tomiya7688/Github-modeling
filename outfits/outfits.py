@@ -23,6 +23,7 @@ sys.path.insert(0, ROOT)
 from mathutils.bvhtree import BVHTree
 import outfit_templates as T
 import outfit_decor as D
+import garment_adjust as ga
 import vr_body as vb
 
 PREFIX = "outfit_"
@@ -79,7 +80,7 @@ def _coll(key, create=False):
 # ---------------------------------------------------------------- 体型 (vr_body)
 # {
 #   "責務": {"_track": "後から作った服を体型調整の対象に入れる"},
-#   "処理": ["座標を保存する", "キャッシュを消す"],
+#   "処理": ["長さと高さの調整を外す", "座標を保存する", "キャッシュを消す"],
 #   "引数": {"arm": "体の骨 (アーマチュア)", "objs": "対象オブジェクトの列"},
 #   "戻り値": []
 # }
@@ -87,6 +88,7 @@ def _track(arm, objs):
     """後から作った服を vr_body の調整対象に入れる (素の体型のときの座標を覚える)。"""
     if not arm.get("vrb"):
         return
+    ga.release(objs)
     for o in objs:
         me = o.data
         vb._put(me, "vrb_base", vb._coords(me.vertices, len(me.vertices)))
@@ -115,24 +117,25 @@ def _plain(arm):
 
 # {
 #   "責務": {"_restore": "控えた体型を適用し直す"},
-#   "処理": ["体型を適用して柄を貼り直す"],
+#   "処理": ["体型を適用する", "衣装の長さと高さを合わせて柄を貼り直す"],
 #   "引数": {"arm": "体の骨 (アーマチュア)", "saved": "戻すための体型の指定"},
 #   "戻り値": []
 # }
 def _restore(arm, saved):
     if saved:
         vb.apply(arm, **saved)
-        refresh_patterns(arm)
+    refresh_patterns(arm)
 
 
 # {
 #   "責務": {"refresh_patterns": "柄を今の形に貼り直す"},
-#   "処理": ["柄のある服の UV を作り直す"],
+#   "処理": ["衣装の長さと高さを合わせ直す", "柄のある服の UV を作り直す"],
 #   "引数": {"arm": "体の骨 (アーマチュア)"},
 #   "戻り値": []
 # }
 def refresh_patterns(arm):
-    """柄を今の形に貼り直す (実寸のまま)。vr_body.apply を直接呼んだあとに使う。"""
+    """柄を今の形に貼り直す (実寸のまま)。vr_body.apply を直接呼んだあとに使う。衣装の長さも指定の実寸に合わせる。"""
+    ga.fit(arm)
     for o in bpy.data.objects:
         if o.type == "MESH" and "pat" in o and o.parent == arm:
             D.project_uv(arm, o)
@@ -178,6 +181,7 @@ def set_size(ctx, **params):
     arm = ctx.arm
     follow_underwear(ctx)
     if not arm.get("vrb"):
+        ga.release(bpy.data.objects)
         vb._remember(arm)
     if params.get("height") is not None:
         params["height"] = min(max(float(params["height"]), HEIGHT_RANGE[0]), HEIGHT_RANGE[1])
@@ -379,6 +383,8 @@ def set_skirt(key, ctx, length=None, flare=None, thickness=None, reset=False):
     if not has_skirt(key):
         return False
     opts = {} if reset else get_skirt(key)
+    if length is not None or reset:                    # 丈を選び直したら実寸の指定は捨てる
+        ga.clear(coll, "skirt", "length")
     for n, v, hi in (("length", length, 1.0), ("flare", flare, 0.35), ("thickness", thickness, 0.02)):
         if v is not None:
             opts[n] = min(max(float(v), 0.0), hi)
@@ -596,6 +602,7 @@ def _edit(key, ctx, fn):
     saved = _plain(ctx.arm)
     try:
         f = T.Fit(ctx.V, ctx.arm, ctx.body, coll, key)
+        ga.release(coll.objects)
         r = fn(f, coll)
         T.sit_keys(f, [o for o in coll.objects if "decor_id" in o])
         _track(ctx.arm, coll.objects)

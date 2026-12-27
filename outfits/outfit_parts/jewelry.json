@@ -1,0 +1,12 @@
+[
+ {"key": "bracelet", "name": "腕輪", "base": "band", "category": "アクセサリー", "params": {"region": 2, "width": 0.6, "thick": 1.2, "gap": 1.0, "gloss": 0.9}, "color": [236, 214, 150], "anchor": {"target": "body", "ref": [0.55, 0.05, 1.368], "normal": [0, 1, 0]}},
+ {"key": "anklet", "name": "足輪", "base": "band", "category": "アクセサリー", "params": {"region": 1, "width": 0.6, "thick": 1.2, "gap": 1.0, "gloss": 0.9}, "color": [236, 214, 150], "anchor": {"target": "body", "ref": [0.047, 0.05, 0.19], "normal": [0, 1, 0]}},
+ {"key": "chain_bracelet", "name": "鎖の腕輪", "base": "chain", "params": {"region": 2, "loop": 17, "link": 6}, "color": [236, 214, 150], "anchor": {"target": "body", "ref": [0.55, 0.05, 1.368], "normal": [0, 1, 0]}},
+ {"key": "chain_anklet", "name": "鎖の足輪", "base": "chain", "params": {"region": 1, "loop": 23, "link": 6}, "color": [236, 214, 150], "anchor": {"target": "body", "ref": [0.047, 0.05, 0.19], "normal": [0, 1, 0]}},
+ {"key": "pom_hair", "name": "髪のボンボン", "base": "pom", "category": "髪飾り", "color": [238, 132, 172], "anchor": {"target": "head", "ref": [-0.07, 0.07, 0.17], "normal": [-0.6, 0.55, 0.55]}},
+ {"key": "neck_choker", "name": "首のチョーカー", "base": "band", "category": "帯・チョーカー", "params": {"region": 3, "metal": 1, "width": 1.6, "gap": 1.2}, "anchor": {"target": "body", "ref": [0.0, 0.05, 1.432], "normal": [0, 1, 0]}},
+ {"key": "leg_choker", "name": "足用チョーカー (フリル)", "base": "band", "category": "帯・チョーカー", "params": {"region": 1, "trim": 1, "width": 2.2}, "anchor": {"target": "body", "ref": [0.07, 0.1, 0.66], "normal": [0, 1, 0]}},
+ {"key": "katyusha", "name": "カチューシャ", "base": "band", "category": "髪飾り", "params": {"region": 4, "head_mode": 1, "open": 150, "cut": 180, "trim": 1, "width": 1.4}, "anchor": {"target": "head", "ref": [0, 0, 0.2], "normal": [0, 0, 1]}},
+ {"key": "hachimaki", "name": "はちまき", "base": "band", "category": "髪飾り", "params": {"region": 4, "width": 2.4}, "anchor": {"target": "head", "ref": [0, 0.1, 0.12], "normal": [0, 1, 0]}},
+ {"key": "waist_band", "name": "腰の飾り帯", "base": "band", "category": "帯・チョーカー", "params": {"region": 5, "metal": 2, "width": 3.0}, "anchor": {"target": "body", "ref": [0.0, 0.14, 1.03], "normal": [0, 1, 0]}}
+]

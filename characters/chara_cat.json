@@ -1,0 +1,12 @@
+{
+ "reference": "refs/presets/cat_hoodie.jpg",
+ "outfit": "preset_cat_hoodie",
+ "hair": [208, 224, 240],
+ "hair_tip": [174, 214, 236],
+ "iris": [[66, 14, 26], [132, 40, 54], [186, 76, 84], [226, 128, 124], [255, 214, 204]],
+ "brow": [150, 160, 184],
+ "lash": [96, 70, 92],
+ "expression": {"MTH_Joy": 0.35, "BRW_Fun": 0.4},
+ "face_view": 0.6,
+ "wrist_x": 0.31
+}

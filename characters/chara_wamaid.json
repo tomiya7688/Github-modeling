@@ -1,0 +1,22 @@
+{
+ "base": "Victoria_Rubin",
+ "head": "wamaid_purple",
+ "outfit": "wamaid_pink",
+ "reference": "refs/next/wamaid_purple.png",
+ "output": "output/wamaid",
+ "hidden_materials": ["Tops", "Shoes"],
+ "hidden_underwear": ["drawers", "strap"],
+ "skin": {"shadow": [0.86, 0.66, 0.68], "lit_range": [-0.2, 0.3]},
+ "pose": {
+  "arms": {"R": {"wrist": [0.33, 0.04, 0.95], "pole": [0.4, -1, 0], "aim": [0.25, 0.1, -1], "palm": [-1, 0.1, -0.1]},
+           "L": {"wrist": [-0.085, 0.238, 1.182], "pole": [-1, -0.3, -0.7], "aim": [0.95, -0.1, 0.45], "palm": [0, -1, 0]}},
+  "fingers": {"Index": [6, 8, 6], "Middle": [8, 10, 8], "Ring": [12, 14, 10], "Little": [14, 18, 12]},
+  "head_tilt": 7
+ },
+ "views": {
+  "like_ref": [18, 1.08, [0.0, 0, 1.24], [768, 1280]],
+  "front": [0, 1.86, [0, 0, 0.89], [768, 1280]],
+  "back": [180, 1.86, [0, 0, 0.89], [768, 1280]],
+  "face": [0, 0.46, [0, 0, 1.55], [768, 768]]
+ }
+}

@@ -1,0 +1,11 @@
+{
+ "reference": "refs/presets/ribbon_blouse_skirt.jpg",
+ "outfit": "preset_ribbon_blouse",
+ "hair": [152, 94, 76],
+ "hair_tip": [176, 112, 92],
+ "iris": [[64, 16, 30], [128, 46, 66], [180, 88, 104], [222, 140, 150], [255, 222, 226]],
+ "brow": [140, 92, 80],
+ "lash": [84, 40, 42],
+ "expression": {"MTH_Fun": 0.2, "MTH_O": 0.12},
+ "face_view": 0.55
+}

@@ -64,6 +64,12 @@
     "m_shoes_color": ["靴の色", [104, 66, 70]]
   },
   "COLOR_SLIDERS": [["hue", "色あい", -0.5, 0.5], ["sat", "鮮やかさ", 0.0, 2.0], ["val", "明るさ", 0.4, 1.5]],
+  "ADJUST": {
+    "groups": {"sleeve_L": "左袖", "sleeve_R": "右袖", "body": "肩から腰まで", "skirt": "スカート", "apron": "エプロン",
+               "pants": "ズボン", "socks": "靴下", "sash": "腰帯", "collar": "襟"},
+    "length": [1.0, 200.0],
+    "height": [-15.0, 15.0]
+  },
   "body": {
     "DEFAULT_BASE": "Sendagaya_Shino",
     "LABELS": {"height": "身長", "head": "頭", "shoulder": "肩幅", "underbust": "アンダー",

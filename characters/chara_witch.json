@@ -1,0 +1,13 @@
+{
+ "reference": "refs/presets/witch_blouse.jpg",
+ "outfit": "preset_witch",
+ "hair": [232, 128, 132],
+ "hair_tip": [238, 110, 170],
+ "hair_back": [222, 72, 190],
+ "iris": [[70, 8, 10], [150, 34, 24], [214, 76, 40], [248, 140, 66], [255, 222, 160]],
+ "brow": [190, 110, 120],
+ "lash": [104, 40, 54],
+ "expression": {"MTH_Joy": 0.3, "BRW_Fun": 0.3},
+ "face_view": 0.72,
+ "tilt": 4
+}

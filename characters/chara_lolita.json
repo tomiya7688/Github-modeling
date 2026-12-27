@@ -1,0 +1,12 @@
+{
+ "reference": "refs/presets/classic_lolita.jpg",
+ "outfit": "preset_classic_lolita",
+ "hair": [188, 164, 128],
+ "hair_tip": [206, 188, 156],
+ "iris": [[12, 28, 70], [30, 66, 130], [52, 120, 170], [110, 184, 196], [220, 250, 240]],
+ "brow": [150, 126, 100],
+ "lash": [88, 62, 48],
+ "expression": {"MTH_Fun": 0.9, "EYE_Joy": 0.15},
+ "face_view": 0.55,
+ "wrist_x": 0.33
+}

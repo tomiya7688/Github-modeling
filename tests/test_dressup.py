@@ -524,6 +524,122 @@ def _test_lining(p, outfits):
 
 
 # {
+#   "責務": {"_check_lengths": "部位の布の長さが指定の cm になっていることを確かめる"},
+#   "処理": ["部位ごとに測って比べる"],
+#   "引数": {"arm": "対象のアーマチュア", "coll": "衣装のコレクション", "want": "{部位: cm}", "tag": "失敗時に示す状況名"},
+#   "戻り値": []
+# }
+def _check_lengths(arm, coll, want, tag):
+    ga = du.kit_module("garment_adjust", True)
+    for g, v in want.items():
+        got = ga.measure(arm, coll, g)
+        check(abs(got - v) < 1.0, f"{tag}: {g} の長さ {got:.1f}cm (指定 {v:.1f}cm)")
+
+
+# {
+#   "責務": {"_snapshot": "衣装の部品の座標を控える"},
+#   "処理": ["メッシュごとに座標を取る"],
+#   "引数": {"coll": "衣装のコレクション"},
+#   "戻り値": {"co": "{部品名: 座標}"}
+# }
+def _snapshot(coll):
+    return {o.name: coords(o) for o in coll.objects if o.type == "MESH"}
+
+
+# {
+#   "責務": {"_same": "座標が控えと同じか確かめる"},
+#   "処理": ["部品ごとに最大の差を比べる"],
+#   "引数": {"coll": "衣装のコレクション", "snap": "控え", "tag": "失敗時に示す状況名"},
+#   "戻り値": []
+# }
+def _same(coll, snap, tag):
+    now = _snapshot(coll)
+    bad = [n for n, c in snap.items() if n not in now or len(now[n]) != len(c) or np.abs(now[n] - c).max() > 1e-4]
+    check(not bad, f"{tag}: 形が違う部品 {bad[:4]}")
+
+
+# {
+#   "責務": {"_test_adjust_values": "長さと高さを指定し、累積せず体型を変えても実寸が保たれることを確かめる"},
+#   "処理": ["作った時の実寸を控える", "指定して測る", "体型と身長を変えて測る", "往復と指定し直しで形が同じか調べる", "元に戻す"],
+#   "引数": {"arm": "対象のアーマチュア", "p": "画面のプロパティ", "k": "衣装キー"},
+#   "戻り値": []
+# }
+def _test_adjust_values(arm, p, k):
+    ga = du.kit_module("garment_adjust", True)
+    p.outfit = k
+    coll = du.outfit_root(k)
+    base = _snapshot(coll)
+    groups = [g for g in ("sleeve_L", "sleeve_R", "body") if g in ga.groups(coll)]
+    natural = {g: ga.measure(arm, coll, g) for g in ga.groups(coll) if ga.measure(arm, coll, g) is not None}
+    du.set_size(arm, bust=1.35)
+    _check_lengths(arm, coll, {g: natural[g] for g in groups}, f"{k} 胸を大きく (指定なし)")
+    du.reset_size(arm)
+    _same(coll, base, f"{k} 体型を戻す")
+    want = {g: natural[g] * f for g, f in zip(groups, (1.3, 0.7, 1.15))}
+    for g, v in want.items():
+        setattr(p, "al_" + g, v)
+    _check_lengths(arm, coll, want, f"{k} 長さを指定")
+    set_shape = _snapshot(coll)
+    for g, v in want.items():
+        du.set_adjust(arm, g, length=v)
+    _same(coll, set_shape, f"{k} 同じ値を入れ直す")
+    for tag, size in (("胸", {"bust": 1.35}), ("身長180", {"height": 180}), ("身長145", {"height": 145})):
+        du.set_size(arm, **size)
+        _check_lengths(arm, coll, want, f"{k} {tag}")
+        du.reset_size(arm)
+    _same(coll, set_shape, f"{k} 体型を往復")
+    du.ensure_outfit(arm, k, rebuild=True)
+    du.apply_visibility(arm)
+    _check_lengths(arm, coll, want, f"{k} 作り直し")
+    bpy.ops.dressup.reset(what="adjust")
+    base = _snapshot(coll)                  # 作り直した服の形を基準にする
+    for g, v in want.items():
+        du.set_adjust(arm, g, length=v)
+    p.ah_skirt = p.ah_body = 3.0
+    check_state(f"{k} 高さ")
+    du.set_size(arm, height=150)
+    check(abs(p.ah_body - 3.0) < 1e-4 and abs(getattr(p, "al_" + groups[0]) - want[groups[0]]) < 0.01,
+          f"{k}: 体型を変えると指定値が変わった")
+    du.reset_size(arm)
+    bpy.ops.dressup.reset(what="adjust")
+    _same(coll, base, f"{k} 長さと高さを元に戻す")
+
+
+# {
+#   "責務": {"_test_hem_follows": "スカートの長さを変えると裾の縁が布の下端に付いていくことを確かめる"},
+#   "処理": ["長さを変える", "裾の縁の下端と、スカートと段の下端を比べる", "元に戻す"],
+#   "引数": {"arm": "対象のアーマチュア", "p": "画面のプロパティ", "k": "衣装キー"},
+#   "戻り値": []
+# }
+def _test_hem_follows(arm, p, k):
+    p.outfit = k
+    coll = du.outfit_root(k)
+    cloth = [o for o in coll.objects if o.get("part") == "skirt" or o.name.endswith("_tier")]
+    edges = [o for o in coll.objects if "hemedge" in o.name]
+    if not cloth or not edges:
+        return
+    natural = du.get_adjust(arm, "skirt", "length")
+    for rate in (0.6, 1.4):
+        du.set_adjust(arm, "skirt", length=natural * rate)
+        low = [min(coords(o)[:, 2].min() for o in objs) for objs in (cloth, edges)]
+        check(abs(low[0] - low[1]) < 0.02, f"{k} 長さ {rate}: 裾の縁が離れた (布 {low[0]:.3f} 縁 {low[1]:.3f})")
+        bpy.ops.dressup.reset(what="adjust")
+
+
+# {
+#   "責務": {"_test_adjust": "部位ごとの長さと高さを代表の衣装で確かめる"},
+#   "処理": ["両袖と身頃がある衣装を含む2着で値を調べる", "段のあるスカートで裾の追従を調べる"],
+#   "引数": {"arm": "対象のアーマチュア", "p": "画面のプロパティ", "outfits": "衣装キーの一覧"},
+#   "戻り値": []
+# }
+def _test_adjust(arm, p, outfits):
+    for k in [k for k in ("maid", "casual") if k in outfits]:
+        _test_adjust_values(arm, p, k)
+    for k in [k for k in ("blouse_skirt", "white") if k in outfits]:
+        _test_hem_follows(arm, p, k)
+
+
+# {
 #   "責務": {"_test_one_outfit_size": "1つの衣装を全体型で調べる"},
 #   "処理": ["素の体型の覆いと辺を記録する", "体型ごとに突き抜け・足元・頭を調べる"],
 #   "引数": {"arm": "対象のアーマチュア", "k": "衣装キー"},
@@ -794,6 +910,7 @@ def main():
     _test_random(arm, p, rnd, outfits)
     _test_strip(arm, p)
     _test_skirt(p, outfits)
+    _test_adjust(arm, p, outfits)
     _test_lining(p, outfits)
     _test_body_size(arm, p, outfits, hairs, base)
     _test_hair_color(p)

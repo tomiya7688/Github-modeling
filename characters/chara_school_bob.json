@@ -1,0 +1,11 @@
+{
+ "reference": "refs/presets/school_cardigan.jpg",
+ "outfit": "sailor",
+ "hair": [244, 214, 150],
+ "hair_tip": [250, 232, 184],
+ "iris": [[50, 32, 20], [96, 64, 40], [140, 100, 64], [186, 146, 100], [240, 220, 180]],
+ "brow": [198, 160, 112],
+ "lash": [96, 66, 48],
+ "expression": {"MTH_Joy": 0.25, "BRW_Fun": 0.5},
+ "face_view": 0.52
+}

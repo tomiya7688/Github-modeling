@@ -1,0 +1,12 @@
+{
+ "reference": "refs/presets/fantasy_black_gold.png",
+ "outfit": "chara_black",
+ "hair": [62, 70, 112],
+ "hair_tip": [52, 140, 150],
+ "iris": [[4, 40, 44], [8, 90, 88], [20, 148, 128], [80, 206, 170], [210, 255, 232]],
+ "brow": [70, 82, 116],
+ "lash": [34, 34, 62],
+ "expression": {"MTH_Fun": 0.45, "BRW_Angry": 0.12},
+ "face_view": 0.52,
+ "wrist_x": 0.34
+}

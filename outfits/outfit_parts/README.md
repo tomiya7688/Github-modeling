@@ -1,0 +1,37 @@
+# 部品の足し方 (outfit_parts/)
+
+このフォルダにファイルを足すだけで、衣装エディタの部品一覧に出ます (「部品一覧を更新」または再起動)。
+名前が `_` で始まるファイルは部品として読みません。
+
+## Python の部品 (`xxx.py`)
+
+```python
+from _oe_common import *          # part, CHEST / WAIST / SKIRT / HAIR, sheet, flat, tube_uv, cloth_of, heart_outline ...
+
+def my_part(c):                   # 作る関数。引数は1つ
+    r = c.p["size"] / 200         # 調整値
+    flat(c, "name", ellipse(0, 0, r, r), c.color)
+
+PARTS = [
+    part("key", "表示名", "分類", my_part, "point",
+         {"size": ("大きさ cm", 3.0, 0.5, 10.0)},          # 調整値 {名前: (表示名, 既定, 最小, 最大)}
+         color=(250, 214, 100), color2=(255, 255, 255), anchor=CHEST),
+]
+```
+
+- kind: `point` = 好きな点に置く / `body` = 体に合わせて作る服 / `edge` = 服の縁に沿う。
+- `c` の中身: `c.f` (outfit_templates.Fit。grid / tube / frill / button / mat が使える), `c.p` (調整値), `c.color`, `c.color2`,
+  `c.item` (置いた指定), `c.base` (衣装本体の Fit), `c.anchor` (置き場所の記録),
+  `c.place` (kind=point のみ。`c.place.put(u, v, w)` = 右・上・浮き (m) → 世界座標。移動・回転・大きさ・面への沿わせ込み。
+  `c.place.origin / n / u / v`, `c.place.surf` は下の面)。
+- 任意の指定: `anchor` (既定の置き場所 `{"target": "body"/"head", "ref": [x,y,z], "normal": [..]}`)、
+  `anchor2` (終点。`c.end` に (点, 法線))、`conform=False` (面に沿わせず平面のまま)。
+- 布は1枚の面で作ること (厚み付けをしない)。面からの浮きは 0.5〜1mm。
+- 重ね順は `layers.json` の `items` にキーを書くと指定できる (書かなければ分類 `part=` から決まる)。
+
+## 初期値だけ違う部品 (`xxx.json`)
+
+```json
+[{"key": "new_key", "name": "表示名", "base": "元の部品のキー", "params": {"size": 10},
+  "color": [96, 130, 220], "category": "分類", "anchor": {"target": "body", "ref": [0, 0.14, 1.1], "normal": [0, 1, 0]}}]
+```
