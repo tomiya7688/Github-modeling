@@ -1,4 +1,4 @@
---
+---
 name: blender-kit
 description: このプロジェクトで Blender のモデルやスクリプトを作る・直すときの規則と手順
 ---
