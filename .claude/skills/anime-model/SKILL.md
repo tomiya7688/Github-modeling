@@ -8,15 +8,15 @@ description: アニメ調 (VRoid / MMD 風) の女性型キャラ素体を、実
 ## 使うもの
 | ファイル | 役割 |
 |---|---|
-| `analyze_vrm.py` | VRM を直接解析し、要約値を `output/gen/measure.json`、説明を `docs/vroid_anatomy.md` に書く |
-| `gen_base.py` | 要約値だけから素体を生成 (`--height --girth --head --blend --render`) |
+| `tools/analyze_vrm.py` | VRM を直接解析し、要約値を `output/gen/measure.json`、説明を `docs/vroid_anatomy.md` に書く |
+| `legacy/gen_base.py` | 要約値だけから素体を生成 (`--height --girth --head --blend --render`) |
 | `.claude/skills/anime-model/overlay.py` | 髪を外した顔を重ね、外形と目・眉の差を mm で出す (`overlay.png`) |
 | `.claude/skills/anime-model/compare.py` | 参照 VRM と生成物を並べる。表情と耳・あごの確認画像も出す |
 | `.claude/skills/anime-model/params.py` | 部位別の調整値を振って閉じ方と見た目を確かめる |
 
 ```
-python3 -I analyze_vrm.py <vroidフォルダ> output/gen/measure.json docs/vroid_anatomy.md
-blender -b -t 2 --factory-startup --python-exit-code 1 --python gen_base.py -- --blend output/gen/anime_base.blend
+python3 -I tools/analyze_vrm.py <vroidフォルダ> output/gen/measure.json docs/vroid_anatomy.md
+blender -b -t 2 --factory-startup --python-exit-code 1 --python legacy/gen_base.py -- --blend output/gen/anime_base.blend
 blender -b -t 2 --factory-startup --python-exit-code 1 --python .claude/skills/anime-model/overlay.py -- <参照.vrm> output/gen
 blender -b -t 2 --factory-startup --python-exit-code 1 --python .claude/skills/anime-model/compare.py -- <参照.vrm> output/gen
 blender -b -t 2 --factory-startup --python-exit-code 1 --python .claude/skills/anime-model/params.py -- output/gen
@@ -82,10 +82,10 @@ blender -b -t 2 --factory-startup --python-exit-code 1 --python .claude/skills/a
 
 ## 最重要: 出来の良い土台の顔は形を変えない (依頼者評価で確定)
 - VRoid の素顔は、目の拡大・輪郭の削り直し・口の移動・まつ毛の追加を重ねるほど「可愛くない」になった。上の顔の整形手順は依頼者が形の変更を求めた場合だけ使う。
-- キャラ化は色 (瞳・まつ毛・眉・髪) と衣装で行う。前髪は土台のもの (vr_maid.py の MAID_FACE=1/4, swap_bangs)。
+- キャラ化は色 (瞳・まつ毛・眉・髪) と衣装で行う。前髪は土台のもの (characters/vr_maid.py の MAID_FACE=1/4, swap_bangs)。
 - 直しを重ねて評価が下がったら、早い段階で改造前と並べて見せる。
 
-## 髪を房で作る (maid_hair.py)
+## 髪を房で作る (hair/maid_hair.py)
 - うまくいった手順: 元の髪の帯は変形して使い回さず、通る点 (Catmull-Rom) + 幅の先細り + 稜線のあるレンズ断面で閉じた房を作る。層 = 頭皮の殻 / つむじから放射 / 前髪 (下に敷く束 + 交差する束 + 細い遊び毛) / 顔の横 / おくれ毛 / ツインテール (位相をそろえた 3 群 + 芯 + 遊び毛) / 後ろ。
 - 目の上は束の先を虹彩の上端より上で止め、間だけを眉間へ落とす。素顔の形は触らない。
 - 色は高さで変える UV (根元は桃藤色 → 毛先は水色寄り)。天使の輪は画像の一定の行にぎざぎざで描く。髪の輪郭線は体より細く (0.65mm)。
@@ -93,7 +93,7 @@ blender -b -t 2 --factory-startup --python-exit-code 1 --python .claude/skills/a
 - 失敗: 額は顔の面が髪の外形 (楕円体) より前に出て肌がのぞく → 前半分は顔への光線で押し出す。前髪の根元を表面に置くと切り口が角ばって見える → 頭の内側から出す。髪飾りの×は前髪に沈む → 周囲の房の手前に置き直す。
 
 ## 特定の素顔を一から再現する (プリセット)
-- `gen_base.py -- --preset face1|face4`。形は `make_preset.py` が作る `face_presets.json`、描き込みと髪は gen_base.py の `PRESETS`。反復は `practice.py -- face1 <作業フォルダ>`。
+- `legacy/gen_base.py -- --preset face1|face4`。形は `make_preset.py` が作る `face_presets.json`、描き込みと髪は gen_base.py の `PRESETS`。反復は `practice.py -- face1 <作業フォルダ>`。
 - 平均値を直すより、目標1体の細かい断面 (高さ35段×幅20点) をそのまま使う方が速く似る。輪郭の整形 (shape_jaw) と強い平滑化は切る。上の「ふっくら」等の整形指示より素顔との一致を優先する。
 - 眉・まつ毛の帯を作り込むより、正面描画の拡大を見て多角形と楕円を透過の絵に描き、顔の表面に沿う面へ貼る。瞳も拡大図の層 (縦の色変化 → 形 → 縁 → 反射) で描く。
 - 目標は影も輪郭線もない描画。生成側も影を薄くし、輪郭線を引かない (頬の赤茶の線が一番「違う顔」に見える)。
@@ -104,12 +104,12 @@ blender -b -t 2 --factory-startup --python-exit-code 1 --python .claude/skills/a
 - 口は小さめ。お手本より小さくてよい (素顔でも口の横幅だけは詰める: MOUTH_SHRINK)。
 - 髪は房の寄せ集めではなく「髪型」(分け目・束ね位置・毛の流れ・毛先のまとまり) を先に決めて作る。
 
-## 手のポーズ (vr_maid.py)
+## 手のポーズ (characters/vr_maid.py)
 - 指は世界軸でなく手のひらの向き基準で曲げる (`curl_fingers`: 人差し指→小指で深く、開きは中指へ寄せる)。持ち物は先に指を組み (`touch_thumb`)、指先の位置から置く。
 - 手は指の向き+手のひらの向きで指定し (`aim_hand`)、ひねりの6割は前腕へ。カフスは手首の実寸の楕円に合わせる。確認は両手を正面・横・手のひら・甲から拡大する。
 
 ## 髪型の作り方と直し方 (docs/hair_guide.md)
-- 順番: 分け目・束ね位置・区分ごとの外形 → 大束 (毛先の行き先) → 房 → 遊び毛 (束 1 つに 2 本まで)。区分は hair_style.py、髪型は maid_hair.py の definition()。
+- 順番: 分け目・束ね位置・区分ごとの外形 → 大束 (毛先の行き先) → 房 → 遊び毛 (束 1 つに 2 本まで)。区分は hair/hair_style.py、髪型は hair/maid_hair.py の definition()。
 - 細い房・はねる遊び毛・急なカールを足すと「跳ね回って汚い」になる。元絵の線は塗り (テクスチャの筋) で出す。
 - カールは大束ごとに 50〜80 度、点を 20 以上。点が少ないと平らに折れ、150 度以上は先が突き出る。
 - 直すときは前の版を同じ定義に移して土台にし、1 周 1 項目で並べて比べ、良いと言えない変更は戻す。
