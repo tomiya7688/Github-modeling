@@ -5,6 +5,7 @@ import sys
 
 import bmesh
 import bpy
+from mathutils.bvhtree import BVHTree
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
@@ -14,12 +15,15 @@ import outfits   # noqa: E402
 import vr_body   # noqa: E402
 import vr_maid as V   # noqa: E402
 
-BASE = "Victoria_Rubin"
+# 体と髪の土台 (腰まわりの肌が欠けていないもの) と、顔の土台
+BASE = "HairSample_Female"
+FACE_OWNER = "Victoria_Rubin"
+INNER_GAP = 0.00003   # インナーの体からの浮き (m)。服 (0.1mm) より内側
 
 
 # {
 #   "責務": { "load_base": "土台の VRoid モデルを体型調整できる状態で読み込む" },
-#   "処理": ["vr_body で読み込む", "体と顔を取り出す"],
+#   "処理": ["vr_body で体を読み込む", "顔を差し替える", "体と髪を取り出す"],
 #   "引数": {},
 #   "戻り値": ["骨 (Armature)", "顔", "体", "髪"]
 # }
@@ -27,7 +31,9 @@ def load_base():
     arm = vr_body.load(BASE)
     parts = {o.name.split(".")[0]: o for o in vr_body.meshes(arm)}
     hair = next(o for n, o in parts.items() if n.startswith("Hair"))
-    return arm, parts["Face"], parts["Body"], hair
+    face = V.swap_face(arm, parts["Face"], FACE_OWNER)
+    vr_body._remember(arm)   # 差し替えた顔も体型調整の対象にする
+    return arm, face, parts["Body"], hair
 
 
 # {
@@ -75,28 +81,150 @@ def paint_model(objects):
 
 
 # {
-#   "責務": { "merge_inner": "無地の下着を体のメッシュに結合して、体の一部にする" },
-#   "処理": ["ブラとショーツ以外の下着部品を外す", "残りを体に結合する", "体型調整の基準を取り直す"],
-#   "引数": { "arm": "骨", "body": "体のメッシュ", "under": "下着のコレクション" },
-#   "戻り値": []
+#   "責務": { "cover_layer": "覆う形のインナー1枚を、体の面を浮かせて作る" },
+#   "処理": ["体を複製する", "高さと左右の範囲で切り出す", "少し浮かせて塗る"],
+#   "引数": { "body": "体のメッシュ", "name": "名前", "z0": "下端の高さ", "z1": "上端の高さ", "xmax": "左右の範囲", "thick": "肌からの浮き", "material": "材質" },
+#   "戻り値": { "layer": "作ったインナー" }
 # }
-def merge_inner(arm, body, under):
-    # ドロワーズと飾りは服の下で突き抜けるので使わない
-    keep = [o for o in under.objects if o.name in ("panties", "bra", "bra_strap", "bra_strap.001")]
-    for o in [o for o in under.objects if o not in keep]:
-        bpy.data.objects.remove(o)
-    bpy.ops.object.select_all(action="DESELECT")
-    for o in keep + [body]:
-        o.select_set(True)
-    bpy.context.view_layer.objects.active = body
-    bpy.ops.object.join()
-    bpy.data.collections.remove(under)
-    outfits._track(arm, [body])
+def cover_layer(body, name, z0, z1, xmax, thick, material):
+    layer = body.copy()
+    layer.data = body.data.copy()
+    layer.name = name
+    for m in [m for m in layer.modifiers if m.type != "ARMATURE"]:
+        layer.modifiers.remove(m)
+    skin = skin_slots(body)
+    bm = bmesh.new()
+    bm.from_mesh(layer.data)
+    bmesh.ops.delete(bm, context="FACES", geom=[f for f in bm.faces if f.material_index not in skin])
+    for z in (z0, z1):
+        geom = list(bm.faces) + list(bm.edges) + list(bm.verts)
+        bmesh.ops.bisect_plane(bm, geom=geom, plane_co=(0, 0, z), plane_no=(0, 0, 1))
+    outside = [f for f in bm.faces
+               if not z0 <= f.calc_center_median().z <= z1 or abs(f.calc_center_median().x) > xmax]
+    bmesh.ops.delete(bm, context="FACES", geom=outside)
+    bmesh.ops.delete(bm, context="VERTS", geom=[v for v in bm.verts if not v.link_faces])
+    bm.normal_update()
+    for v, n in [(v, v.normal.copy()) for v in bm.verts]:
+        v.co += n * thick
+    bm.to_mesh(layer.data)
+    bm.free()
+    layer.data.materials.clear()
+    layer.data.materials.append(material)
+    for poly in layer.data.polygons:
+        poly.material_index = 0
+    return layer
 
 
 # {
-#   "責務": { "dress_base": "下着と体操着を着せる" },
-#   "処理": ["下着を作る", "体操着の衣装を作る", "下着を体に結合する"],
+#   "責務": { "skin_slots": "体の肌の材質番号を集める" },
+#   "処理": ["名前に肌を含む材質を選ぶ"],
+#   "引数": { "body": "体のメッシュ" },
+#   "戻り値": { "slots": "材質番号の集合" }
+# }
+def skin_slots(body):
+    return {i for i, m in enumerate(body.data.materials) if "SKIN" in m.name}
+
+
+# {
+#   "責務": { "cover_set": "切り替え先の、覆う形のインナー一式を作る" },
+#   "処理": ["タンクトップと一分丈スパッツを作る"],
+#   "引数": { "body": "体のメッシュ" },
+#   "戻り値": { "pieces": "作った部品の一覧" }
+# }
+def cover_set(body):
+    cloth = V.toon("inner_cover", color=V.lin((206, 210, 226)), shadow=(0.70, 0.66, 0.84))
+    return [cover_layer(body, "inner_tank", 1.03, 1.315, 0.14, INNER_GAP, cloth),
+            cover_layer(body, "inner_spats", 0.755, 0.995, 0.22, INNER_GAP, cloth)]
+
+
+# {
+#   "責務": { "inner_collection": "インナー一式を切り替え用のコレクションにまとめる" },
+#   "処理": ["コレクションを作る", "部品を移す", "表示の有無を決める"],
+#   "引数": { "name": "コレクション名", "pieces": "部品の一覧", "visible": "表示するか" },
+#   "戻り値": []
+# }
+def inner_collection(name, pieces, visible):
+    coll = bpy.data.collections.new(name)
+    bpy.context.scene.collection.children.link(coll)
+    for o in pieces:
+        for old in list(o.users_collection):
+            old.objects.unlink(o)
+        coll.objects.link(o)
+    coll.hide_viewport = coll.hide_render = not visible
+
+
+# {
+#   "責務": { "hollow_under_inner": "どのインナーでも隠れる範囲の体の面を抜く" },
+#   "処理": ["胸と腰の範囲にある肌の面を選ぶ", "面を消す"],
+#   "引数": { "body": "体のメッシュ" },
+#   "戻り値": [],
+#   "副作用": { "体のメッシュ": "インナーの下の面が無くなり、部品を外しても肌は出ない" }
+# }
+def hollow_under_inner(body):
+    skin = skin_slots(body)
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+
+    # {
+    #   "責務": { "covered": "面がインナーの内側かを判定する" },
+    #   "処理": ["面の中心を腰と胸の範囲と比べる"],
+    #   "引数": { "f": "面" },
+    #   "戻り値": { "inside": "内側なら True" }
+    # }
+    def covered(f):
+        c = f.calc_center_median()
+        side = max(abs(c.x) - 0.02, 0.0)
+        hips = 0.825 + 0.55 * side + 0.010 <= c.z <= 0.935 and abs(c.x) < 0.19
+        chest = 1.205 <= c.z <= 1.295 and abs(c.x) < 0.125
+        return hips or chest
+
+    drop = [f for f in bm.faces if f.material_index in skin and covered(f)]
+    print("HOLLOW", len(drop), "faces")
+    bmesh.ops.delete(bm, context="FACES_ONLY", geom=drop)
+    bm.to_mesh(body.data)
+    bm.free()
+
+
+# {
+#   "責務": { "press_to_body": "インナーを体の表面ぎりぎりに寄せる" },
+#   "処理": ["体の面の探索木を作る", "各頂点を一番近い面の少し上へ移す"],
+#   "引数": { "body": "体のメッシュ (面を抜く前)", "pieces": "インナーの部品の一覧" },
+#   "戻り値": []
+# }
+def press_to_body(body, pieces):
+    mesh = body.data
+    tree = BVHTree.FromPolygons([v.co for v in mesh.vertices], [list(p.vertices) for p in mesh.polygons])
+    for o in pieces:
+        for v in o.data.vertices:
+            point, normal, _, _ = tree.find_nearest(v.co)
+            if point is not None:
+                v.co = point + normal * INNER_GAP
+
+
+# {
+#   "責務": { "split_inner": "下着と覆うインナーを、切り替えできる部品に分ける" },
+#   "処理": ["今の1組を選ぶ", "覆う1組を作る", "使わない部品を消す", "体型調整に登録する", "下の面を抜く"],
+#   "引数": { "arm": "骨", "body": "体のメッシュ", "under": "下着のコレクション" },
+#   "戻り値": []
+# }
+def split_inner(arm, body, under):
+    # ドロワーズと飾りは服の下で突き抜けるので使わない
+    # 肩ひもは密着した服を突き抜けるので使わない
+    basic = [o for o in under.objects if o.name in ("panties", "bra")]
+    for o in [o for o in under.objects if o not in basic]:
+        bpy.data.objects.remove(o)
+    cover = cover_set(body)
+    press_to_body(body, basic + cover)
+    inner_collection("inner_basic", basic, True)
+    inner_collection("inner_cover", cover, False)
+    bpy.data.collections.remove(under)
+    outfits._track(arm, basic + cover)
+    hollow_under_inner(body)
+
+
+# {
+#   "責務": { "dress_base": "インナーと体操着を着せる" },
+#   "処理": ["下着を作る", "体操着の衣装を作る", "インナーを切り替え部品にする"],
 #   "引数": { "arm": "骨", "body": "体のメッシュ", "hair": "髪のメッシュ" },
 #   "戻り値": []
 # }
@@ -104,7 +232,7 @@ def dress_base(arm, body, hair):
     under = V.add_underwear(arm, body)
     head = arm.matrix_world @ arm.data.bones["J_Bip_C_Head"].head_local
     outfits.build_outfit("base_wear", outfits.Ctx(V, arm, body, head, hair, None))
-    merge_inner(arm, body, under)
+    split_inner(arm, body, under)
 
 
 # {
