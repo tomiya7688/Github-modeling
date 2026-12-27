@@ -1,5 +1,6 @@
 # ベージュと茶のクラシカルなロリータ。姫袖、段フリル、ヘッドドレス、ドロワーズ、編み上げの靴下と厚底靴。
 import math, os, sys
+import bmesh
 import bpy
 from mathutils import Vector
 import outfit_templates as T
@@ -15,15 +16,108 @@ DARK, GOLD, AMBER = (88, 62, 52), (232, 196, 104), (240, 190, 90)
 
 
 # {
-#   "責務": {"bodice": "胸元を閉じた身頃とふくらんだ上袖を作る"},
-#   "処理": ["二の腕までの袖の上着を丸首で作る"],
+#   "責務": {"bodice": "二の腕までのふくらんだ袖を持つ身頃を作る"},
+#   "処理": ["上着を作る", "丸首の縁のリブを外す (あとで角襟ぐりに切る)"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
 #   "戻り値": {"top": "身頃"}
 # }
 def bodice(f):
-    return T.top(f, BEIGE, hem_z=1.02, sleeve=0.34, ease=0.009, collar="stand", neck=0.035, collar_color=WHITE,
-                 frill=False, puff=0.020, drape=0.9, placket=False, cuff_color=BROWN,
+    top = T.top(f, BEIGE, hem_z=1.02, sleeve=0.34, ease=0.009, collar="none", neck=0.035,
+                 frill=False, puff=0.012, drape=0.9, placket=False, cuff_color=BROWN,
                  parts={"body": {"color": BEIGE}, "sleeve": {"color": BEIGE}})
+    for o in [o for o in f.coll.objects if "_neckrib" in o.name or "_neckedge" in o.name]:
+        bpy.data.objects.remove(o)
+    return top
+
+
+# 角襟ぐりの半分の幅と下端の高さ (基準の体の m)。下端は胸の谷間より上で、下着より上
+SQ_HALF = 0.062                  # 下端の高さは共通の P.neckline_floor で決める
+
+
+# {
+#   "責務": {"cut_square": "身頃の前を角形に切り抜いて襟元の肌を出す"},
+#   "処理": ["左右と下の線で面を分割する", "内側の面を消す"],
+#   "引数": {"f": "Fit", "top": "身頃"},
+#   "戻り値": []
+# }
+def cut_square(f, top):
+    half, low = SQ_HALF, f.z(P.neckline_floor(f))
+    bm = bmesh.new()
+    bm.from_mesh(top.data)
+    for co, no in (((half, 0, 0), (1, 0, 0)), ((-half, 0, 0), (1, 0, 0)), ((0, 0, low), (0, 0, 1))):
+        geom = list(bm.verts) + list(bm.edges) + list(bm.faces)
+        bmesh.ops.bisect_plane(bm, geom=geom, plane_co=co, plane_no=no)
+    gone = [x for x in bm.faces if abs(x.calc_center_median().x) < half and x.calc_center_median().z > low
+            and x.calc_center_median().y > f.neck_y - 0.004]
+    bmesh.ops.delete(bm, context="FACES", geom=gone)
+    bm.to_mesh(top.data)
+    bm.free()
+
+
+# {
+#   "責務": {"square_path": "角襟ぐりの切り口を左上から右上へ順に並べる"},
+#   "処理": ["切り口の辺の頂点を集める", "左辺は上から下、下辺は左から右、右辺は下から上に並べる", "胸の前面より前へ出す"],
+#   "引数": {"f": "Fit", "top": "切り抜いた身頃"},
+#   "戻り値": {"pts": "点列", "outs": "開き口から外へ向かう列"}
+# }
+def square_path(f, top):
+    half, low, eps = SQ_HALF, f.z(P.neckline_floor(f)), 2e-4
+    front = [v.co.copy() for v in top.data.vertices if v.co.y > f.neck_y - 0.01 and low - eps < v.co.z < f.z(1.392)]
+    left = sorted((p for p in front if abs(p.x + half) < eps and p.z > low + eps), key=lambda p: -p.z)
+    bottom = sorted((p for p in front if abs(p.z - low) < eps and abs(p.x) < half + eps), key=lambda p: p.x)
+    right = sorted((p for p in front if abs(p.x - half) < eps and p.z > low + eps), key=lambda p: p.z)
+    pts = []
+    for p in left + bottom + right:
+        q = P.front_y(f, top, p.x * 1.04, p.z - 0.002, gap=0.005) if p.z < f.z(1.33) else None
+        pts.append(Vector((p.x, max(p.y + 0.004, q.y if q else p.y), p.z)))
+    outs = [Vector((-1, 0.1, 0))] * len(left) + [Vector((0, 0.1, -1))] * len(bottom) + [Vector((1, 0.1, 0))] * len(right)
+    for i in range(1, len(outs) - 1):                       # 角のフリルは斜めに開く
+        outs[i] = (outs[i - 1] + outs[i] * 2 + outs[i + 1]).normalized()
+    return pts, outs
+
+
+# {
+#   "責務": {"frill_rows": "切り口から外へ開くフリルを布の上に波打たせた格子にする"},
+#   "処理": ["切り口を細かくする", "外へ広げながら身頃と胸当てに沿わせる", "ひだの山を手前へ浮かせる"],
+#   "引数": {"f": "Fit", "top": "身頃", "pts": "切り口の点列", "outs": "外向きの列", "width": "幅", "pleats": "ひだの数"},
+#   "戻り値": {"rows": "付け根から先への点列の列"}
+# }
+def frill_rows(f, top, pts, outs, width, pleats):
+    put = C.drape(f, C.pick(f, "body", "trim"))
+    n = pleats * 8
+    path, out = f.V.resample(pts, n, False), f.V.resample(outs, n, False)
+    rows = []
+    for j in range(6):
+        t = j / 5
+        row = []
+        for i in range(n):
+            wave = math.sin(2 * math.pi * i / 8)
+            d = Vector((out[i].x, 0, out[i].z)).normalized()
+            q = path[i] + d * width * t * (1 + 0.10 * wave)
+            gap = 0.006 + 0.0065 * t * (0.5 + 0.5 * wave)
+            high = q.z > f.z(1.335)                     # 肩の上は真上から、胸は前から沿わせる
+            hit = put(q if high else Vector((q.x, 0.3, q.z)), gap)
+            front = None if high else P.front_y(f, top, q.x, q.z, gap=gap)
+            y = hit.y if high else max(hit.y, front.y if front else hit.y)
+            row.append(Vector((q.x, y, max(hit.z, q.z) if high else q.z)))
+        rows.append(row)
+    return rows
+
+
+# {
+#   "責務": {"square_frill": "角襟ぐりを縁取る白いひだフリルと茶の線を付ける"},
+#   "処理": ["切り口の点列を取る", "ひだのある面を張る", "先と付け根に線を通す"],
+#   "引数": {"f": "Fit", "top": "切り抜いた身頃"},
+#   "戻り値": []
+# }
+def square_frill(f, top):
+    pts, outs = square_path(f, top)
+    if len(pts) < 4:
+        return
+    rows = frill_rows(f, top, pts, outs, 0.024, 26)
+    f.grid("neckfrill", rows, P.valley_cloth(f, WHITE, 26), "torso", 0.0008, loop=False, part="trim")
+    f.tube("neckfrill_tip", rows[-1], 0.0014, f.mat((214, 204, 196)), "torso", part="trim", line=0.0003)
+    f.tube("neckline", rows[0], 0.0028, f.mat(BROWN), "torso", part="trim")
 
 
 # {
@@ -36,7 +130,7 @@ def yoke_points(f, top, gap):
     rows = []
     for j in range(12):
         t = j / 11
-        z = 1.338 - 0.150 * t
+        z = P.neckline_floor(f) - 0.006 - 0.126 * t
         half = 0.052 - 0.010 * t
         row = [P.front_y(f, top, half * (i / 6 - 1), f.z(z), gap=gap) for i in range(13)]
         rows.append([p for p in row if p])
@@ -78,7 +172,7 @@ def chest_bow(f, top):
 
 
 # {
-#   "責務": {"collar_tie": "首の茶色い帯と小さなリボンを作る"},
+#   "責務": {"collar_tie": "肌の上の茶色い首の帯と細いリボンを作る"},
 #   "処理": ["首の帯", "首の小さなリボン"],
 #   "引数": {"f": "Fit", "top": "身頃"},
 #   "戻り値": []
@@ -86,7 +180,38 @@ def chest_bow(f, top):
 def collar_tie(f, top):
     pts, _ = P.neck_ring(f, 1.425, 0.004)
     f.tube("choker", pts, 0.0045, f.mat(BROWN), "torso", closed=True, part="collar")
-    C.bow_on(f, top, "neckbow", 0.0, 1.392, 0.024, BROWN, gap=0.012, tail=2.2)
+    p = P.skin_front(f, [f.body], 0.0, f.z(1.415), 0.009)
+    if p:
+        T.bow(f, "neckbow", p, 0.022, BROWN, normal=(0, 1, 0.1), tail=2.8)
+
+
+# {
+#   "責務": {"neck_binding": "後ろの襟ぐりに茶の縁取りを通す"},
+#   "処理": ["切り口の後ろ側の辺を角度順に並べる", "細い管を通す"],
+#   "引数": {"f": "Fit", "top": "身頃"},
+#   "戻り値": []
+# }
+def neck_binding(f, top):
+    bm = bmesh.new()
+    bm.from_mesh(top.data)
+    pts = {tuple(v.co) for e in bm.edges if e.is_boundary for v in e.verts
+           if v.co.z > f.z(1.35) and v.co.y < f.neck_y + 0.004}
+    bm.free()
+    path = sorted((Vector(p) for p in pts), key=lambda p: math.atan2(p.x, -(p.y - f.neck_y - 0.01)))
+    if len(path) > 3:
+        f.tube("neckbinding", path, 0.0022, f.mat(BROWN), "torso", part="trim")
+
+
+# {
+#   "責務": {"back_closure": "前後の切り替え線と背中の編み上げを作る"},
+#   "処理": ["前後の切り替え線", "背中の編み上げ", "後ろの襟ぐりの縁"],
+#   "引数": {"f": "Fit", "top": "身頃"},
+#   "戻り値": []
+# }
+def back_closure(f, top):
+    P.princess_seams(f, [top], 1.30, (176, 154, 120))
+    P.back_lacing(f, [top], 1.105, 1.305, 0.022, BROWN)
+    neck_binding(f, top)
 
 
 # {
@@ -112,16 +237,6 @@ def bell_rows(f, s, x0, x1, r0, r1):
 
 
 # {
-#   "責務": {"arm_w": "腕の軸の位置からウェイトを決める関数を返す"},
-#   "処理": ["同じ左右位置の軸の点の重みを使う"],
-#   "引数": {"f": "Fit", "s": "左右"},
-#   "戻り値": {"fn": "座標から骨の重みを返す関数"}
-# }
-def arm_w(f, s):
-    return lambda p: f.weights_at(P.arm_axis(f, s, abs(p.x)), "arm")
-
-
-# {
 #   "責務": {"bell_layer": "姫袖の布を一枚張り、縁を通す"},
 #   "処理": ["ひだの影を焼いた布を張る", "袖口の縁を付ける"],
 #   "引数": {"f": "Fit", "name": "部品名", "s": "左右", "rows": "格子点", "rgb": "布の色", "edge": "縁の色"},
@@ -129,7 +244,7 @@ def arm_w(f, s):
 # }
 def bell_layer(f, name, s, rows, rgb, edge):
     part = "cuff_" + ("R" if s > 0 else "L")
-    w = arm_w(f, s)
+    w = P.arm_w(f, s)
     f.grid(name, rows, P.valley_cloth(f, rgb, 9), w, 0.0007, part=part)
     f.tube(name + "_edge", rows[-1], 0.0022, f.mat(edge), w, closed=True, part=part, line=0.0003)
 
@@ -145,7 +260,7 @@ def hime_sleeve(f, s):
     bell_layer(f, "bell_under1", s, bell_rows(f, s, 0.32, 0.478, 0.038, 0.068), WHITE, (214, 204, 196))
     outer = bell_rows(f, s, 0.275, 0.450, 0.040, 0.072)
     bell_layer(f, "bell", s, outer, BEIGE, WHITE)
-    w = arm_w(f, s)
+    w = P.arm_w(f, s)
     f.tube("bellband", [a.lerp(b, 0.5) * 1.0 for a, b in zip(outer[10], outer[11])], 0.0048, f.mat(BROWN), w,
            closed=True, part="cuff_" + ("R" if s > 0 else "L"))
     pts, _ = P.arm_ring(f, s, f.x(0.262), 0.013)
@@ -292,14 +407,18 @@ def footwear(f):
 
 # {
 #   "責務": {"build": "クラシカルロリータ一式を組み立てる"},
-#   "処理": ["身頃", "胸当て", "首元", "胸のリボン", "姫袖", "スカート", "帯", "ドロワーズ", "ヘッドドレス", "靴下と靴"],
+#   "処理": ["身頃", "角襟ぐりとフリル", "胸当て", "首元", "胸のリボン", "後ろの閉じ", "姫袖", "スカート", "帯", "ドロワーズ", "ヘッドドレス", "靴下と靴"],
 #   "引数": {"f": "Fit"},
 #   "戻り値": []
 # }
 def build(f):
     top = bodice(f)
+    cut_square(f, top)
     yoke(f, top)
+    square_frill(f, top)
+    P.hide_bra(f, top)
     collar_tie(f, top)
+    back_closure(f, top)
     chest_bow(f, top)
     for s in (1, -1):
         hime_sleeve(f, s)

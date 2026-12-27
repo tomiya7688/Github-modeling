@@ -94,7 +94,7 @@ def collar_lines(f, n):
     for i in range(n):
         a = 2 * math.pi * i / n
         s, c = math.sin(a), math.cos(a)
-        inner.append(Vector((0.038 * s, f.neck_y + 0.040 * c, f.z(1.415))))
+        inner.append(Vector((0.046 * s, f.neck_y + 0.048 * c, f.z(1.400 if c > 0 else 1.400 - 0.018 * c))))
         scallop = 1 + 0.07 * abs(math.sin(a * 11))
         drop = (0.165 if c > 0 else 0.125) * abs(c) ** 1.3
         outer.append(Vector((0.112 * s * scallop, f.neck_y + 0.075 * c * scallop, f.z(1.425 - drop * scallop))))
@@ -103,7 +103,7 @@ def collar_lines(f, n):
 
 # {
 #   "責務": {"clear_front": "胸の谷の橋渡しに埋まらない位置まで襟の点を前へ出す"},
-#   "処理": ["前側で胸の高さの点だけ、胸の前面より前にする"],
+#   "処理": ["前側で胸の高さの点は胸の前面より前にする"],
 #   "引数": {"f": "Fit", "body": "身頃", "p": "襟の点"},
 #   "戻り値": {"p": "直した点"}
 # }
@@ -116,6 +116,18 @@ def clear_front(f, body, p):
 
 
 # {
+#   "責務": {"back_point": "付け襟の後ろ側の点を背中の面に沿わせる"},
+#   "処理": ["身頃と立ち襟の背面を調べる", "無い所は元の前後位置を使う"],
+#   "引数": {"f": "Fit", "obs": "下の布の列", "p": "内周と外周の間の点", "gap": "浮き"},
+#   "戻り値": {"p": "背中に沿わせた点"}
+# }
+def back_point(f, obs, p, gap):
+    q = P.face_point(f, obs, p.x, p.z, False, gap)
+    y = q.y if q and q.y < f.neck_y else p.y
+    return Vector((p.x, y, p.z))
+
+
+# {
 #   "責務": {"collar_rows": "付け襟の面を服の上に浮かせた格子にする"},
 #   "処理": ["内周と外周の間を埋める", "肩は上から、胸と背中は前後から布に沿わせる"],
 #   "引数": {"f": "Fit"},
@@ -125,10 +137,13 @@ def collar_rows(f):
     put = C.drape(f, C.pick(f, "body", "collar"))
     inner, outer = collar_lines(f, 132)
     body = [o for o in C.pick(f, "body") if o.name.endswith("_body")][0]
+    behind = [body] + [o for o in C.pick(f, "collar") if o.name.endswith("_collar")]
     rows = []
     for j in range(13):
         t = j / 12
-        rows.append([clear_front(f, body, put(a.lerp(b, t), 0.0115 + 0.003 * t)) for a, b in zip(inner, outer)])
+        mixed = [(a.lerp(b, t), 0.0115 + 0.003 * t) for a, b in zip(inner, outer)]
+        rows.append([back_point(f, behind, p, g) if p.y < f.neck_y - 0.022 else clear_front(f, body, put(p, g))
+                     for p, g in mixed])
     return rows
 
 
@@ -153,6 +168,108 @@ def detached_collar(f):
 
 
 # {
+#   "責務": {"stand_rows": "前で左右に分かれる立ち襟の片側の格子点を作る"},
+#   "処理": ["首のまわりに立ち上げる", "前の中央は低くして V 字の切れ込みにする", "上ほど少し開く"],
+#   "引数": {"f": "Fit", "s": "左右"},
+#   "戻り値": {"rows": "下から上への点列の列"}
+# }
+def stand_rows(f, s):
+    low, _ = P.neck_ring(f, 1.412, 0.0, 72)
+    rows = []
+    for j in range(6):
+        t = j / 5
+        row = []
+        for k in range(30):
+            u = k / 29
+            a = s * (0.07 + (math.pi - 0.07) * u)
+            base = low[int(round(a / (2 * math.pi) * 72)) % 72]
+            out = Vector((math.sin(a), math.cos(a), 0))
+            r = max(math.hypot(base.x, base.y - f.neck_y), 0.036) + 0.009 + 0.007 * t ** 2
+            h = 0.022 + 0.020 * T.smooth01(u / 0.28)                  # 前は低く、横で高くなる
+            drop = 0.008 * (1 - T.smooth01(u / 0.35))                 # 前の襟先は下へ
+            row.append(Vector((0, f.neck_y, f.z(1.408) - drop + h * t)) + out * r)
+        rows.append(row)
+    return rows
+
+
+# {
+#   "責務": {"stand_collar": "厚みのある白い立ち襟と上端のひだフリルを作る"},
+#   "処理": ["1 枚の面を張る (裏打ちはしない)", "上下と前端を太い縁でつなぐ", "上端にフリル、下に影の線を付ける"],
+#   "引数": {"f": "Fit"},
+#   "戻り値": []
+# }
+def stand_collar(f):
+    white = f.cloth(WHITE, (("grad", 0.55, 0.0, T.shade_of(WHITE), 0.45),), size=(128, 128))
+    for s in (1, -1):
+        rows = stand_rows(f, s)
+        f.grid("standcollar", rows, white, "torso", 0.0010, loop=False, part="collar")
+        rim = [r[0] for r in rows] + rows[-1][1:]
+        f.tube("standcollar_rim", rim, 0.0030, f.mat(WHITE), "torso", part="collar", line=0.0008)
+        outs = [Vector((p.x, p.y - f.neck_y, 0)).normalized() for p in rows[-1]]
+        f.frill("standcollar_frill", rows[-1], [o * 0.8 + Vector((0, 0, 1)) for o in outs], outs, 0.014,
+                f.mat(WHITE), "torso", closed=False, pleats=17, part="collar")
+        low = [p + Vector((p.x, p.y - f.neck_y, 0)).normalized() * 0.008 + Vector((0, 0, -0.002))
+               for p in rows[0] if p.y > f.neck_y]                     # 影は前側だけ
+        f.tube("standcollar_shadow", low, 0.0030, f.mat((108, 100, 136)), "torso", part="collar", line=0)
+
+
+# {
+#   "責務": {"collar_tips": "立ち襟の前の左右に下へ折れた尖った襟先を付ける"},
+#   "処理": ["襟の前の下端から付け襟の上へ三角の面を張る", "縁と下の影を付ける"],
+#   "引数": {"f": "Fit"},
+#   "戻り値": []
+# }
+def collar_tips(f):
+    put = C.drape(f, [o for o in C.pick(f, "body", "collar") if o.name.endswith(("_body", "capecollar"))])
+    white = f.cloth(WHITE, (("grad", 0.0, 1.0, T.shade_of(WHITE), 0.3),), size=(64, 64))
+    for s in (1, -1):
+        root = [Vector((s * x, 0.3, f.z(z))) for x, z in ((0.004, 1.401), (0.022, 1.406), (0.040, 1.412))]
+        tip = Vector((s * 0.026, 0.3, f.z(1.372)))
+        rows = []
+        for j in range(7):
+            t = j / 6
+            line = [a.lerp(tip, t * 0.96) for a in root]
+            rows.append([put(p, 0.010 + 0.004 * t) for p in f.V.resample(line, 9, False)])
+        f.grid("collartip", rows, white, "torso", 0.0009, loop=False, part="collar")
+        edge = [r[0] for r in rows] + [r[-1] for r in rows[::-1]]
+        f.tube("collartip_edge", edge, 0.0018, f.mat(LINE), "torso", part="collar", line=0.0006)
+        f.tube("collartip_shadow", [p + Vector((0, -0.003, -0.0040)) for p in edge], 0.0024,
+               f.mat((108, 100, 136)), "torso", part="collar", line=0)
+
+
+# {
+#   "責務": {"collar_step": "付け襟の外周の下に影の段を付けて厚みを出す"},
+#   "処理": ["外周を少し下げた影色の管を置く"],
+#   "引数": {"f": "Fit"},
+#   "戻り値": []
+# }
+def collar_step(f):
+    edge = [o for o in C.pick(f, "collar") if o.name.endswith("capecollar_edge")]
+    if not edge:
+        return
+    n = 132
+    pts = [sum((v.co for v in edge[0].data.vertices[i * 8:i * 8 + 8]), Vector()) / 8 for i in range(n)]
+    f.tube("capecollar_shadow", [p + Vector((0, 0.001, -0.0050)) for p in pts], 0.0030, f.mat((108, 100, 136)),
+           "torso", closed=True, part="collar", line=0)
+
+
+# {
+#   "責務": {"back_closure": "切り替え線、後ろ中心のボタン開き、腰のひも結びを作る"},
+#   "処理": ["前後の切り替え線", "後ろのボタン開き", "腰の後ろでひもを結ぶ"],
+#   "引数": {"f": "Fit", "top": "身頃"},
+#   "戻り値": []
+# }
+def back_closure(f, top):
+    line = T.shade_of(GRAY, 0.55)
+    P.princess_seams(f, [top], 1.30, line)
+    obs = [top] + [o for o in C.pick(f, "collar") if o.name.endswith("capecollar")]
+    P.back_buttons(f, obs, 1.075, 1.385, 8, WHITE, line)
+    p = P.face_point(f, C.pick(f, "sash"), 0.0, f.z(1.034), False, 0.006)
+    if p:
+        T.bow(f, "waist_tie", p, 0.050, T.shade_of(GRAY, 0.8), normal=(0, -1, 0.1), tail=2.6)
+
+
+# {
 #   "責務": {"front_buttons": "付け襟の前に小さな包みボタンを並べる"},
 #   "処理": ["襟の前面にボタンを置く"],
 #   "引数": {"f": "Fit"},
@@ -166,17 +283,22 @@ def front_buttons(f):
 
 # {
 #   "責務": {"build": "付け襟のロングドレス一式を組み立てる"},
-#   "処理": ["身頃", "スカート", "ひだ", "裾飾り", "腰の切り替え", "付け襟", "靴下と靴"],
+#   "処理": ["身頃", "スカート", "ひだ", "裾飾り", "腰の切り替え", "付け襟", "立ち襟", "後ろの閉じ", "靴下と靴"],
 #   "引数": {"f": "Fit"},
 #   "戻り値": []
 # }
 def build(f):
-    bodice(f)
+    top = bodice(f)
     long_skirt(f)
     skirt_folds(f)
     hem_frill(f)
     waist_seam(f)
     detached_collar(f)
+    collar_step(f)
+    stand_collar(f)
+    collar_tips(f)
     front_buttons(f)
+    back_closure(f, top)
+    P.hide_bra(f, top)
     T.socks(f, WHITE, top_z=0.50)
     T.shoes(f, color=(96, 78, 86), sole_color=(62, 48, 56), style="strap", accent=(70, 56, 66), gloss=0.7)

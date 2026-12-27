@@ -1,4 +1,4 @@
-# 白から水色・藤色へ移る段フリルドレス。パフ袖、首のフリルとリボン、手袋、小さな王冠。
+# 白から水色・藤色へ移る段フリルドレス。肩出しの身頃とパフ袖、首のフリルとリボン、手袋、小さな王冠。
 import math, os, sys
 from mathutils import Vector
 import outfit_templates as T
@@ -14,15 +14,101 @@ BLUE, GOLD, PEARL = (96, 112, 206), (236, 200, 108), (190, 224, 252)
 
 
 # {
-#   "責務": {"bodice": "胸元を閉じた白い身頃とパフ袖を作る"},
-#   "処理": ["短い袖の上着を丸首で作る"],
-#   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
+#   "責務": {"top_line": "肩出し身頃の上端の高さ (ゆるい波形) を返す"},
+#   "処理": ["胸の左右に山を作り、中央と脇を少し下げる"],
+#   "引数": {"f": "Fit", "th": "胴の中心軸まわりの角度 (0 が正面)"},
+#   "戻り値": {"z": "高さ (この体の m)"}
+# }
+def top_line(f, th):
+    a = abs(math.atan2(math.sin(th), math.cos(th)))
+    hump = 0.017 * math.exp(-((a - 0.62) / 0.34) ** 2)          # 胸の左右の山
+    side = -0.010 * math.exp(-((a - 1.62) / 0.42) ** 2)         # 脇は腕に当てない
+    return f.z(P.neckline_floor(f) + hump + side)
+
+
+# {
+#   "責務": {"bodice_rows": "腰から上端の波形までの身頃の格子点を作る"},
+#   "処理": ["胴の断面を高さごとに測る", "列ごとに上端の高さまで割り振る", "脇が腕へ広がらないようにする"],
+#   "引数": {"f": "Fit"},
+#   "戻り値": {"rows": "下から上への輪の列"}
+# }
+def bodice_rows(f):
+    hem, high = f.z(1.02), f.z(1.335)
+    R, _ = T._torso_rows(f, hem, high, f.z(0.9), 0.008 * T.CLOTH_EASE_SCALE, f.cy, 0.95, False, False)
+    step = (high - hem) / (len(R) - 1)
+    under_arm = int((f.z(1.25) - hem) / step)
+    n, rows = len(R[0]), []
+    for j in range(25):
+        row = []
+        for i in range(n):
+            th = 2 * math.pi * i / n
+            z = hem + (top_line(f, th) - hem) * j / 24
+            k = min(int((z - hem) / step), len(R) - 2)
+            r = R[k][i] + (R[k + 1][i] - R[k][i]) * ((z - hem) / step - k)
+            # 腰はスカートと肌が出ないよう少し外へ
+            r += 0.007 * (1 - T.smooth01((z - f.z(1.05)) / 0.035))
+            if z > f.z(1.25):
+                r = min(r, R[under_arm][i] + 0.006 + 0.02 * abs(math.cos(th)))
+            row.append(f.around(z, f.cy, th, r))
+        rows.append(row)
+    return rows
+
+
+# {
+#   "責務": {"bodice": "両肩を出し、胸の上で閉じる白い身頃を作る"},
+#   "処理": ["面を張る", "上端に細い縁を通す", "はみ出る下着を隠す"],
+#   "引数": {"f": "Fit"},
 #   "戻り値": {"top": "身頃"}
 # }
 def bodice(f):
-    return T.top(f, WHITE, hem_z=1.02, sleeve=0.26, ease=0.008, collar="none", neck=0.036, puff=0.016,
-                 frill=True, frill_color=WHITE, drape=0.95, placket=False, cuff_color=SKY,
-                 parts={"body": {"color": WHITE}, "sleeve": {"color": WHITE}})
+    rows = bodice_rows(f)
+    cloth = f.cloth(WHITE, (("grad", 0.0, 1.0, T.shade_of(WHITE), 0.22),), size=(256, 256))
+    top = f.grid("top_body", rows, cloth, "torso", part="body")
+    f.tube("top_edge", rows[-1], 0.0030, f.mat((206, 214, 244)), "torso", closed=True, part="trim")
+    P.hide_bra(f, top)
+    return top
+
+
+# {
+#   "責務": {"puff_rows": "二の腕に付くパフ袖の格子点を作る"},
+#   "処理": ["腕の軸に沿って丸くふくらませる", "ギャザーの凹凸を付ける"],
+#   "引数": {"f": "Fit", "s": "左右"},
+#   "戻り値": {"rows": "肩側から手先側への輪の列"}
+# }
+def puff_rows(f, s):
+    rows = []
+    for j in range(15):
+        t = j / 14
+        x = f.x(0.172 + 0.090 * t)
+        axis = P.arm_axis(f, s, x)
+        ring = []
+        for i in range(56):
+            a = 2 * math.pi * i / 56
+            d = Vector((0, math.cos(a), math.sin(a)))
+            base = (f._ray(f.arms[s], axis, d, 0.075) or 0.028) + 0.004
+            swell = 0.021 * math.sin(math.pi * t) ** 0.6 * (1 + 0.15 * math.sin(a * 11 + 2.0 * t))
+            ring.append(axis + d * (base + swell))
+        rows.append(ring)
+    return rows
+
+
+# {
+#   "責務": {"puff_sleeve": "肩を出して二の腕に別に付くパフ袖を作る"},
+#   "処理": ["ふくらみを張る", "両端をゴムの帯で締める", "両端にフリルを付ける"],
+#   "引数": {"f": "Fit", "s": "左右"},
+#   "戻り値": []
+# }
+def puff_sleeve(f, s):
+    side = "R" if s > 0 else "L"
+    rows, w = puff_rows(f, s), P.arm_w(f, s)
+    f.grid("puff_" + side, rows, f.cloth(WHITE, (("grad", 0.5, 0.0, T.shade_of(WHITE), 0.28),), size=(256, 256)),
+           w, 0.0007, part="sleeve_" + side)
+    for name, ring, sx, width in (("puffband_up", rows[0], -s, 0.010), ("puffband_low", rows[-1], s, 0.022)):
+        axis = P.arm_axis(f, s, abs(ring[0].x))
+        radial = [(p - axis).normalized() for p in ring]
+        f.tube(name + side, ring, 0.0038, f.mat(SKY), w, closed=True, part="cuff_" + side)
+        f.frill(name + "_frill" + side, ring, [d * 0.55 + Vector((sx, 0, 0)) for d in radial], radial, width,
+                f.mat(WHITE), w, pleats=15, part="cuff_" + side)
 
 
 # {
@@ -88,35 +174,52 @@ def choker(f):
 
 
 # {
-#   "責務": {"neck_ribbon": "首元のリボン、金のブローチ、胸に垂れる細いリボンを作る"},
-#   "処理": ["ブローチの位置を求める", "左右の輪と垂れを布に沿わせる"],
+#   "責務": {"neck_ribbon": "首の帯に付けた金のブローチと、そこから垂れる青いリボンを作る"},
+#   "処理": ["ブローチを首の前に置く", "左右の輪と垂れを肌と身頃に沿わせる"],
 #   "引数": {"f": "Fit", "top": "身頃"},
 #   "戻り値": []
 # }
 def neck_ribbon(f, top):
-    front = P.front_y(f, top, 0.0, f.z(1.350), gap=0.012)
+    under = [f.body, top]
+    front = P.skin_front(f, under, 0.0, f.z(1.410), 0.012)
     if not front:
         return
-    P.brooch(f, front + Vector((0, 0.004, 0)), 0.0115, PEARL)
+    P.brooch(f, front + Vector((0, 0.003, 0)), 0.0105, PEARL)
     for s in (1, -1):
-        loop = [(0, 1.350), (0.028, 1.372), (0.046, 1.362), (0.038, 1.340), (0.004, 1.348)]
-        tail = [(0.003, 1.345), (0.018, 1.305), (0.024, 1.262), (0.040, 1.218), (0.036, 1.170), (0.050, 1.120)]
-        for name, path, width in (("loop", loop, 0.009), ("tail", tail, 0.008)):
-            ctrl = [Vector((s * x, 0.3, f.z(z))) for x, z in path]
-            dense = f.V.resample(ctrl, 26)
-            pts = [P.front_y(f, top, p.x, p.z, gap=0.008) for p in dense]
+        loop = [(0, 1.408), (0.028, 1.420), (0.044, 1.406), (0.034, 1.388), (0.004, 1.402)]
+        tail = [(0.004, 1.402), (0.016, 1.372), (0.024, 1.338), (0.040, 1.298), (0.036, 1.245), (0.050, 1.170)]
+        for name, path, width in (("loop", loop, 0.008), ("tail", tail, 0.0075)):
+            dense = f.V.resample([Vector((s * x, 0.3, f.z(z))) for x, z in path], 40)
+            pts = [P.skin_front(f, under, p.x, p.z, 0.0085) for p in dense]
             P.strip(f, "neckribbon_" + name, [p for p in pts if p], width, BLUE)
 
 
 # {
-#   "責務": {"sleeve_ribbons": "パフ袖の締め口に青いリボンを結ぶ"},
-#   "処理": ["左右の袖口の前側にリボンを置く"],
+#   "責務": {"back_closure": "切り替え線、背中の編み上げ、腰と首の後ろのリボンを作る"},
+#   "処理": ["前後の切り替え線", "背中の編み上げ", "腰の大きいリボン", "首の帯の結び目"],
+#   "引数": {"f": "Fit", "top": "身頃"},
+#   "戻り値": []
+# }
+def back_closure(f, top):
+    P.princess_seams(f, [top], 1.305, (188, 190, 224))
+    P.back_lacing(f, [top], 1.105, 1.295, 0.020, BLUE)
+    p = P.face_point(f, [top] + C.pick(f, "sash", "hem"), 0.0, f.z(1.060), False, 0.014)
+    if p:
+        T.bow(f, "waist_bow", p, 0.066, SKY, normal=(0, -1, 0.15), tail=1.8)
+    pts, _ = P.neck_ring(f, 1.424, 0.008)
+    back = min(pts, key=lambda q: q.y)
+    T.bow(f, "choker_tie", back + Vector((0, -0.003, 0)), 0.016, BLUE, normal=(0, -1, 0.1), tail=2.4)
+
+
+# {
+#   "責務": {"sleeve_ribbons": "パフ袖の下の帯に青いリボンを結ぶ"},
+#   "処理": ["左右の帯の前側にリボンを置く"],
 #   "引数": {"f": "Fit"},
 #   "戻り値": []
 # }
 def sleeve_ribbons(f):
     for s in (1, -1):
-        pts, _ = P.arm_ring(f, s, f.x(0.212), 0.012)
+        pts, _ = P.arm_ring(f, s, f.x(0.262), 0.012)
         T.bow(f, "sleevebow", pts[0] + Vector((0, 0.006, 0.004)), 0.022, BLUE, normal=(s * 0.2, 1, 0.3),
               tail=1.6, weights="arm")
 
@@ -193,17 +296,20 @@ def crown(f):
 
 # {
 #   "責務": {"build": "段フリルドレス一式を組み立てる"},
-#   "処理": ["身頃", "土台スカート", "段フリル", "切り替え線", "首飾り", "袖リボン", "手袋", "王冠", "靴下と靴"],
+#   "処理": ["身頃", "パフ袖", "土台スカート", "段フリル", "切り替え線", "首飾り", "後ろの閉じ", "袖リボン", "手袋", "王冠", "靴下と靴"],
 #   "引数": {"f": "Fit"},
 #   "戻り値": []
 # }
 def build(f):
     top = bodice(f)
+    for s in (1, -1):
+        puff_sleeve(f, s)
     base_skirt(f)
     tiers(f)
     waist_line(f)
     choker(f)
     neck_ribbon(f, top)
+    back_closure(f, top)
     sleeve_ribbons(f)
     gloves(f)
     crown(f)

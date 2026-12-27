@@ -277,3 +277,163 @@ def wrist_frill(f, s, rgb, tie):
     f.frill("wristfrill_" + side, pts, [d * 0.55 + Vector((s, 0, 0)) for d in radial], radial, 0.024,
             f.mat(rgb), w, pleats=14, part="cuff_" + side)
     f.tube("wristtie_" + side, pts, 0.0032, f.mat(tie), w, closed=True, part="cuff_" + side)
+
+
+# {
+#   "責務": {"arm_w": "腕の軸の位置からウェイトを決める関数を返す"},
+#   "処理": ["同じ左右位置の軸の点の重みを使う"],
+#   "引数": {"f": "Fit", "s": "左右"},
+#   "戻り値": {"fn": "座標から骨の重みを返す関数"}
+# }
+def arm_w(f, s):
+    return lambda p: f.weights_at(arm_axis(f, s, abs(p.x)), "arm")
+
+
+# {
+#   "責務": {"skin_front": "肌と身頃のうち前にある方の面の点を返す"},
+#   "処理": ["それぞれ前から調べる", "いちばん前を使う"],
+#   "引数": {"f": "Fit", "obs": "調べるオブジェクトの列", "x": "左右位置", "z": "高さ (この体の m)", "gap": "浮き"},
+#   "戻り値": {"p": "点 (面が無ければ None)"}
+# }
+def skin_front(f, obs, x, z, gap):
+    hits = [front_y(f, o, x, z, gap) for o in obs]
+    hits = [h for h in hits if h]
+    return max(hits, key=lambda h: h.y) if hits else None
+
+
+# {
+#   "責務": {"hide_bra": "胸を覆う身頃を着ている間だけ、縁がはみ出る上の下着を隠す"},
+#   "処理": ["上の下着の部品に全頂点の Mask を付ける", "服が表示されている時だけ効くようにドライバーを付ける"],
+#   "引数": {"f": "Fit", "cloth_ob": "この衣装の身頃 (表示の目印)"},
+#   "戻り値": [],
+#   "副作用": {"underwear の bra*": "衣装ごとの Mask 修飾子を追加する"}
+# }
+def hide_bra(f, cloth_ob):
+    under = bpy.data.collections.get("underwear")
+    for o in (under.objects if under else []):
+        if not o.name.startswith("bra") or o.type != "MESH":
+            continue
+        name = "strapless_" + f.prefix
+        old = o.modifiers.get(name)
+        if old:
+            old.driver_remove("show_viewport")
+            old.driver_remove("show_render")
+            o.modifiers.remove(old)
+        g = o.vertex_groups.get("strapless") or o.vertex_groups.new(name="strapless")
+        g.add(range(len(o.data.vertices)), 1.0, "REPLACE")
+        mod = o.modifiers.new(name, "MASK")
+        mod.vertex_group, mod.invert_vertex_group = g.name, True
+        for prop in ("show_viewport", "show_render"):
+            _follow_visibility(mod.driver_add(prop).driver, f.coll, cloth_ob)
+
+
+# {
+#   "責務": {"_follow_visibility": "衣装が見えている時だけ 1 になるドライバーを組む"},
+#   "処理": ["コレクションと身頃の非表示を読む", "どちらかが非表示なら 0 にする"],
+#   "引数": {"drv": "ドライバー", "coll": "衣装のコレクション", "cloth_ob": "身頃"},
+#   "戻り値": []
+# }
+def _follow_visibility(drv, coll, cloth_ob):
+    for name, kind, target in (("a", "COLLECTION", coll), ("b", "OBJECT", cloth_ob)):
+        v = drv.variables.new()
+        v.name, v.type = name, "SINGLE_PROP"
+        v.targets[0].id_type = kind
+        v.targets[0].id = target
+        v.targets[0].data_path = "hide_render"
+    drv.type = "SCRIPTED"
+    drv.expression = "1 - max(a, b)"
+
+
+# {
+#   "責務": {"neckline_floor": "胸の谷間が出ない襟ぐりの下限の高さを返す"},
+#   "処理": ["胸の盛り上がりより上の高さに決め、下着の上端より下げない"],
+#   "引数": {"f": "Fit"},
+#   "戻り値": {"z": "高さ (基準の体の m)。襟ぐりの下端はこれより下げない"}
+# }
+def neckline_floor(f):
+    under = bpy.data.collections.get("underwear")
+    tops = [v.co.z for o in (under.objects if under else []) if o.type == "MESH" and o.name.startswith("bra")
+            and "strap" not in o.name for v in o.data.vertices]
+    floor = 1.313
+    while tops and f.z(floor) < max(tops) + 0.002 and floor < 1.36:
+        floor += 0.002
+    return floor
+
+
+# {
+#   "責務": {"face_point": "重ねた布の前面か背面でいちばん外の点を返す"},
+#   "処理": ["対象ごとに面を調べる", "いちばん外側を選ぶ"],
+#   "引数": {"f": "Fit", "obs": "下の布の列", "x": "左右位置", "z": "高さ (この体の m)", "front": "前面か", "gap": "浮き"},
+#   "戻り値": {"p": "点 (面が無ければ None)"}
+# }
+def face_point(f, obs, x, z, front, gap):
+    if front:
+        return skin_front(f, obs, x, z, gap)
+    hits = [f.surface(o, x, z, front=False, gap=gap) for o in obs]
+    hits = [h for h in hits if h]
+    return min(hits, key=lambda h: h.y) if hits else None
+
+
+# {
+#   "責務": {"seam": "身頃の切り替え (縫い目) を布の上の細い線で通す"},
+#   "処理": ["指定の点を細かくする", "前か後ろから布に沿わせる"],
+#   "引数": {"f": "Fit", "obs": "下の布の列", "path": "(左右, 高さ) の列。高さは基準の体の m", "front": "前面か", "rgb": "糸の色"},
+#   "戻り値": []
+# }
+def seam(f, obs, path, front, rgb):
+    dense = f.V.resample([Vector((x, 0.0, f.z(z))) for x, z in path], 24, False)
+    pts = [face_point(f, obs, p.x, p.z, front, 0.0009) for p in dense]
+    pts = [p for p in pts if p]
+    if len(pts) > 2:
+        f.tube("seam", pts, 0.0008, f.mat(rgb), "torso", part="trim", line=0)
+
+
+# {
+#   "責務": {"princess_seams": "前後の身頃に胸と背を通る左右の切り替え線を入れる"},
+#   "処理": ["前に左右 1 本ずつ", "後ろに左右 1 本ずつと中心線"],
+#   "引数": {"f": "Fit", "obs": "身頃の列", "top_z": "上端の高さ (基準の体の m)", "rgb": "糸の色"},
+#   "戻り値": []
+# }
+def princess_seams(f, obs, top_z, rgb):
+    for s in (1, -1):
+        seam(f, obs, [(s * 0.050, 1.055), (s * 0.052, 1.14), (s * 0.066, 1.23), (s * 0.070, top_z)], True, rgb)
+        seam(f, obs, [(s * 0.046, 1.055), (s * 0.050, 1.15), (s * 0.062, top_z)], False, rgb)
+    seam(f, obs, [(0.001, 1.055), (0.001, 1.18), (0.001, top_z - 0.005)], False, rgb)
+
+
+# {
+#   "責務": {"back_lacing": "背中の開きを交差するひもで締めてちょう結びにする"},
+#   "処理": ["はと目を左右に並べる", "ひもを交差させる", "下端を結んで垂らす"],
+#   "引数": {"f": "Fit", "obs": "身頃の列", "z0": "下端 (基準の体の m)", "z1": "上端", "half": "開きの半分の幅", "rgb": "ひもの色"},
+#   "戻り値": []
+# }
+def back_lacing(f, obs, z0, z1, half, rgb):
+    m, metal = f.mat(rgb), f.mat((232, 214, 150), gloss=0.9)
+    zs = [f.z(z0 + (z1 - z0) * i / 5) for i in range(6)]
+    for sx in (1, -1):
+        for a, b in zip(zs, zs[1:]):
+            pts = [face_point(f, obs, sx * half * (1 - 2 * t / 6), a + (b - a) * t / 6, False, 0.003)
+                   for t in range(7)]
+            f.tube("backlace", [p for p in pts if p], 0.0016, m, "torso", part="strap")
+        for z in zs:
+            p = face_point(f, obs, sx * half, z, False, 0.0015)
+            if p:
+                f.button("backeyelet", p, Vector((0, -1, 0)), 0.0038, metal, "torso", part="strap")
+    p = face_point(f, obs, 0.0, zs[0], False, 0.006)
+    if p:
+        T.bow(f, "backlace_bow", p, 0.020, rgb, normal=(0, -1, 0.1), tail=2.0, part="strap")
+
+
+# {
+#   "責務": {"back_buttons": "後ろ中心の開きを前立てとくるみボタンで閉じる"},
+#   "処理": ["前立ての両端の線を通す", "ボタンを縦に並べる"],
+#   "引数": {"f": "Fit", "obs": "身頃の列", "z0": "下端 (基準の体の m)", "z1": "上端", "count": "ボタンの数", "rgb": "ボタンの色", "line": "線の色"},
+#   "戻り値": []
+# }
+def back_buttons(f, obs, z0, z1, count, rgb, line):
+    for x in (-0.010, 0.010):
+        seam(f, obs, [(x, z0), (x, (z0 + z1) / 2), (x, z1)], False, line)
+    for i in range(count):
+        p = face_point(f, obs, 0.0, f.z(z0 + (z1 - z0) * (i + 0.5) / count), False, 0.0015)
+        if p:
+            f.button("backbutton", p, Vector((0, -1, 0)), 0.0055, f.mat(rgb, gloss=0.6), "torso", part="strap")
