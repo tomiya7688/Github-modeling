@@ -18,6 +18,7 @@ import vr_maid as V   # noqa: E402
 # 体と髪の土台 (腰まわりの肌が欠けていないもの) と、顔の土台
 BASE = "HairSample_Female"
 FACE_OWNER = "Victoria_Rubin"
+HIP_RATIO = 0.93      # おしり回りの初期値 (土台を 1.0 とした倍率)。体型調整で変えられる
 INNER_GAP = 0.00003   # インナーの体からの浮き (m)。服 (0.1mm) より内側
 
 
@@ -237,7 +238,7 @@ def dress_base(arm, body, hair):
 
 # {
 #   "責務": { "main": "ベースモデルを組み立てて保存する" },
-#   "処理": ["読み込む", "元の服を外す", "塗る", "服を着せる", "輪郭線を付ける", "保存する"],
+#   "処理": ["読み込む", "元の服を外す", "塗る", "服を着せる", "おしり回りを合わせる", "輪郭線を付ける", "保存する"],
 #   "引数": {},
 #   "戻り値": []
 # }
@@ -249,6 +250,7 @@ def main():
     vr_body.fill_skin(arm, plain=True)
     paint_model([face, body, hair])
     dress_base(arm, body, hair)
+    vr_body.apply(arm, hip=HIP_RATIO)
     V.add_outline(body, 0.00105)
     V.add_outline(hair, 0.0009)
     bpy.ops.wm.save_as_mainfile(filepath=out)
