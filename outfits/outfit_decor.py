@@ -25,7 +25,8 @@ PART_LABELS = {"body": "身頃", "sleeve_R": "右袖", "sleeve_L": "左袖", "co
                "socks_L": "左の靴下", "shoes": "靴", "shoes_R": "右の靴", "shoes_L": "左の靴", "sole": "靴底",
                "strap": "靴や肩のベルト", "hood": "フード", "hat": "帽子", "bag": "かばん", "trim": "フリル", "other": "その他の小物"}
 TYPES = {"ribbon": "リボン", "frill": "フリル", "lace": "レース縁", "button": "ボタン", "heart": "ハート", "star": "星",
-         "pocket": "ポケット", "tag": "名札", "belt": "ベルト"}
+         "pocket": "ポケット", "tag": "名札", "belt": "ベルト", "paw": "肉球",
+         "legband": "足用チョーカー"}
 AT = {"chest": "胸", "collar": "襟", "waist": "腰", "hip": "腰の横", "back": "背中", "shoulder": "肩", "hem": "裾",
       "cuff": "袖口", "sock": "靴下の口", "shoe": "靴の甲"}
 RINGS = ("frill", "lace", "belt")          # 一周させる飾り
@@ -530,6 +531,87 @@ def _add_charm(f, kind, name, p, n, size, m, spec):
 
 
 # {
+#   "責務": {"_free_points": "x と z を指定した飾りの位置を求める"},
+#   "処理": ["基準の体の値をこの体の値へ直す", "前面か背面の点と法線を調べる"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "c": "衣装の表面", "spec": "指定の辞書 (x, z, side, at)", "count": "個数", "spacing": "縦の間隔"},
+#   "戻り値": {"out": "(点, 法線) の列"}
+# }
+def _free_points(f, c, spec, count, spacing):
+    x = float(spec.get("x", 0.0)) * f.arm_x[1] / 0.109
+    z = f.z(float(spec.get("z", 1.2)))
+    xs = (x, -x) if spec.get("side") == "both" else (x,)
+    back = spec.get("at") in ("back", AT["back"])
+    hits = [c.front(px, z - k * spacing, back=back) for px in xs for k in range(count)]
+    return [h for h in hits if h]
+
+
+# {
+#   "責務": {"_paw": "布の表面に沿う肉球の模様を 1 つ作る"},
+#   "処理": ["大きい肉球と指の丸の配置を回転する", "各点を布へ投影する", "薄い面にする"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "c": "衣装の表面", "name": "部品名の接頭辞", "p": "中心", "n": "法線", "r": "全体の半径", "m": "材質", "angle": "回転 (度)"},
+#   "戻り値": []
+# }
+def _paw(f, c, name, p, n, r, m, angle):
+    back = n.y < 0
+    ca, sa = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    pads = ((0.0, -0.34, 0.58, 0.46), (-0.72, 0.18, 0.21, 0.26), (-0.27, 0.62, 0.23, 0.29),
+            (0.27, 0.62, 0.23, 0.29), (0.72, 0.18, 0.21, 0.26))
+    for k, (dx, dz, rx, rz) in enumerate(pads):
+        rows = []
+        for t in (1.0, 0.75, 0.5, 0.25, 0.02):
+            row = []
+            for i in range(20):
+                a = 2 * math.pi * i / 20
+                u, v = dx + rx * t * math.cos(a), dz + rz * t * math.sin(a)
+                x, z = p.x + r * (u * ca - v * sa), p.z + r * (u * sa + v * ca)
+                hit = c.front(x, z, back=back, gap=0.0011)
+                row.append(hit[0] if hit else Vector((x, p.y, z)))
+            rows.append(row)
+        f.grid("%s_%d" % (name, k), rows, m, "torso", 0)
+
+
+# {
+#   "責務": {"_leg_points": "脚の表面を一周する点列と外向きを返す"},
+#   "処理": ["脚の中心を測り直す", "周りから脚へ光線を当てる"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "s": "左右の向き (1 は右)", "z": "この体の高さ", "gap": "肌からの浮き"},
+#   "戻り値": {"pts": "点の列", "outs": "外向きの列"}
+# }
+def _leg_points(f, s, z, gap):
+    c = Vector((s * f.leg_x[0] * 0.95, 0.0, z))
+    outs = [Vector((math.sin(a), math.cos(a), 0)) for a in (2 * math.pi * i / 48 for i in range(48))]
+    for _ in range(3):
+        hits = [c + d * (f._ray(f.legs[s], c, d, 0.13) or 0.05) for d in outs]
+        c = sum(hits, Vector()) / len(hits)
+        c.z = z
+    return [c + d * ((f._ray(f.legs[s], c, d, 0.13) or 0.05) + gap) for d in outs], outs
+
+
+# {
+#   "責務": {"_add_legband": "太ももに巻く飾りの帯 (足用チョーカー) を作る"},
+#   "処理": ["脚の輪を上下 2 段で測って帯にする", "指定があれば上下にフリルを付ける", "前に丸い留め具を付ける", "脚の骨へ追従させる"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "spec": "指定の辞書 (z, side, frill, color2)", "name": "部品名の接頭辞", "size": "帯の幅 (m)", "m": "材質"},
+#   "戻り値": []
+# }
+def _add_legband(f, spec, name, size, m):
+    side = spec.get("side", "left")
+    z = f.z(float(spec.get("z", 0.71)))
+    for s in {"right": (1,), "left": (-1,)}.get(side, (1, -1)):
+        limb = "R" if s > 0 else "L"
+        low, outs = _leg_points(f, s, z - size / 2, 0.0026)
+        high = _leg_points(f, s, z + size / 2, 0.0026)[0]
+        f.grid(name + "_" + limb, [low, high], m, limb, 0.0006)
+        if spec.get("frill"):
+            fm = f.mat(tuple(spec.get("color2", (250, 249, 252))))
+            for edge, up in ((high, 1.0), (low, -1.0)):
+                f.frill("%s_frill_%s" % (name, limb), edge, [Vector((0, 0, up)) + o * 0.3 for o in outs], outs,
+                        size * 1.1, fm, limb, pleats=22)
+        front = max(range(len(low)), key=lambda i: outs[i].y)
+        p = (low[front] + high[front]) / 2 + outs[front] * 0.002
+        f.button(name + "_clasp_" + limb, p, outs[front], size * 0.55,
+                 f.mat((226, 228, 238), gloss=0.9), limb)
+
+
+# {
 #   "責務": {"_add_points": "点で付ける飾りを並べる"},
 #   "処理": ["位置を求める", "種類ごとに作る"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit", "spec": "指定の辞書", "size": "大きさ", "kind": "飾りの種類", "c": "中心点、色、または表面の情報", "at": "付ける場所、または点を返す関数", "side": "左右などの側の指定", "count": "個数", "name": "作る部品の名前の接頭辞", "m": "使う材質 (まとめて渡すときは材質の辞書)"},
@@ -537,8 +619,12 @@ def _add_charm(f, kind, name, p, n, size, m, spec):
 # }
 def _add_points(f, spec, size, kind, c, at, side, count, name, m):
     spacing = float(spec.get("spacing", size * 4.5 if kind == "button" else size * 2.4))
-    for p, n in _anchor_points(f, c, at, side, count, spacing):
-        if kind == "button":
+    free = "x" in spec or "z" in spec
+    points = _free_points(f, c, spec, count, spacing) if free else _anchor_points(f, c, at, side, count, spacing)
+    for p, n in points:
+        if kind == "paw":
+            _paw(f, c, name, p, n, size, m, float(spec.get("angle", 0.0)))
+        elif kind == "button":
             _disc(f, name, p, n, size, m)
         elif kind == "star":
             _star(f, name, p, n, size, m)
@@ -565,11 +651,14 @@ def add(f, spec, did):
     side = spec.get("side", "center")
     count = max(1, int(spec.get("count", 1)))
     size = float(spec.get("size", {"ribbon": 0.035, "frill": 0.024, "lace": 0.012, "button": 0.006, "heart": 0.016,
-                                   "star": 0.016, "pocket": 0.065, "tag": 0.05, "belt": 0.026}[kind]))
+                                   "star": 0.016, "pocket": 0.065, "tag": 0.05, "belt": 0.026,
+                                   "paw": 0.022, "legband": 0.012}[kind]))
     color = tuple(spec.get("color", (238, 132, 172)))
     m = f.mat(color, gloss=float(spec.get("gloss", 0.6 if kind in ("button", "heart", "star") else 0.0)))
     name = "decor_%s_%s" % (kind, did)
-    if kind in RINGS:
+    if kind == "legband":
+        _add_legband(f, spec, name, size, m)
+    elif kind in RINGS:
         _add_rings(f, c, at, side, kind, name, size, m, spec)
     elif kind == "pocket":
         _add_pockets(f, side, at, c, name, size, m, spec)
@@ -581,5 +670,6 @@ def add(f, spec, did):
     for o in new:
         o["decor_id"] = did
         o["part"] = "decor"
-        c.bind(o)          # 真下の布と同じ動き・同じ体型変化
+        if kind != "legband":
+            c.bind(o)      # 真下の布と同じ動き・同じ体型変化 (足の帯は脚の骨のまま)
     return new
