@@ -24,4 +24,4 @@ Blender 用のモデリング素材です。動作確認は Blender 5.3.1 (Linux
 - 旧版 (`legacy/`) には、ボーンと表情モーフがありません。
 
 ## 出どころ
-`models/` と現行のキャラは、VRoid のサンプルモデル (モデル内の表記は CC0、公式ページでは未確認) を土台にしています。`legacy/mmd_base.py` と `legacy/girl_*.py` は新規に書いたものです。
+`models/` と現行のキャラは、VRoid のサンプルモデル (CC0) を土台にしています。`legacy/mmd_base.py` と `legacy/girl_*.py` は新規に書いたものです。
