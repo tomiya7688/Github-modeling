@@ -1,7 +1,6 @@
 {
  "reference": "refs/presets/dress_tiered.jpg",
  "outfit": "preset_dress_tiered",
- "remove": ["crown"],
  "hair": [172, 214, 170],
  "hair_tip": [226, 238, 176],
  "iris": [[70, 30, 0], [146, 80, 8], [208, 136, 20], [244, 188, 52], [255, 240, 170]],
