@@ -389,12 +389,13 @@ def bib_frill(f, path, lay, cfg):
     w = cfg["bib"]["frill_w"]
     n = len(path)
     front = [Vector((0, 1, 0))] * n
-    keep = lambda p: Vector((p.x, max(p.y, lay(Vector((p.x, 0.3, p.z)), 0.0035).y), p.z))
+    # 胸当てのしわの山より手前に置き、フリルがちぎれて見えないようにする
+    keep = lambda p: Vector((p.x, max(p.y, lay(Vector((p.x, 0.3, p.z)), 0.008).y), p.z))
     lifted = [p + Vector((0, 0.0008, 0)) for p in path]
     C.ruffle(f, "bib_frill_up", lifted, [Vector((0, 0.15, 1))] * n, front, w * 0.55, 9, white_look(cfg), "torso",
-             depth=0.22, over=True, lobe=0.10, keep=keep)
+             depth=0.18, over=True, lobe=0.10, keep=keep)
     C.ruffle(f, "bib_frill", [p + Vector((0, 0.0016, 0)) for p in path], [Vector((0, 0.1, -1))] * n, front, w,
-             8, white_look(cfg), "torso", depth=0.3, over=True, lobe=0.14, keep=keep)
+             8, white_look(cfg), "torso", depth=0.2, over=True, lobe=0.14, keep=keep)
 
 
 # {
@@ -472,7 +473,7 @@ def over_sleeve(f, s, cfg, gap):
 
 # {
 #   "責務": {"shoulder_ruffles": "肩で一番広がる2段の大きなフリルを付ける"},
-#   "処理": ["肩の上ほど丈を長く、向きを上げる", "下の大きい段と上の小さい段を重ねる"],
+#   "処理": ["肩の上ほど丈を長く、向きを上げる", "身頃と袖の外へ出す", "下の大きい段と上の小さい段を重ねる"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit", "path": "肩ひもの道", "normals": "面の外向き", "s": "左右の向き", "cfg": "設定"},
 #   "戻り値": []
 # }
@@ -482,27 +483,40 @@ def shoulder_ruffles(f, path, normals, s, cfg):
     peak = [math.sin(math.pi * i / last) ** 2 for i in range(len(path))]
     outs = [Vector((s, 0.0, 0.05 + 0.75 * k)).normalized() for k in peak]
     size = lambda u: 0.30 + 0.70 * math.sin(math.pi * min(max(u, 0.02), 0.98)) ** 1.6
-    C.ruffle(f, "strap_frill%d" % s, path, outs, normals, lambda u: width * size(u), 9, white_look(cfg),
-             "torso", depth=0.21, over=True, keep=over_sleeve(f, s, cfg, 0.002))
-    over = [p + n * 0.0008 for p, n in zip(path, normals)]
+    # 身頃のしわの山がフリルを突き抜けて角ばった切れ端にならないよう、身頃の外へも出す
+    under = pick(f, "body") + [o for o in pick(f, "apron") if o.name.endswith("_bib")]
+    stay = C.stay_over(under, Vector((0, f.cy, f.z(1.22))), 0.004)
+    wide, small = over_sleeve(f, s, cfg, 0.002), over_sleeve(f, s, cfg, 0.005)
+    # 肩の頂上 (道の後ろ寄り) は波が上下に立ってくしゃくしゃに見えるので浅くする
+    flat = lambda u: 1.0 - 0.75 * T.smooth01((u - 0.58) / 0.14)
+    C.ruffle(f, "strap_frill%d" % s, path, outs, normals, lambda u: width * size(u), 8, white_look(cfg),
+             "torso", depth=lambda u: 0.18 * flat(u), over=True, lobe=0.08, keep=lambda p: stay(wide(p)),
+             soften=14)
+    over = [p + n * 0.003 for p, n in zip(path, normals)]
     lifted = [(o + n * 0.3).normalized() for o, n in zip(outs, normals)]
-    C.ruffle(f, "strap_frill_up%d" % s, over, lifted, normals, lambda u: width * 0.56 * size(u), 11,
-             white_look(cfg), "torso", depth=0.19, over=True, keep=over_sleeve(f, s, cfg, 0.005))
+    C.ruffle(f, "strap_frill_up%d" % s, over, lifted, normals, lambda u: width * 0.56 * size(u) * flat(u), 11,
+             white_look(cfg), "torso", depth=lambda u: 0.14 * flat(u), over=True, lobe=0.07, keep=lambda p: stay(small(p)),
+             soften=14)
 
 
 # {
 #   "責務": {"apron_straps": "平たい肩ひもと肩フリルを左右に作る"},
-#   "処理": ["道を取る", "幅のある肩ひもを張る", "肩フリルを付ける"],
+#   "処理": ["胸当てと身頃の上に道を取る", "身頃の外へ出した幅のある肩ひもを張る", "肩フリルを付ける"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit", "top": "身頃", "cfg": "設定"},
 #   "戻り値": []
 # }
 def apron_straps(f, top, cfg):
-    lay = T.layer(f, [top] + [o for o in pick(f, "collar") if "eri_band" in o.name])
+    bib = [o for o in pick(f, "apron") if o.name.endswith("_bib")]
+    # 胸当ての上に載せて、肩ひもとフリルが胸当てを出入りしないようにする
+    lay = T.layer(f, [top] + bib + [o for o in pick(f, "collar") if "eri_band" in o.name])
     cloth = white_cloth(f, cfg, (("vline", 0.5, 0.012, cfg["white_edge"], True), ("vline", 0.04, 0.08, cfg["white_edge"], 0)))
     for s in (1, -1):
         path, normals = shoulder_frame(f, lay, s, cfg)
         rows = [[lay(p + Vector((s * dx, 0, 0)), cfg["strap"]["gap"] + 0.0004) for dx in (-0.014, -0.007, 0, 0.005, 0.008)]
                 for p in path]
+        # 肩の上で身頃の角が肩ひもを突き抜けないようにする
+        stay = C.stay_over(pick(f, "body"), Vector((0, f.cy, f.z(1.22))), 0.0035)
+        rows = [[stay(p) for p in row] for row in rows]
         f.grid("strap%d" % s, rows, cloth, "torso", 0.0008, loop=False, part="apron")
         # フリルは肩まわりだけ (背中で交差する所には付けない)
         shoulder_ruffles(f, path[:47], normals[:47], s, cfg)

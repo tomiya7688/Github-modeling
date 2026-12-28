@@ -15,7 +15,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-with open(os.path.join(ROOT, "chara_wamaid.json"), encoding="utf-8") as _f:
+with open(os.path.join(ROOT, "characters", "chara_wamaid.json"), encoding="utf-8") as _f:
     CFG = json.load(_f)
 OUT = os.path.join(ROOT, CFG["output"])
 
@@ -104,7 +104,7 @@ def pose(arm):
         V.curl_fingers(arm, side, {k: tuple(v) for k, v in spec["fingers"].items()})
     V.rot_world(arm, "J_Bip_C_Head", V.Q((0, 1, 0), spec["head_tilt"]))
     if CFG["outfit"] == "wamaid_pink":
-        sys.path.insert(0, os.path.join(ROOT, "templates"))
+        sys.path.insert(0, os.path.join(ROOT, "outfits", "templates"))
         import _wamaid_pose
         bpy.context.view_layer.update()
         _wamaid_pose.fit_sleeves(arm, bpy.data.objects["Body"])
@@ -129,6 +129,23 @@ def build():
     outfits.build_outfit(CFG["outfit"], ctx)
     outfits.follow_underwear(ctx)
     return arm
+
+
+# {
+#   "責務": {"lay_hair": "胸に垂れる髪を服の外へ出す"},
+#   "処理": ["顔の横の髪の部品を探して、ポーズ後の服より手前にする"],
+#   "引数": {"arm": "アーマチュア"},
+#   "戻り値": []
+# }
+def lay_hair(arm):
+    import bpy
+    import hair_style
+    sys.path.insert(0, os.path.join(ROOT, "kit", "heads"))
+    import _wamaid_hair
+    bpy.context.view_layer.update()
+    name = "head_%s_facehair" % CFG["head"]
+    if name in bpy.data.objects:
+        _wamaid_hair.lay_on_clothes(arm, bpy.data.objects[name], hair_style.RING)
 
 
 # {
@@ -185,7 +202,9 @@ def compare():
 def main():
     import bpy
     os.makedirs(OUT, exist_ok=True)
-    pose(build())
+    arm = build()
+    pose(arm)
+    lay_hair(arm)
     views = next((a.split("=")[1].split(",") for a in sys.argv if a.startswith("--views=")), list(CFG["views"]))
     render(views)
     bpy.ops.file.pack_all()

@@ -127,7 +127,7 @@ def two_tone(m, tint):
 # {
 #   "責務": {"ruffle_rows": "丸くうねるフリルの格子の点を作る"},
 #   "処理": ["経路と向きを取り直す", "波ごとに深さと長さを揺らす", "先を横へ流して丸い重なりにする"],
-#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "path": "付け根の点", "outs": "広がる向き", "norms": "波打つ向き", "width": "丈 (数値か、位置 0〜1 を受ける関数)", "waves": "波の数", "depth": "丈に対する波の深さ", "closed": "一周するか", "seed": "波の乱れの種", "lobe": "先の丸い出入りの大きさ", "over": "下の布の上に載るフリルか"},
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "path": "付け根の点", "outs": "広がる向き", "norms": "波打つ向き", "width": "丈 (数値か、位置 0〜1 を受ける関数)", "waves": "波の数", "depth": "丈に対する波の深さ (数値か、位置 0〜1 を受ける関数)", "closed": "一周するか", "seed": "波の乱れの種", "lobe": "先の丸い出入りの大きさ", "over": "下の布の上に載るフリルか"},
 #   "戻り値": {"rows": "経路方向に並んだ点の列 (各列は付け根→先)"}
 # }
 def ruffle_rows(f, path, outs, norms, width, waves, depth, closed, seed, lobe=0.18, over=False):
@@ -135,6 +135,7 @@ def ruffle_rows(f, path, outs, norms, width, waves, depth, closed, seed, lobe=0.
     R = f.V.resample
     P, O, N = R(path, n, closed), R(outs, n, closed), R(norms, n, closed)
     wf = width if callable(width) else (lambda u: width)
+    df = depth if callable(depth) else (lambda u: depth)
     shift = random.Random(seed).uniform(0, 6.28)
     rows = []
     for i in range(n):
@@ -143,14 +144,14 @@ def ruffle_rows(f, path, outs, norms, width, waves, depth, closed, seed, lobe=0.
         ph = x + 0.9 * math.sin(x * 0.31 + shift) + 0.5 * math.sin(x * 0.17 + 2 * shift)
         big = 1 + 0.28 * math.sin(ph / 2.7 + shift)
         tang = (P[(i + 1) % n if closed else min(i + 1, n - 1)] - P[i - 1 if (closed or i) else 0]).normalized()
-        w = wf(u)
+        w, d = wf(u), df(u)
         row = []
         for j in range(9):
             t = j / 8
             length = w * t * (1 + lobe * (math.sin(ph + 0.9) + 0.3 * math.sin(ph * 2)) * t * t)
             # 下に布がある時は波を外側だけにする (内側へ振れると下の布が突き抜けて棘に見える)
             swing = (math.sin(ph) + 1) * 0.6 if over else math.sin(ph)
-            wave = swing * big * depth * w * t ** 1.1
+            wave = swing * big * d * w * t ** 1.1
             sway = math.cos(ph) * w * lobe * 0.2 * t * t
             row.append(P[i] + O[i].normalized() * length + N[i].normalized() * wave + tang * sway)
         rows.append(row)
@@ -159,15 +160,20 @@ def ruffle_rows(f, path, outs, norms, width, waves, depth, closed, seed, lobe=0.
 
 # {
 #   "責務": {"ruffle": "丸いフリルを縁の折り返し線つきで付ける"},
-#   "処理": ["格子の点を作る", "必要なら下の服の外へ出す", "先の折り返し線を描いた布を張る"],
-#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "name": "部品名", "path": "付け根の点", "outs": "広がる向き", "norms": "波打つ向き", "width": "丈 (数値か関数)", "waves": "波の数", "look": "(布の種類, 色, 縁の色)", "weights": "ウェイトの取り方", "depth": "波の深さ", "closed": "一周するか", "part": "部品の分類", "hang": "腰から垂れるか", "keep": "点を服の外へ出す関数", "lobe": "先の丸い出入りの大きさ", "over": "下の布の上に載るフリルか"},
+#   "処理": ["格子の点を作る", "必要なら下の服の外へ出してならす", "先の折り返し線を描いた布を張る"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "name": "部品名", "path": "付け根の点", "outs": "広がる向き", "norms": "波打つ向き", "width": "丈 (数値か関数)", "waves": "波の数", "look": "(布の種類, 色, 縁の色)", "weights": "ウェイトの取り方", "depth": "波の深さ (数値か関数)", "closed": "一周するか", "part": "部品の分類", "hang": "腰から垂れるか", "keep": "点を服の外へ出す関数", "lobe": "先の丸い出入りの大きさ", "over": "下の布の上に載るフリルか", "soften": "服の外へ出した後に経路の向きへならす回数"},
 #   "戻り値": {"ob": "フリルのオブジェクト"}
 # }
 def ruffle(f, name, path, outs, norms, width, waves, look, weights, depth=0.24, closed=False, part="apron",
-           hang=False, keep=None, lobe=0.05, over=False):
+           hang=False, keep=None, lobe=0.05, over=False, soften=0):
     rows = ruffle_rows(f, path, outs, norms, width, waves, depth, closed, sum(map(ord, name)), lobe, over)
     if keep:
         rows = [[keep(p) for p in r] for r in rows]
+    if soften:
+        # 外へ出す処理で隣の列と段差ができるので、経路の向きにならす (付け根の列は道のまま)
+        cols = [list(rows_at) for rows_at in zip(*rows)]
+        cols = cols[:1] + [smooth_points(c, soften) for c in cols[1:]]
+        rows = [list(r) for r in zip(*cols)]
     if closed:
         rows.append(rows[0])
     kind, rgb, edge = look

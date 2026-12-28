@@ -5,7 +5,7 @@
 import json
 import math
 import os
-import random
+import sys
 
 import bpy
 from mathutils import Vector
@@ -25,8 +25,8 @@ def config():
 
 
 # {
-#   "責務": { "style": "hair_style.Builder に渡す髪型の定義を作る" },
-#   "処理": ["地肌・前髪・横髪・背中の下地と配色をまとめる", "細い遊び毛は外し、毛先を丸くする"],
+#   "責務": { "style": "地肌 (つむじの房と殻) を作る hair_style.Builder 用の定義を作る" },
+#   "処理": ["地肌と配色だけをまとめる (ほかの房は _wamaid_hair で作る)"],
 #   "引数": { "cfg": "この頭の設定" },
 #   "戻り値": { "style": "髪型の定義" }
 # }
@@ -34,153 +34,21 @@ def style(cfg):
     import maid_hair as MH
     palette = {k: v if k == "stops" else [tuple(c) for c in v] if k == "grad" else tuple(v)
                for k, v in cfg["palette"].items()}
-    bangs = [(n, x, [tuple(p) for p in pts], w, lift) for n, x, pts, w, lift in cfg["bangs"]]
-    strands = [dict(st, prof=st["prof"][:2] + (cfg["tip"],)) for st in MH.FRAME + MH.SIDES if st["w"] > 0.01]
-    return {"crown": MH.CROWN, "bangs": bangs, "strands": strands,
-            "sheets": [dict(MH.BACK, **cfg["back_sheet"])], "palette": palette}
+    return {"crown": MH.CROWN, "palette": palette}
 
 
 # {
-#   "責務": { "round_prof": "毛先が丸く終わる房の太さの割合を作る" },
-#   "処理": ["根元から peak まで広げる", "毛先の太さまで緩く細める", "末端だけ丸く閉じる"],
-#   "引数": { "root": "根元の割合", "peak": "最も太い位置" },
-#   "戻り値": { "profile": "根元からの割合を受けて幅の割合を返す関数" }
+#   "責務": { "parts_module": "この頭専用の髪の部品を読み込む" },
+#   "処理": ["heads フォルダを検索パスに足して読み込む"],
+#   "引数": {},
+#   "戻り値": { "module": "_wamaid_hair" }
 # }
-def round_prof(root, peak):
-    spec = config()["round_end"]
-
-    # {
-    #   "責務": { "profile": "位置に対する幅の割合を返す" },
-    #   "処理": ["peak の前後で式を分ける", "末端は円弧で閉じる"],
-    #   "引数": { "t": "根元からの割合" },
-    #   "戻り値": { "width": "幅の割合" }
-    # }
-    def profile(t):
-        if t < peak:
-            return root + (1 - root) * math.sin(t / peak * math.pi / 2)
-        width = 1 - (1 - spec["end"]) * ((t - peak) / (1 - peak)) ** 2
-        rest = min(max((1 - t) / spec["cap"], 0.0), 1.0)
-        return width * math.sqrt(rest * (2 - rest))
-
-    return profile
-
-
-# {
-#   "責務": { "add_front_tress": "片側の肩から胸の前へ垂れる長い房を足す" },
-#   "処理": ["通る点を頭からの位置にする", "長く垂れる房へ追加する"],
-#   "引数": { "b": "hair_style.Builder", "spec": "房の設定" },
-#   "戻り値": []
-# }
-def add_front_tress(b, spec):
-    import hair_style as HS
-    ctrl = [b.P(*p) for p in spec["pts"]]
-    b.B.add(spec["name"], ctrl, spec["w"], spec["th"], lambda p, t: Vector((0.3, 1, 0.1)),
-            round_prof(0.5, 0.35), 14)
-
-
-# {
-#   "責務": { "add_clumps": "背中を波打って流れ落ちる太い房を左右に作る" },
-#   "処理": ["頭の後ろから始まる点を作る", "左側は少しずらして写す", "太い房と寄り添う房を1組で追加する"],
-#   "引数": { "b": "hair_style.Builder", "spec": "w・side_w・wave・locks を持つ設定" },
-#   "戻り値": []
-# }
-def add_clumps(b, spec):
-    import hair_style as HS
-    for i, pts in enumerate(spec["locks"]):
-        for s, side, phase in ((1, "r", 0.0), (-1, "l", 1.7)):
-            x0 = s * pts[0][0]
-            root = [b.P(x0 * 0.4, b.dome_y(x0 * 0.4, 0.19, -1, 0.004), 0.19),
-                    b.P(x0, b.dome_y(x0, 0.085, -1, 0.008), 0.085)]
-            for k, (w, off) in enumerate(((spec["w"], 0.0), (spec["side_w"], 0.038))):
-                ctrl = list(root)
-                for j, (x, y, z) in enumerate(pts):
-                    t = (j + 1) / len(pts)
-                    # 左右で波をずらし、寄り添う房は毛先へ向かって少し離す
-                    wave = spec["wave"] * math.sin(phase + t * 7 + i)
-                    ctrl.append(b.P(s * (x + off * t + wave), y - 0.006 * k, z + 0.06 * k * t + (0.015 if s < 0 else 0)))
-                b.B.add("clump%d%d%s" % (i, k, side), ctrl, w, w * 0.2, lambda p, t: Vector((p.x * 2, -1, 0.15)),
-                        round_prof(0.45, 0.42), 14, cup=0.3)
-
-
-# {
-#   "責務": { "add_tails": "お団子の下から波打って下へ流れる房を左右に作る" },
-#   "処理": ["点をお団子の位置からの相対で左右に写す", "太い房と寄り添う房を追加する"],
-#   "引数": { "b": "hair_style.Builder", "spec": "w・fan と locks を持つ設定", "origin": "右側のお団子の中心" },
-#   "戻り値": []
-# }
-def add_tails(b, spec, origin):
-    import hair_style as HS
-    for i, pts in enumerate(spec["locks"]):
-        for k in range(spec["fan"]):
-            w = spec["w"] * (1.0 - 0.35 * k)
-            for s, side in ((1, "r"), (-1, "l")):
-                ctrl = []
-                for j, (x, y, z) in enumerate(pts):
-                    t = j / (len(pts) - 1)
-                    q = Vector((x + 0.030 * k * t, y - 0.008 * k, z + 0.055 * k * t))
-                    q.x *= s
-                    ctrl.append(Vector((s * origin.x, origin.y, origin.z)) + q)
-                b.B.add("buntail%d_%d%s" % (i, k, side), ctrl, w, w * 0.22,
-                        lambda p, t, s=s: Vector((s * 0.3, 1, 0.2)), round_prof(0.35, 0.4), 14, cup=0.28)
-
-
-# {
-#   "責務": { "add_bun_core": "お団子の芯になる球を髪のメッシュに足す" },
-#   "処理": ["緯度経度で頂点を並べる", "面を張って房の入れ物に足す"],
-#   "引数": { "locks": "hair_style.Locks", "center": "中心", "r": "半径", "name": "名前" },
-#   "戻り値": []
-# }
-def add_bun_core(locks, center, r, name):
-    nu, nv, base = 20, 12, len(locks.verts)
-    for j in range(nv + 1):
-        el = math.pi * (j / nv - 0.5)
-        for i in range(nu):
-            az = 2 * math.pi * i / nu
-            p = center + Vector((math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el))) * r
-            locks.verts.append(p)
-            locks.uvs.append(locks.uv_at(p, 1, 0.8 * math.sin(az * 3 + el * 4)))
-    for j in range(nv):
-        for i in range(nu):
-            a, c = base + j * nu + i, base + j * nu + (i + 1) % nu
-            locks.faces.append((a, c, c + nu, a + nu))
-    locks.groups.append((name, base, len(locks.verts)))
-
-
-# {
-#   "責務": { "add_bun_coils": "お団子に巻き付く房を足す" },
-#   "処理": ["房ごとに違う軸の周りを回る点を作る", "球の表面に沿う房を追加する"],
-#   "引数": { "locks": "hair_style.Locks", "center": "中心", "spec": "お団子の設定", "name": "名前", "seed": "乱数の種" },
-#   "戻り値": []
-# }
-def add_bun_coils(locks, center, spec, name, seed):
-    import hair_style as HS
-    rnd = random.Random(seed)
-    for i in range(spec["coils"]):
-        axis = Vector((rnd.uniform(-0.6, 0.6), rnd.uniform(0.2, 1.0), rnd.uniform(-0.3, 0.8))).normalized()
-        u = axis.orthogonal().normalized()
-        v = axis.cross(u)
-        lat, start = rnd.uniform(-0.55, 0.7), rnd.uniform(0, 6.3)
-        ring = spec["radius"] * math.cos(lat) * 1.03
-        ctrl = [center + axis * (spec["radius"] * math.sin(lat + 0.07 * k - 0.2))
-                + (u * math.cos(start + k * 0.8) + v * math.sin(start + k * 0.8)) * ring for k in range(7)]
-        locks.add("%s_coil%d" % (name, i), ctrl, spec["coil_w"], spec["coil_th"],
-                  lambda p, t: (p - center).normalized(), HS.prof(0.25, 0.45, 2.0), 6, cup=0.3)
-
-
-# {
-#   "責務": { "add_buns": "左右のお団子と、そこから流れる毛束を作る" },
-#   "処理": ["頭の外形上に中心を決める", "芯と巻き髪を作る", "毛束を足す"],
-#   "引数": { "b": "hair_style.Builder", "cfg": "この頭の設定" },
-#   "戻り値": []
-# }
-def add_buns(b, cfg):
-    spec = cfg["bun"]
-    right = b.on_dome(spec["az"], spec["el"], spec["pad"])
-    for s, side, seed in ((1, "r", 3), (-1, "l", 8)):
-        center = Vector((s * right.x, right.y, right.z))
-        add_bun_core(b.A, center, spec["radius"] * 0.94, "bun_" + side)
-        add_bun_coils(b.A, center, spec, "bun_" + side, seed)
-    add_tails(b, cfg["bun_tails"], right)
+def parts_module():
+    folder = os.path.dirname(os.path.abspath(__file__))
+    if folder not in sys.path:
+        sys.path.append(folder)
+    import _wamaid_hair
+    return _wamaid_hair
 
 
 # {
@@ -193,9 +61,7 @@ def add_cross_bangs(f, b, spec, base):
     import hair_style as HS
     import vr_maid as V
     locks = HS.Locks(V, b.z_top, b.z_bot, 11)
-    for name, rx, pts, w, lift in spec["locks"]:
-        ctrl = [b.front(rx, 0.188, -0.008)] + [b.front(x, z, lift) for x, z in pts]
-        locks.add(name, ctrl, w, 0.008, b.facing, HS.prof(0.4, 0.45, 2.4))
+    parts_module().add_cross(b, locks, spec["locks"])
     pal = b.style["palette"]
     m = V.toon(f.key + "_cross", V.tex_of(base), tint=tuple(spec["tint"]), shadow=pal["shadow"], rim=0.22,
                lit_range=(-0.1, 0.35))
@@ -216,26 +82,45 @@ def add_hair_object(f, locks, m, name):
 
 
 # {
-#   "責務": { "make_hair": "髪の房を組んで頭の1組に入れる" },
-#   "処理": ["地肌・前髪・横髪・背中の下地を作る", "胸の前の房・背中の太い房・お団子を足す", "交差する前髪を足す"],
+#   "責務": { "make_hair": "お団子以外の髪の房を組んで頭の1組に入れる" },
+#   "処理": ["地肌を作る", "前髪・顔の横の髪・背中の髪を足す", "部品にして、交差する前髪を足す"],
 #   "引数": { "f": "head_swap.HeadBuilder", "cfg": "この頭の設定" },
-#   "戻り値": []
+#   "戻り値": ["髪を組んだ hair_style.Builder", "髪の材質"]
 # }
 def make_hair(f, cfg):
     import hair_style as HS
     import head_style
     import head_swap
     import vr_maid as V
+    parts = parts_module()
     head = head_swap.bone_world(f.arm, head_swap.CFG["head_bone"])
     b = HS.Builder(V, head, head_style.part(f, "face"), f.body, style(cfg))
     b.build()
-    add_front_tress(b, cfg["front_tress"])
-    add_clumps(b, cfg["clumps"])
-    add_buns(b, cfg)
+    parts.add_bangs(b, b.A, cfg["bangs"])
+    face = HS.Locks(V, b.z_top, b.z_bot, 13)
+    parts.add_face_locks(b, face, cfg["face_locks"])
+    parts.add_back(b, cfg["back"])
+    parts.add_tails(b, cfg["tails"], b.on_dome(cfg["bun"]["az"], cfg["bun"]["el"], cfg["bun"]["pad"]))
     materials = b.materials(f.key + "_")
-    for locks, m, name in zip((b.A, b.B), materials, ("headhair", "longhair")):
+    for locks, m, name in zip((b.A, b.B, face), materials + materials[:1], ("headhair", "longhair", "facehair")):
         add_hair_object(f, locks, m, name)
     add_cross_bangs(f, b, cfg["cross"], materials[0])
+    return b, materials
+
+
+# {
+#   "責務": { "make_buns": "左右のお団子を別部品で付ける" },
+#   "処理": ["頭の外形上に中心を決める", "お団子を作って部品にする"],
+#   "引数": { "f": "head_swap.HeadBuilder", "b": "hair_style.Builder", "cfg": "この頭の設定", "m": "髪の材質" },
+#   "戻り値": []
+# }
+def make_buns(f, b, cfg, m):
+    import hair_style as HS
+    import vr_maid as V
+    spec = cfg["bun"]
+    locks = HS.Locks(V, b.z_top, b.z_bot, 17)
+    parts_module().add_buns(locks, b.on_dome(spec["az"], spec["el"], spec["pad"]), spec)
+    add_hair_object(f, locks, m, "bunhair")
 
 
 # {
@@ -277,7 +162,9 @@ def ruffle(points, outs, spec, s, m):
             across = -across
         wave = 2 * abs(math.sin(math.pi * spec["waves"] * i / (n - 1))) ** 0.5 - 1
         inner = p + across * (spec["ribbon_w"] * 0.45) + o * 0.001
-        outer = inner + across * spec["frill_w"] * (1 + 0.22 * wave) + o * (0.006 + 0.0045 * wave)
+        # 両端は細くして、帯の端が角張らないようにする
+        end = min(1.0, 0.2 + min(i, n - 1 - i) / (0.14 * n))
+        outer = inner + (across * spec["frill_w"] * (1 + 0.22 * wave) + o * (0.006 + 0.0045 * wave)) * end
         verts += [inner, outer]
     faces = [(2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1) for i in range(n - 1)]
     return V.mesh_obj("frill_%d" % (s + 1), verts, faces, m, smooth=False, line=0)
@@ -328,12 +215,13 @@ def make_face(f, cfg):
 
 # {
 #   "責務": { "build": "和風メイドの顔・髪・カチューシャを1組の頭にする" },
-#   "処理": ["顔を作る", "髪を作る", "カチューシャを付ける"],
+#   "処理": ["顔を作る", "髪を作る", "カチューシャを付ける", "お団子を付ける (帯がお団子に乗り上げないよう後にする)"],
 #   "引数": { "f": "head_swap.HeadBuilder" },
 #   "戻り値": []
 # }
 def build(f):
     cfg = config()
     make_face(f, cfg)
-    make_hair(f, cfg)
+    b, materials = make_hair(f, cfg)
     make_headband(f, cfg["headband"])
+    make_buns(f, b, cfg, materials[0])
