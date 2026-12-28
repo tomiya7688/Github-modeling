@@ -916,7 +916,6 @@ def _show_inner(arm, inner):
             if o.name.startswith("drawers"):
                 o.hide_viewport = o.hide_render = True
 
-
 # {
 #   "責務": {"set_outfit": "枠の服を指定の衣装にして着る"},
 #   "処理": ["衣装を必要なら作る", "選択と着用を記録する", "表示と服の色を反映する"],
@@ -1718,12 +1717,15 @@ def _in_head(o):
 
 # {
 #   "責務": {"set_hair": "髪型・色・長さなどを変えて作り直す"},
-#   "処理": ["今の設定に変更を重ねて範囲に丸める", "元の体型で古い髪と髪飾りを消して作る", "設定を記録して色の微調整を反映する"],
+#   "処理": ["キャラの髪型に関する分は chara_ui に任せる", "今の設定に変更を重ねて範囲に丸める", "元の体型で古い髪と髪飾りを消して作る", "設定を記録して色の微調整を反映する"],
 #   "引数": {"arm": "対象のアーマチュア", "changes": "変える項目と値"},
 #   "戻り値": []
 # }
 def set_hair(arm, **changes):
     """髪型 (key)・色 (color)・長さなどを変える。指定しない項目はそのまま。髪は作り直す。"""
+    chara = kit_module("chara_ui")
+    if chara and chara.handle_hair(arm, changes):      # キャラの髪型はキャラ側で作る
+        return
     mh = hair_module()
     h = dict(arm["du_hair"])
     h.update(changes)
@@ -3106,9 +3108,10 @@ def register():
         bpy.utils.register_class(c)
     bpy.types.Scene.dressup = bpy.props.PointerProperty(type=props)
     bpy.app.driver_namespace["dressup_classes"] = [props, DU_OT_setup, DU_OT_reset, DU_OT_edit, *_PANELS]
-    editor = kit_module("outfit_editor_ui")     # 衣装エディタのパネル
-    if editor:
-        editor.register()
+    for name in ("outfit_editor_ui", "chara_ui"):     # 衣装エディタとキャラのパネル
+        extra = kit_module(name)
+        if extra:
+            extra.register()
 
 
 # {
@@ -3118,9 +3121,10 @@ def register():
 #   "戻り値": []
 # }
 def unregister():
-    editor = sys.modules.get("outfit_editor_ui")
-    if editor:
-        editor.unregister()
+    for name in ("outfit_editor_ui", "chara_ui"):
+        extra = sys.modules.get(name)
+        if extra:
+            extra.unregister()
     if hasattr(bpy.types.Scene, "dressup"):
         del bpy.types.Scene.dressup
     # ファイルを開き直すと記録が消えるので、その場合はこのモジュールのクラスを対象にする

@@ -338,6 +338,9 @@ def build_outfit(key, ctx, rebuild=False):
 def is_fluffy(coll, limit=0.19):
     if not coll:
         return False
+    # ズボンやショートパンツがある衣装は、上着の裾が広くてもスカート扱いにしない
+    if any("shorts" in o.name or "pants" in o.name for o in coll.objects if o):
+        return False
     return any((v.co.x ** 2 + v.co.y ** 2) ** 0.5 > limit
                for o in coll.objects if o and o.type == "MESH" and o.get("part") in ("skirt", "hem")
                for v in o.data.vertices)
