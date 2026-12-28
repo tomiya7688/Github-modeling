@@ -906,6 +906,13 @@ def _show_inner(arm, inner):
         chosen |= set(objs)
     for o in inner.objects:
         o.hide_viewport = o.hide_render = o not in chosen
+    # ドロワーズはふわっとしたスカートの時だけ重ね、他はショーツだけにする
+    outfits = kit_module("outfits")
+    key = pick(arm, "bottom") if "bottom" in SLOTS and worn(arm, "bottom") else None
+    if outfits and not (key and outfits.is_fluffy(bpy.data.collections.get("outfit_" + key))):
+        for o in inner.objects:
+            if o.name.startswith("drawers"):
+                o.hide_viewport = o.hide_render = True
 
 
 # {

@@ -6,67 +6,109 @@ import outfit_templates as T
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import _preset_parts as P
 import _five_parts as F
+import _jersey_parts as J
 
 NAME = "水色ジャージのエプロン"
 ORDER = 322
 WHITE, SKY, DEEP, BLUE = (251, 251, 254), (174, 212, 246), (138, 182, 232), (110, 128, 206)
 PINK, DARK = (240, 120, 160), (58, 54, 68)
+PANEL = (124, 166, 228)
 WHITE_LOOK = ("cotton", WHITE, (204, 208, 232))
 
 
 # {
-#   "責務": {"jersey": "立ち襟でリブ袖の水色ジャージ上着と前のファスナーを作る"},
-#   "処理": ["立ち襟の上着を作る", "袖口に白い二本線を入れる", "中央にファスナーとハートの引き手を付ける"],
+#   "責務": {"jersey": "立ち襟でリブ袖の水色ジャージ上着を作る"},
+#   "処理": ["立ち襟の上着を作る", "胸の谷を先に渡す", "袖口に白い二本線を入れる", "前のファスナーを付ける"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
 #   "戻り値": []
 # }
 def jersey(f):
-    T.top(f, SKY, hem_z=1.025, sleeve=1.0, ease=0.020, collar="stand", neck=0.040, drape=0.5, sleeve_loose=0.018,
+    T.top(f, SKY, hem_z=1.035, sleeve=1.0, ease=0.020, collar="stand", neck=0.040, drape=0.5, sleeve_loose=0.018,
           cuff_color=DEEP, collar_color=DEEP, name="jersey", placket=False, stitch=(150, 188, 232))
-    for s in (1, -1):
-        ring, out = P.sleeve_end(f, s)
-        for back in (0.010, 0.019):
-            pts = [p + d * 0.0022 - Vector((s * back, 0, 0)) for p, d in zip(ring, out)]
-            f.tube("cuffline", pts, 0.0018, f.mat(WHITE), "arm", closed=True, part="cuff_" + ("R" if s > 0 else "L"))
-    body = P.objs(f, "body")
-    lay = T.layer(f, body)
-    zipper = [lay(Vector((0.0, 0.3, f.z(1.385 - 0.34 * k / 40))), 0.0016) for k in range(41)]
-    P.trim(f, "zipper", zipper, 0.0022, WHITE, "torso", part="trim", gloss=0.6)
-    F.heart(f, "zipheart", zipper[2] + Vector((0, 0.006, -0.008)), (0, 1, 0.1), 0.010, (226, 232, 248), "torso")
+    # 上に重ねる紐が後の胸渡しで沈まないように、先に身頃を張っておく
+    F.settle_chest(f)
+    J.cuff_lines(f, WHITE)
+    zipper(f)
+
+
+# {
+#   "責務": {"zipper": "中央のファスナーとハート形の引き手を作る"},
+#   "処理": ["身頃の表面に細い帯を通す", "襟元にハートの輪を下げる"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
+#   "戻り値": []
+# }
+def zipper(f):
+    lay = T.layer(f, P.objs(f, "body"))
+    line = [lay(Vector((0.0, 0.3, f.z(1.385 - 0.34 * k / 40))), 0.0018) for k in range(41)]
+    P.trim(f, "zipper", line, 0.0022, WHITE, "torso", part="trim", gloss=0.6)
+    put = P.place(line[1] + Vector((0, 0.008, -0.012)), (0, 1, 0.1))
+    ring = []
+    for i in range(32):
+        a = 2 * math.pi * i / 32
+        y = (13 * math.cos(a) - 5 * math.cos(2 * a) - 2 * math.cos(3 * a) - math.cos(4 * a)) / 16
+        ring.append(put(0.015 * math.sin(a) ** 3, 0.015 * y, 0))
+    f.tube("zipheart", ring, 0.0026, f.mat((238, 242, 252), gloss=0.9), "torso", closed=True)
 
 
 # {
 #   "責務": {"skirt": "水色に白い二本線の段スカートと2重の白フリルを作る"},
-#   "処理": ["内側の白い段を垂らす", "水色の段とフリルを張る", "裾の線を入れる", "両脇に編み上げと青いリボンを付ける"],
+#   "処理": ["内側の白い段を垂らす", "水色の段とフリルを張る", "裾の線を入れる"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
 #   "戻り値": []
 # }
 def skirt(f):
-    bell = P.skirt_bell(f, 1.050, 0.752, 0.230, 0.188, power=0.75)
+    # 上端は腰帯の下端のすぐ内側に置く (高いと腰帯の下で広がって帯が箱形に浮く)
+    bell = P.skirt_bell(f, 1.036, 0.752, 0.230, 0.188, power=0.75)
     ring, outs = bell(0.93)
     P.ring_frill(f, "underfrill", ring, outs, 0.034, WHITE_LOOK, 34, spread=0.45)
     rows = F.tiered_skirt(f, bell, SKY, DEEP, WHITE_LOOK, split=0.62, width=0.026)
     F.skirt_stripes(f, rows, WHITE)
-    for s in (1, -1):
-        F.surface_lacing(f, P.objs(f, "skirt", "hem"), s * 0.168, (1.000, 0.968, 0.936, 0.904), 0.014, BLUE,
-                         f.skirt_weights)
-        F.ribbon_decor(f, s * 0.168, 0.892, 0.036, BLUE, tail=1.5)
 
 
 # {
-#   "責務": {"apron": "白い腰帯、フリルのエプロン、肩のフリル付きひも、背中の結びを作る"},
-#   "処理": ["腰帯と青い編み上げ", "前のエプロン", "肩ひもを背中の帯までつなぐ", "胸元の青いリボンと名札", "背中の大きな蝶結び"],
+#   "責務": {"skirt_sides": "スカートの両脇に当て布、編み上げ、大きな青いリボンを付ける"},
+#   "処理": ["左右ごとに当て布を敷く", "編み上げを通す", "下端にリボンを付ける"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
+#   "戻り値": []
+# }
+def skirt_sides(f):
+    tree = P.W.surface_tree(P.objs(f, "skirt", "hem"))
+    for s in (1, -1):
+        J.side_panel(f, tree, s, 66, 1.025, 0.895, PANEL, WHITE)
+        J.side_lacing(f, tree, s, 66, (1.012, 0.980, 0.948, 0.916), BLUE)
+        J.side_ribbon(f, tree, s, 68, 0.900, 0.042, BLUE)
+
+
+# {
+#   "責務": {"apron": "白い腰帯、フリルのエプロン、肩ひも、背中の結びを作る"},
+#   "処理": ["腰帯と編み上げ", "前のエプロン", "肩ひもと胸の飾り", "背中の大きな蝶結び", "紐で下げる飾り"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
 #   "戻り値": []
 # }
 def apron(f):
     F.high_waist(f, "apron_band", 1.030, 1.095, WHITE, WHITE_LOOK[2])
-    F.surface_lacing(f, P.objs(f, "sash"), 0.0, (1.090, 1.064, 1.038), 0.022, BLUE, gap=0.0028)
-    F.front_apron(f, "apron_front", 1.040, 0.850, (54, 46), WHITE_LOOK, width=0.030)
-    F.shoulder_straps(f, WHITE, width=0.022, look=WHITE_LOOK, frill=0.040, z0=1.090)
-    F.ribbon_decor(f, 0.072, 1.270, 0.024, BLUE, side="both", tail=1.2)
-    f.decor.append({"type": "heart", "x": 0.052, "z": 1.215, "size": 0.015, "color": PINK})
+    J.waist_lacing(f, BLUE, WHITE_LOOK[2])
+    F.front_apron(f, "apron_front", 1.032, 0.850, (54, 46), WHITE_LOOK, width=0.036)
+    # スカートのひだがエプロンから突き出ないように内側へ収める
+    F.press_under(f, P.objs(f, "skirt", "hem"), [f.coll.objects[f.prefix + "_apron_front"]])
+    chest(f)
     F.back_tie(f, "apron_backbow", 1.062, 0.070, 0.20, WHITE)
+    J.pet_toy(f, -0.066, 1.092, 1.030)
+
+
+# {
+#   "責務": {"chest": "前後につながるフリル付き肩ひもと、胸のリボンと名札を作る"},
+#   "処理": ["左右の肩ひもとフリル", "ひもの上に青いリボン", "左胸 (着る人の側) に名札"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
+#   "戻り値": []
+# }
+def chest(f):
+    for s in (1, -1):
+        rows = J.apron_strap(f, s, 0.024, 1.086, WHITE_LOOK)
+        J.apron_strap_frill(f, s, rows, 0.036, WHITE_LOOK)
+        J.strap_ribbon(f, rows, 1.282, 0.026, BLUE)
+        if s < 0:
+            J.name_badge(f, rows, 1.228, 0.018, PINK)
 
 
 # {
@@ -86,7 +128,7 @@ def legwear_head(f):
 
 # {
 #   "責務": {"build": "水色ジャージのエプロン服を組み立てる"},
-#   "処理": ["上着", "スカート", "エプロン", "脚と頭", "陰の焼き込み"],
+#   "処理": ["上着", "スカート", "エプロン", "スカートの脇飾り", "脚と頭", "陰の焼き込み"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
 #   "戻り値": []
 # }
@@ -94,5 +136,6 @@ def build(f):
     jersey(f)
     skirt(f)
     apron(f)
+    skirt_sides(f)
     legwear_head(f)
     P.finish(f)

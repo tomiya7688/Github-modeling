@@ -13,6 +13,30 @@ ORDER = 321
 WHITE, GRAY, RIB, DARK = (251, 249, 253), (182, 176, 200), (164, 156, 184), (66, 56, 74)
 PINK, CHARCOAL = (246, 160, 192), (84, 72, 92)
 WHITE_LOOK = ("cotton", WHITE, (212, 198, 224))
+FRILL_LOOK = ("cotton", WHITE, (176, 160, 204))        # 白地でも形が読める濃いめの縁
+
+
+# {
+#   "責務": {"underbust_frill": "胸の下の切り替えに、ぐるりとフリルを付ける"},
+#   "処理": ["胴の表面を1周測る", "少し外側にフリルを垂らす"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "z": "高さ"},
+#   "戻り値": []
+# }
+def underbust_frill(f, z=1.180):
+    ring, outs = [], []
+    center = Vector((0.0, f.cy, f.z(z)))
+    # 胸の下は布が体から離れて張るので、体ではなく服の表面を基準にする
+    cloth = P.W.surface_tree([o for o in f.coll.objects
+                              if o.name.startswith(f.prefix + "_dress") and o.get("part") == "body"])
+    for i in range(72):
+        a = 2 * math.pi * i / 72
+        d = Vector((math.sin(a), math.cos(a), 0.0))
+        hits = [t.ray_cast(center + d * 0.4, -d, 0.4)[0] for t in (cloth, f.torso)]
+        radius = max([(h - center).length for h in hits if h] or [0.10])
+        ring.append(center + d * (radius + 0.0030))
+        outs.append(d)
+    P.ring_frill(f, "dress_underfrill", ring, outs, 0.030, FRILL_LOOK, 30, spread=0.30)
+    P.trim(f, "dress_underband", ring, 0.0030, FRILL_LOOK[2], "torso", True, "trim")
 
 
 # {
@@ -23,7 +47,8 @@ WHITE_LOOK = ("cotton", WHITE, (212, 198, 224))
 # }
 def onepiece(f):
     edge = F.camisole_bodice(f, WHITE, "dress", hem_z=1.08)
-    F.neckline_frill(f, "dressfrill", edge, WHITE_LOOK)
+    F.neckline_frill(f, "dressfrill", edge, FRILL_LOOK, width=0.022)
+    underbust_frill(f)
     F.shoulder_straps(f, WHITE, width=0.011, look=WHITE_LOOK, frill=0.016)
     bell = P.skirt_bell(f, 1.11, 0.825, 0.185, 0.160, power=0.9)
     rows = P.skirt_tier(f, "dress_skirt", bell, (0.0, 1.0), P.cloth(f, "cotton", WHITE), WHITE_LOOK[2],
@@ -90,7 +115,7 @@ def sleeve_crosses(f):
 #   "戻り値": []
 # }
 def legwear(f):
-    F.split_shorts(f, CHARCOAL, hem_z=0.735)
+    F.split_shorts(f, CHARCOAL, hem_z=0.775)
     O.loose_socks(f, color=(250, 248, 252), top_z=0.36)
     for s, side in ((1, "R"), (-1, "L")):
         ring = O.leg_ring(f, s, f.z(0.338), lambda a: 0.016)

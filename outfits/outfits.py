@@ -318,6 +318,7 @@ def build_outfit(key, ctx, rebuild=False):
             T.bridge_chest([o for o in coll.objects if o.get("part") == "body"], f.z(1.19), f.z(1.32), f.cy)
             T.sit_keys(f, list(coll.objects))
         _apply_parts_decor(f, coll)
+        hide_drawers(not is_fluffy(coll))
         _track(ctx.arm, coll.objects)
     finally:
         _restore(ctx.arm, saved)
@@ -325,6 +326,32 @@ def build_outfit(key, ctx, rebuild=False):
 
 
 # ---------------------------------------------------------------- スカートの丈・広がり・厚み
+# {
+#   "責務": {"is_fluffy": "衣装のスカートがふわっと広がる形か調べる"},
+#   "処理": ["スカートと裾の部品の、体の軸からの広がりを測る"],
+#   "引数": {"coll": "衣装のコレクション", "limit": "広がりとみなす半径 (m)"},
+#   "戻り値": {"result": "ドロワーズを合わせる形なら True"}
+# }
+def is_fluffy(coll, limit=0.19):
+    if not coll:
+        return False
+    return any((v.co.x ** 2 + v.co.y ** 2) ** 0.5 > limit
+               for o in coll.objects if o and o.type == "MESH" and o.get("part") in ("skirt", "hem")
+               for v in o.data.vertices)
+
+
+# {
+#   "責務": {"hide_drawers": "ドロワーズの表示を切り替える (ショーツは変えない)"},
+#   "処理": ["ドロワーズの部品の表示を設定する"],
+#   "引数": {"hide": "隠すなら True"},
+#   "戻り値": []
+# }
+def hide_drawers(hide):
+    for o in bpy.data.objects:
+        if o.type == "MESH" and o.name.startswith("drawers"):
+            o.hide_viewport = o.hide_render = hide
+
+
 # {
 #   "責務": {"has_skirt": "衣装にスカートがあるか調べる"},
 #   "処理": ["skirt か hem の部品を探す"],

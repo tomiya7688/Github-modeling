@@ -86,6 +86,8 @@ def shoulder_path(f, put, s, x0, x1, z0, gap):
         front.append(put(Vector((x, f.neck_y + 0.3, z)), gap))
         back.append(put(Vector((x, f.neck_y - 0.3, z)), gap))
     top = [put(Vector((s * x1, f.neck_y + d, f.z(1.42))), gap) for d in (0.035, 0.015, -0.005, -0.025, -0.045)]
+    # 首の後ろは真下への光線が体をすり抜けて腰の高さに当たることがあるので、低すぎる点は除く
+    top = [q for q in top if q.z > f.z(1.30)]
     return front + top + back[::-1]
 
 
@@ -431,8 +433,9 @@ def ribbon_decor(f, x, z, size, rgb, side="center", tail=1.1, at="chest"):
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit", "rgb": "帯の色", "frill": "フリルを付けるか", "z": "高さ (基準の体の m)", "size": "帯の幅 (m)", "side": "left / right / both"},
 #   "戻り値": []
 # }
-def legband_decor(f, rgb, frill=False, z=0.705, size=0.012, side="left"):
-    f.decor.append({"type": "legband", "side": side, "z": z, "size": size, "color": rgb, "frill": frill})
+def legband_decor(f, rgb, frill=False, z=0.705, size=0.012, side="left", cross=False):
+    f.decor.append({"type": "legband", "side": side, "z": z, "size": size, "color": rgb, "frill": frill,
+                    "cross": cross})
 
 
 # {
@@ -462,6 +465,23 @@ def neckline_frill(f, name, edge, look, width=0.019):
     P.W.ruffle(f, name, path, [Vector((0, 0, 1)) + o * 0.45 for o in outs], outs, width, 34, look, "torso",
                depth=0.16, closed=True, part="trim", lobe=0.08)
     P.trim(f, name + "_seam", path, 0.0016, look[2], "torso", True, "trim")
+
+
+# {
+#   "責務": {"lift_off_skin": "点列を細かくして、肌より内側や近すぎる点を肌の外へ出す"},
+#   "処理": ["隣の点との間を分ける", "一番近い肌の面から法線の向きへ浮かせる"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "pts": "点列", "gap": "肌からの浮き (m)"},
+#   "戻り値": {"out": "直した点列"}
+# }
+def lift_off_skin(f, pts, gap):
+    dense = [a.lerp(b, k / 3) for a, b in zip(pts, pts[1:]) for k in range(3)] + [pts[-1]]
+    out = []
+    for p in dense:
+        loc, nor = f.torso.find_nearest(p)[:2]
+        if loc is not None and (p - loc).dot(nor) < gap:
+            p = loc + nor * gap
+        out.append(p)
+    return out
 
 
 # {
@@ -495,9 +515,34 @@ def shoulder_straps(f, rgb, width=0.012, look=None, frill=0.030, z0=1.305):
         return r if outer and (r - q).length < 0.05 else q
 
     for s in (1, -1):
-        rows = ribbon_strap(f, "strap_%d" % (s + 1), shoulder_path(f, put, s, 0.066, 0.078, z0, 0.0026), width, rgb)
+        path = lift_off_skin(f, shoulder_path(f, put, s, 0.066, 0.078, z0, 0.0026), 0.0030)
+        rows = ribbon_strap(f, "strap_%d" % (s + 1), path, width, rgb)
         if look:
             strap_frill(f, "strapfrill_%d" % (s + 1), rows, s, frill, look)
+
+
+# {
+#   "責務": {"hug_leg": "短パンの脚の部分を、脚の表面のすぐ外まで寄せる"},
+#   "処理": ["股より下の頂点ごとに脚の中心から表面までの距離を測る", "それより外にある分を縮める"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "ob": "短パンの脚の部品", "s": "左右", "gap": "脚からの浮き (m)"},
+#   "戻り値": []
+# }
+def hug_leg(f, ob, s, gap=0.0016):
+    knee, ankle = f.zs[2], f.zs[1]
+    for v in ob.data.vertices:
+        t = T.smooth01((f.z(0.860) - v.co.z) / 0.045)
+        if t <= 0 or v.co.x * s < 0.010:          # 股の重なりは動かさない
+            continue
+        z = v.co.z
+        u = min(max((f.zs[3] - z) / (f.zs[3] - knee), 0), 1)
+        u2 = min(max((knee - z) / (knee - ankle), 0), 1)
+        c = Vector((s * T.interp(z, f.zs[1:4], f.leg_x[::-1]), 0.001 - 0.008 * u - 0.024 * u2, z))
+        d = v.co - c
+        dist = d.length
+        hit = f._ray(f.legs[s], c, d.normalized(), 0.16) if dist > 0 else None
+        if hit and dist > hit + gap:
+            v.co = c + d.normalized() * (dist + (hit + gap - dist) * t)
+    ob.data.update()
 
 
 # {
@@ -507,12 +552,13 @@ def shoulder_straps(f, rgb, width=0.012, look=None, frill=0.030, z0=1.305):
 #   "戻り値": []
 # }
 def split_shorts(f, color, hem_z=0.740, frill=None):
-    T.pants(f, color=color, ankle_z=hem_z, waist_z=1.04, ease=0.008, loose=0.006, band_color=color, name="shorts")
+    T.pants(f, color=color, ankle_z=hem_z, waist_z=1.04, ease=0.0012, loose=0.0, band_color=color, name="shorts")
     for extra in ("belt", "buckle", "loop", "cargo", "fly", "waistbtn", "pocketline"):
         drop(f, "shorts_" + extra)
     for ob in [o for o in f.coll.objects if o.name.startswith(f.prefix + "_shorts_leg")]:
         s = -1 if str(ob.get("part")).endswith("_L") else 1
         split_leg(f, ob, s)
+        hug_leg(f, ob, s)
         leg_hem(f, ob, s, color, frill)
 
 

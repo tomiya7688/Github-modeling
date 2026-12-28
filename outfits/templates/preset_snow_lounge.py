@@ -70,7 +70,7 @@ def pom_cord(f, s, pts):
 #   "戻り値": []
 # }
 def shorts(f):
-    F.split_shorts(f, NAVY, hem_z=0.755, frill=NAVY_LOOK)
+    F.split_shorts(f, NAVY, hem_z=0.775, frill=NAVY_LOOK)
 
 
 # {
@@ -104,7 +104,7 @@ def nightcap(f):
 def legwear(f):
     O.loose_socks(f, color=(250, 250, 255), top_z=0.30)
     T.shoes(f, color=WHITE, sole_color=(196, 200, 224), style="loafer", accent=NAVY, sole_h=0.018)
-    F.legband_decor(f, DARK, z=0.705, size=0.010, side="left")
+    F.legband_decor(f, DARK, z=0.722, size=0.009, side="left", cross=True)
 
 
 # {

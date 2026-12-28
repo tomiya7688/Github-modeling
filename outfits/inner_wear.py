@@ -302,8 +302,7 @@ def make_underwear(V, body):
     覆う面の広い形で、メイド服の色 (白・水色・ピンク) に揃える。肌の面を少し浮かせて作る。"""
     m = underwear_materials(V)
     panties, drawers, bra = make_panties(body, m), make_drawers(body, m), make_bra(body, m)
-    pieces = [(o, None) for o in [panties, drawers, bra] + make_laces(V, drawers, bra, m)]
+    pieces = [(o, None) for o in (panties, drawers, bra)]                    # 既定の下着は飾りを付けない
     # 肩ひもは体の複製ではないので、追従させる骨を指定する
     pieces += [(o, "J_Bip_C_UpperChest") for o in make_bra_straps(V, body, m)]
-    pieces += [(o, None) for o in make_ribbons(V, panties, drawers, bra, m) + drawers_hem(V, drawers, m["frill"], m["lace"])]
     return pieces

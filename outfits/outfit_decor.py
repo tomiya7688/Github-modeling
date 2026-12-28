@@ -587,6 +587,31 @@ def _leg_points(f, s, z, gap):
 
 
 # {
+#   "責務": {"_legband_lacing": "脚の帯の下にもう1本の帯を足し、2本の間を前側の X の紐で結ぶ"},
+#   "処理": ["下の帯を作る", "脚の表面に沿って斜めの紐を2本作る"],
+#   "引数": {"f": "Fit", "spec": "飾りの指定 (drop は2本の帯の間隔)", "name": "部品名", "s": "左右", "z": "上の帯の高さ", "size": "帯の幅", "m": "材質"},
+#   "戻り値": []
+# }
+def _legband_lacing(f, spec, name, s, z, size, m):
+    limb = "R" if s > 0 else "L"
+    z2 = z - float(spec.get("drop", 0.045))
+    low, outs = _leg_points(f, s, z2 - size / 2, 0.0026)
+    high = _leg_points(f, s, z2 + size / 2, 0.0026)[0]
+    f.grid(name + "_under", [low, high], m, limb, 0.0006)
+    n = len(outs)
+    front = max(range(n), key=lambda i: outs[i].y)
+    span = max(2, n // 8)
+    for k, d in enumerate((1, -1)):
+        pts = []
+        for t in (j / 10 for j in range(11)):
+            ring = _leg_points(f, s, z2 + (z - z2) * t, 0.0030)[0]
+            x = front + d * span * (2 * t - 1)
+            a = int(x // 1)
+            pts.append(ring[a % n].lerp(ring[(a + 1) % n], x - a))
+        f.tube("%s_cross%d" % (name, k), pts, size * 0.22, m, limb)
+
+
+# {
 #   "責務": {"_add_legband": "太ももに巻く飾りの帯 (足用チョーカー) を作る"},
 #   "処理": ["脚の輪を上下 2 段で測って帯にする", "指定があれば上下にフリルを付ける", "前に丸い留め具を付ける", "脚の骨へ追従させる"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit", "spec": "指定の辞書 (z, side, frill, color2)", "name": "部品名の接頭辞", "size": "帯の幅 (m)", "m": "材質"},
@@ -605,6 +630,9 @@ def _add_legband(f, spec, name, size, m):
             for edge, up in ((high, 1.0), (low, -1.0)):
                 f.frill("%s_frill_%s" % (name, limb), edge, [Vector((0, 0, up)) + o * 0.3 for o in outs], outs,
                         size * 1.1, fm, limb, pleats=22)
+        if spec.get("cross"):
+            _legband_lacing(f, spec, name + "_" + limb, s, z, size, m)
+            continue
         front = max(range(len(low)), key=lambda i: outs[i].y)
         p = (low[front] + high[front]) / 2 + outs[front] * 0.002
         f.button(name + "_clasp_" + limb, p, outs[front], size * 0.55,
