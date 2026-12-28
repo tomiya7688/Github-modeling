@@ -8,6 +8,7 @@ import outfit_templates as T
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import _cute_parts as C
 import _presetA_parts as P
+import _mark_fix as M
 
 NAME = "ベージュのクラシカルロリータ"
 ORDER = 302
@@ -114,7 +115,7 @@ def square_frill(f, top):
     pts, outs = square_path(f, top)
     if len(pts) < 4:
         return
-    rows = frill_rows(f, top, pts, outs, 0.024, 26)
+    rows = frill_rows(f, top, pts, outs, 0.030, 26)
     f.grid("neckfrill", rows, P.valley_cloth(f, WHITE, 26), "torso", 0.0008, loop=False, part="trim")
     f.tube("neckfrill_tip", rows[-1], 0.0014, f.mat((214, 204, 196)), "torso", part="trim", line=0.0003)
     f.tube("neckline", rows[0], 0.0028, f.mat(BROWN), "torso", part="trim")
@@ -159,7 +160,22 @@ def yoke(f, top):
 
 
 # {
-#   "責務": {"chest_bow": "胸当ての上に大きいリボンと金のブローチを付ける"},
+#   "責務": {"neck_ribbon_v": "襟元の左右から胸のブローチへ V 字に下りる茶のリボンを作る"},
+#   "処理": ["首の帯の脇から胸の中央へ道を作る", "肌と身頃の前に沿う細いひもを通す"],
+#   "引数": {"f": "Fit", "top": "身頃"},
+#   "戻り値": []
+# }
+def neck_ribbon_v(f, top):
+    under = [f.body, top]
+    for s in (1, -1):
+        path = [(s * 0.034, 1.418), (s * 0.030, 1.385), (s * 0.018, 1.350), (s * 0.004, 1.312)]
+        dense = f.V.resample([Vector((x, 0.3, f.z(z))) for x, z in path], 30, False)
+        pts = [P.skin_front(f, under, p.x, p.z, 0.012) for p in dense]
+        f.tube("neckv", [p for p in pts if p], 0.0024, f.mat(BROWN), "torso", part="trim")
+
+
+# {
+#   "責務": {"chest_bow": "胸当ての上に大きいリボンと金の台のブローチを付ける"},
 #   "処理": ["胸当てより前の点を求める", "リボンとブローチを置く"],
 #   "引数": {"f": "Fit", "top": "身頃"},
 #   "戻り値": []
@@ -167,8 +183,8 @@ def yoke(f, top):
 def chest_bow(f, top):
     p = P.front_y(f, top, 0.0, f.z(1.305), gap=0.018)
     if p:
-        T.bow(f, "chestbow", p, 0.046, BROWN, normal=(0, 1, 0.15), tail=1.7)
-        P.brooch(f, p + Vector((0, 0.012, 0)), 0.013, AMBER)
+        T.bow(f, "chestbow", p, 0.062, BROWN, normal=(0, 1, 0.15), tail=2.2)
+        P.brooch(f, p + Vector((0, 0.013, 0)), 0.018, AMBER)
 
 
 # {
@@ -284,16 +300,47 @@ def tier(f, name, z, width, rgb, gap, waves, edge, seam=None):
 
 
 # {
+#   "責務": {"skirt_lace": "上スカートの裾に白い小さなひだのレースを付ける"},
+#   "処理": ["裾の輪から下へ細いフリルを垂らす"],
+#   "引数": {"f": "Fit", "rows": "上スカートの格子点"},
+#   "戻り値": []
+# }
+def skirt_lace(f, rows):
+    edge = rows[-1]
+    outs = [Vector((p.x, p.y - f.cy, 0)).normalized() for p in edge]
+    f.frill("over_lace", edge, [o * 0.55 + Vector((0, 0, -1)) for o in outs], outs, 0.016, f.mat(WHITE),
+            C.skirt_w(f), pleats=46, part="hem", hang=True)
+
+
+# {
+#   "責務": {"hem_bows": "下の段の左右に大きい茶のリボンを付ける"},
+#   "処理": ["裾の段の上の面の位置を求める", "リボンを置く"],
+#   "引数": {"f": "Fit"},
+#   "戻り値": []
+# }
+def hem_bows(f):
+    pts, outs = C.ring_on(f, M.named(f, "hem_brown", "hem_white"), f.z(0.815), 0.022)
+    for a in (1.05, -1.05):
+        i = int(a / (2 * math.pi) * len(pts)) % len(pts)
+        T.bow(f, "brownbow", pts[i], 0.066, BROWN, normal=(outs[i].x, outs[i].y, 0.45), tail=1.6,
+              weights=C.skirt_w(f), part="sash", hang=True)
+
+
+# {
 #   "責務": {"skirt_layers": "ベージュのスカートと茶と白の裾を重ねる"},
-#   "処理": ["土台", "茶の裾", "白フリル", "ベージュの上スカート"],
+#   "処理": ["土台", "茶の裾", "白フリル", "ベージュの上スカート", "下の段を上の段の内側へ入れる", "上スカートの裾のレース"],
 #   "引数": {"f": "Fit"},
 #   "戻り値": {"over": "上スカートの格子点"}
 # }
 def skirt_layers(f):
-    T.skirt(f, BEIGE, length=0.32, waist_z=1.045, flare=0.15, ease=0.012)
-    tier(f, "hem_brown", 0.825, 0.100, BROWN, 0.004, 16, WHITE)
-    tier(f, "hem_white", 0.892, 0.122, WHITE, 0.007, 18, (214, 204, 196))
-    return tier(f, "over_skirt", 1.040, 0.176, BEIGE, 0.008, 9, WHITE, seam=WHITE)
+    T.skirt(f, BEIGE, length=0.27, waist_z=1.045, flare=0.13, ease=0.012)
+    base = C.pick(f, "skirt", "hem")
+    tier(f, "hem_brown", 0.862, 0.140, BROWN, 0.003, 16, WHITE)
+    tier(f, "hem_white", 0.935, 0.128, WHITE, 0.004, 18, (214, 204, 196))
+    rows = tier(f, "over_skirt", 1.040, 0.176, BEIGE, 0.008, 9, WHITE, seam=WHITE)
+    M.tuck_tiers(f, [M.named(f, "over_skirt"), M.named(f, "hem_white"), M.named(f, "hem_brown"), base])
+    skirt_lace(f, rows)
+    return rows
 
 
 # {
@@ -407,7 +454,7 @@ def footwear(f):
 
 # {
 #   "責務": {"build": "クラシカルロリータ一式を組み立てる"},
-#   "処理": ["身頃", "角襟ぐりとフリル", "胸当て", "首元", "胸のリボン", "後ろの閉じ", "姫袖", "スカート", "帯", "ドロワーズ", "ヘッドドレス", "靴下と靴"],
+#   "処理": ["身頃", "角襟ぐりとフリル", "胸当て", "首元", "胸のリボン", "首の V 字リボン", "後ろの閉じ", "姫袖", "スカート", "裾のリボン", "帯", "ドロワーズ", "ヘッドドレス", "靴下と靴"],
 #   "引数": {"f": "Fit"},
 #   "戻り値": []
 # }
@@ -420,9 +467,11 @@ def build(f):
     collar_tie(f, top)
     back_closure(f, top)
     chest_bow(f, top)
+    neck_ribbon_v(f, top)
     for s in (1, -1):
         hime_sleeve(f, s)
     skirt_bows(f, skirt_layers(f))
+    hem_bows(f)
     sash(f)
     drawers(f)
     headdress(f)

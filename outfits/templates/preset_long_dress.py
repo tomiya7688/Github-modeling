@@ -6,6 +6,7 @@ import outfit_templates as T
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import _cute_parts as C
 import _presetA_parts as P
+import _mark_fix as M
 
 NAME = "付け襟のグレーロングドレス"
 ORDER = 303
@@ -19,7 +20,7 @@ GRAY, WHITE, LINE = (146, 141, 160), (250, 249, 253), (196, 192, 214)
 #   "戻り値": {"top": "身頃"}
 # }
 def bodice(f):
-    return T.top(f, GRAY, hem_z=1.02, sleeve=1.0, ease=0.010, collar="stand", neck=0.035, collar_color=WHITE,
+    return T.top(f, GRAY, hem_z=1.034, sleeve=1.0, ease=0.010, collar="stand", neck=0.035, collar_color=WHITE,
                  cuff_color=WHITE, sleeve_loose=0.016, drape=0.75, placket=False,
                  parts={"body": {"color": GRAY}, "sleeve": {"color": GRAY}})
 
@@ -36,28 +37,29 @@ def long_skirt(f):
 
 # {
 #   "責務": {"skirt_folds": "長いスカートに縦の深いひだを形で付ける"},
-#   "処理": ["腰まわりは下着が出ないよう少し広げる", "下ほど大きく外へ波打たせる", "UV の縦を高さにそろえる", "ひだの形に合わせた影の布に替える"],
+#   "処理": ["腰まわりは下着が出ないよう少し広げる", "切り替えに細かいギャザーを寄せる", "下ほど大きく外へ波打たせる", "UV の縦を腰からの高さにそろえる", "ギャザーの影の布に替える"],
 #   "引数": {"f": "Fit"},
 #   "戻り値": []
 # }
 def skirt_folds(f):
-    z0, z1 = f.z(0.98), f.z(0.25)
+    z0, z1, top = f.z(0.98), f.z(0.25), f.z(1.040)
     for ob in C.pick(f, "skirt", "hem"):
         for v in ob.data.vertices:
             t = T.smooth01((z0 - v.co.z) / (z0 - z1))
             d = Vector((v.co.x, v.co.y - f.cy, 0)).normalized()
             u = math.atan2(d.x, d.y) / (2 * math.pi) % 1.0
             waist = 0.013 * T.smooth01((v.co.z - f.z(0.84)) / 0.08)
-            v.co += d * (waist + 0.015 * t * (P.fold_wave(u, 13) + 0.8))     # 内へは入れすぎない
+            gather = 0.0022 * math.sin(2 * math.pi * u * 39) * T.smooth01((v.co.z - f.z(0.97)) / 0.05)
+            v.co += d * (waist + gather + 0.015 * t * (P.fold_wave(u, 13) + 0.8))     # 内へは入れすぎない
         ob.data.update()
         # 裾の段が別の部品でも影がつながるように、UV の縦を高さで振り直す
         layer = ob.data.uv_layers["outfit_uv"]
         for loop in ob.data.loops:
             z = ob.data.vertices[loop.vertex_index].co.z
-            layer.data[loop.index].uv.y = min(max((z0 - z) / (z0 - z1), 0.0), 1.0)
-        # 塗りのしわが入った布は、形と同じ波の影だけを持つ布に替える
+            layer.data[loop.index].uv.y = min(max((top - z) / (top - z1), 0.0), 1.0)
+        # 塗りのしわが入った布は、腰のギャザーから裾へ太くなる影の布に替える
         if len(ob.data.polygons) >= 200:
-            ob.data.materials[0] = P.valley_cloth(f, GRAY, 13)
+            ob.data.materials[0] = M.gather_cloth(f, GRAY, 13)
 
 
 # {
@@ -75,12 +77,16 @@ def hem_frill(f):
 
 # {
 #   "責務": {"waist_seam": "ウエストの切り替えに細い帯を巻く"},
-#   "処理": ["同じ灰色の帯を一周させる"],
+#   "処理": ["同じ灰色の帯を一周させる", "帯を単色にする"],
 #   "引数": {"f": "Fit"},
 #   "戻り値": []
 # }
 def waist_seam(f):
-    C.band(f, "sash", C.pick(f, "body", "skirt"), 1.016, 1.052, T.shade_of(GRAY, 0.8), edge=GRAY, gap=0.002)
+    C.band(f, "sash", C.pick(f, "body", "skirt"), 1.028, 1.052, T.shade_of(GRAY, 0.8), edge=T.shade_of(GRAY, 0.55), gap=0.0075)
+    # 帯の塗りのむらは段に見えるので、単色にする
+    for ob in f.coll.objects:
+        if ob.name == f.prefix + "_sash":
+            ob.data.materials[0] = f.mat(T.shade_of(GRAY, 0.8))
 
 
 # {
@@ -264,9 +270,9 @@ def back_closure(f, top):
     P.princess_seams(f, [top], 1.30, line)
     obs = [top] + [o for o in C.pick(f, "collar") if o.name.endswith("capecollar")]
     P.back_buttons(f, obs, 1.075, 1.385, 8, WHITE, line)
-    p = P.face_point(f, C.pick(f, "sash"), 0.0, f.z(1.034), False, 0.006)
+    p = P.face_point(f, C.pick(f, "sash"), 0.0, f.z(1.040), False, 0.006)
     if p:
-        T.bow(f, "waist_tie", p, 0.050, T.shade_of(GRAY, 0.8), normal=(0, -1, 0.1), tail=2.6)
+        T.bow(f, "waist_tie", p, 0.038, T.shade_of(GRAY, 0.8), normal=(0, -1, 0.1), tail=3.0)
 
 
 # {

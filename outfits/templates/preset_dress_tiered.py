@@ -6,6 +6,7 @@ import outfit_templates as T
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import _cute_parts as C
 import _presetA_parts as P
+import _mark_fix as M
 
 NAME = "水色の段フリルドレス"
 ORDER = 301
@@ -15,15 +16,16 @@ BLUE, GOLD, PEARL = (96, 112, 206), (236, 200, 108), (190, 224, 252)
 
 # {
 #   "責務": {"top_line": "肩出し身頃の上端の高さ (ゆるい波形) を返す"},
-#   "処理": ["胸の左右に山を作り、中央と脇を少し下げる"],
+#   "処理": ["胸の左右に山を作り、中央は胸元が閉じる高さにして、脇を下げる"],
 #   "引数": {"f": "Fit", "th": "胴の中心軸まわりの角度 (0 が正面)"},
 #   "戻り値": {"z": "高さ (この体の m)"}
 # }
 def top_line(f, th):
     a = abs(math.atan2(math.sin(th), math.cos(th)))
-    hump = 0.017 * math.exp(-((a - 0.62) / 0.34) ** 2)          # 胸の左右の山
+    hump = 0.030 * math.exp(-((a - 0.62) / 0.34) ** 2)          # 胸の左右の山
     side = -0.010 * math.exp(-((a - 1.62) / 0.42) ** 2)         # 脇は腕に当てない
-    return f.z(P.neckline_floor(f) + hump + side)
+    center = 0.020 * math.exp(-(a / 0.40) ** 2)                 # 中央を上げて胸元を閉じる
+    return f.z(P.neckline_floor(f) + hump + side + center)
 
 
 # {
@@ -86,7 +88,7 @@ def puff_rows(f, s):
             a = 2 * math.pi * i / 56
             d = Vector((0, math.cos(a), math.sin(a)))
             base = (f._ray(f.arms[s], axis, d, 0.075) or 0.028) + 0.004
-            swell = 0.021 * math.sin(math.pi * t) ** 0.6 * (1 + 0.15 * math.sin(a * 11 + 2.0 * t))
+            swell = 0.027 * math.sin(math.pi * t) ** 0.6 * (1 + 0.15 * math.sin(a * 11 + 2.0 * t))
             ring.append(axis + d * (base + swell))
         rows.append(ring)
     return rows
@@ -135,27 +137,60 @@ def tier(f, name, z, width, rgb, gap, waves, spread, depth):
 
 
 # {
-#   "責務": {"tiers": "下から順に 3 段のフリルと白い腰フリルを重ねる"},
-#   "処理": ["藤色", "水色", "淡い水色", "腰の白いペプラム"],
+#   "責務": {"point_hem": "ひだ布の裾を下へとがった形にする"},
+#   "処理": ["下の輪ほど三角の波の分だけ下げる"],
+#   "引数": {"rows": "上から下への輪の列", "points": "とがりの数", "depth": "下げる量 (m)"},
+#   "戻り値": {"rows": "直した輪の列"}
+# }
+def point_hem(rows, points, depth):
+    n = len(rows[0])
+    for j, row in enumerate(rows):
+        t = j / (len(rows) - 1)
+        for i, p in enumerate(row):
+            tri = abs((i / n * points) % 1.0 * 2 - 1)
+            row[i] = p - Vector((0, 0, depth * t ** 2 * tri ** 1.5))
+    return rows
+
+
+# {
+#   "責務": {"peplum": "裾がとがった白い腰フリルを重ねる"},
+#   "処理": ["付け根の輪を取る", "ひだ布を作る", "裾をとがらせて張る"],
+#   "引数": {"f": "Fit"},
+#   "戻り値": []
+# }
+def peplum(f):
+    pts, outs = C.ring_on(f, C.pick(f, "body", "skirt"), f.z(1.052), 0.003)
+    under = P.tree_of(C.pick(f, "skirt", "hem"))
+    rows = point_hem(P.flounce_rows(f, pts, outs, 0.078, 0.62, 0.018, 9, under), 9, 0.050)
+    P.flounce(f, "peplum", rows, WHITE, C.skirt_w(f), 9, edge=(206, 214, 244))
+
+
+# {
+#   "責務": {"tiers": "下から順に 3 段のフリルと白い腰フリルを重ね、上下の順をそろえる"},
+#   "処理": ["藤色", "水色", "淡い水色", "腰の白いペプラム", "下の段を上の段の内側へ入れる"],
 #   "引数": {"f": "Fit"},
 #   "戻り値": []
 # }
 def tiers(f):
-    tier(f, "tier_low", 0.815, 0.135, LILAC, 0.004, 14, 0.62, 0.028)
-    tier(f, "tier_mid", 0.895, 0.122, SKY, 0.008, 13, 0.66, 0.026)
-    tier(f, "tier_up", 0.975, 0.105, (216, 238, 253), 0.008, 12, 0.66, 0.022)
-    tier(f, "peplum", 1.052, 0.100, WHITE, 0.004, 9, 0.62, 0.018)
+    tier(f, "tier_low", 0.845, 0.165, LILAC, 0.003, 14, 0.62, 0.028)
+    tier(f, "tier_mid", 0.925, 0.150, SKY, 0.004, 13, 0.66, 0.026)
+    tier(f, "tier_up", 1.005, 0.135, (216, 238, 253), 0.004, 12, 0.66, 0.022)
+    peplum(f)
+    base = [o for o in C.pick(f, "skirt", "hem") if "_tier_" not in o.name and "_peplum" not in o.name]
+    M.tuck_tiers(f, [M.named(f, "peplum"), M.named(f, "tier_up"), M.named(f, "tier_mid"), M.named(f, "tier_low"), base])
 
 
 # {
-#   "責務": {"waist_line": "身頃と腰フリルの切り替えに細い水色の線を通す"},
-#   "処理": ["ウエストを一周する管を置く"],
+#   "責務": {"hip_bow": "右の腰に大きい白いリボンを付ける"},
+#   "処理": ["腰フリルの面の位置を求める", "水色の芯のリボンを置く"],
 #   "引数": {"f": "Fit"},
 #   "戻り値": []
 # }
-def waist_line(f):
-    pts, _ = C.ring_on(f, C.pick(f, "body", "skirt"), f.z(1.052), 0.002)
-    f.tube("waistline", pts, 0.003, f.mat(SKY), "torso", closed=True, part="sash")
+def hip_bow(f):
+    pts, outs = C.ring_on(f, C.pick(f, "body", "skirt", "hem"), f.z(1.035), 0.012)
+    i = int(0.95 / (2 * math.pi) * len(pts))
+    T.bow(f, "hipbow", pts[i] + outs[i] * 0.030, 0.082, (206, 226, 252), normal=(outs[i].x, outs[i].y, 0.45), tail=1.9, knot=SKY,
+          weights=C.skirt_w(f), part="sash", hang=True)
 
 
 # {
@@ -212,21 +247,57 @@ def back_closure(f, top):
 
 
 # {
-#   "責務": {"sleeve_ribbons": "パフ袖の下の帯に青いリボンを結ぶ"},
-#   "処理": ["左右の帯の前側にリボンを置く"],
+#   "責務": {"streamer": "袖のリボンから外へなびく長い青いリボンを作る"},
+#   "処理": ["腕を下ろすと垂れる向きへ波打つ道を作る", "平たい帯を張る"],
+#   "引数": {"f": "Fit", "s": "左右", "start": "始点", "drift": "横へ流れる量 (m)", "length": "長さ (m)", "phase": "波の位相"},
+#   "戻り値": []
+# }
+def streamer(f, s, start, drift, length, phase):
+    pts = []
+    for k in range(28):
+        t = k / 27
+        sway = 0.012 * math.sin(t * 9 + phase) * t
+        # 作るときは腕が横に伸びているので、腕を下ろすと真下になるように手先側へ傾ける
+        down = Vector((s * 0.72, 0, -0.69))
+        out = Vector((s * 0.69, 0, 0.72))
+        pts.append(start + down * (length * t) + out * (drift * math.sin(t * math.pi / 2) + sway) + Vector((0, sway, 0)))
+    P.strip(f, "streamer", pts, 0.009, BLUE, weights=P.arm_w(f, s))
+
+
+# {
+#   "責務": {"sleeve_ribbons": "パフ袖の下の帯に大きい青いリボンを結び、長い端を垂らす"},
+#   "処理": ["左右の帯の前側にリボンを置く", "長いリボンの端を 2 本なびかせる"],
 #   "引数": {"f": "Fit"},
 #   "戻り値": []
 # }
 def sleeve_ribbons(f):
     for s in (1, -1):
-        pts, _ = P.arm_ring(f, s, f.x(0.262), 0.012)
-        T.bow(f, "sleevebow", pts[0] + Vector((0, 0.006, 0.004)), 0.022, BLUE, normal=(s * 0.2, 1, 0.3),
-              tail=1.6, weights="arm")
+        pts, _ = P.arm_ring(f, s, f.x(0.262), 0.014)
+        knot = pts[0] + Vector((0, 0.006, 0.004))
+        T.bow(f, "sleevebow", knot, 0.034, BLUE, normal=(s * 0.2, 1, 0.3), tail=1.6, weights="arm")
+        streamer(f, s, pts[0] + Vector((s * 0.012, 0.004, 0)), 0.030, 0.190, 0.5)
+        streamer(f, s, pts[0] + Vector((s * 0.008, -0.012, 0)), 0.060, 0.140, 2.6)
+
+
+# {
+#   "責務": {"glove_cuff": "手首から腕の側へ大きく開く白いフリルの袖口を作る"},
+#   "処理": ["手首の輪を取る", "2 段のフリルを開く", "青い帯を巻いてリボンを結ぶ"],
+#   "引数": {"f": "Fit", "s": "左右"},
+#   "戻り値": []
+# }
+def glove_cuff(f, s):
+    side = "R" if s > 0 else "L"
+    pts, radial = P.arm_ring(f, s, f.x(0.497), 0.003)
+    for name, lean, width in (("cuffwide_" + side, 0.75, 0.040), ("cuffinner_" + side, 1.5, 0.030)):
+        f.frill(name, pts, [d * 0.75 - Vector((s * lean, 0, 0)) for d in radial], radial, width, f.mat(WHITE),
+                "arm", pleats=12, part="cuff_" + side)
+    f.tube("cufftie_" + side, pts, 0.0042, f.mat(BLUE), "arm", closed=True, part="cuff_" + side)
+    T.bow(f, "wristbow", pts[8] + Vector((0, 0, 0.004)), 0.030, BLUE, normal=(0, 0.3, 1), tail=2.2, weights="arm")
 
 
 # {
 #   "責務": {"gloves": "白い短手袋と手首の飾りを作る"},
-#   "処理": ["手袋", "手首のフリル", "青いリボン"],
+#   "処理": ["手袋", "手首の指側のフリル", "腕側へ開く袖口"],
 #   "引数": {"f": "Fit"},
 #   "戻り値": []
 # }
@@ -234,8 +305,7 @@ def gloves(f):
     for s in (1, -1):
         P.glove(f, s, WHITE)
         P.wrist_frill(f, s, WHITE, BLUE)
-        pts, _ = P.arm_ring(f, s, f.x(0.502), 0.007)
-        T.bow(f, "wristbow", pts[8], 0.018, BLUE, normal=(0, 0.3, 1), tail=1.5, weights="arm")
+        glove_cuff(f, s)
 
 
 # {
@@ -254,8 +324,8 @@ def crown_frame(f):
 
 
 # {
-#   "責務": {"crown_band": "王冠の輪と尖った山を作る"},
-#   "処理": ["上へ開く輪を積んで山形にする", "下の縁と山の玉を付ける"],
+#   "責務": {"crown_band": "王冠の輪と高く尖った 5 つの山を作る"},
+#   "処理": ["上へ開く輪を積んで山形にする", "下の帯の縁を付ける", "山の先に尖った先を足す"],
 #   "引数": {"f": "Fit", "frame": "crown_frame の戻り値"},
 #   "戻り値": []
 # }
@@ -263,25 +333,44 @@ def crown_band(f, frame):
     base, u, v, up = frame
     gold = f.mat(GOLD, gloss=0.9, shadow=(0.80, 0.62, 0.46))
     n, rows = 80, []
-    for t in (0.0, 0.35, 0.65, 1.0):
+    for t in (0.0, 0.2, 0.4, 0.6, 0.8, 1.0):
         row = []
         for i in range(n):
             a = 2 * math.pi * i / n
-            peak = 1 - abs(((i % 16) / 8) - 1)          # 16 分割ごとに山
-            h = t * (0.018 + 0.026 * peak ** 1.6)
-            r = 0.031 + 0.011 * t
+            peak = max(0.0, 1 - abs(((i % 16) / 8) - 1) * 1.5)      # 16 分割ごとに細い山
+            h = t * (0.016 + 0.050 * peak ** 1.4)
+            r = 0.031 + 0.012 * t + 0.014 * peak * t ** 2
             row.append(base + (u * math.sin(a) + v * math.cos(a)) * r + up * h)
         rows.append(row)
     f.grid("crown", rows, gold, P.head_w, 0.0008, part="hat")
-    f.tube("crown_rim", rows[0], 0.0034, gold, P.head_w, closed=True, part="hat")
-    f.tube("crown_edge", rows[-1], 0.0016, gold, P.head_w, closed=True, part="hat")
+    f.tube("crown_rim", rows[0], 0.0040, gold, P.head_w, closed=True, part="hat")
+    f.tube("crown_rim2", rows[1], 0.0018, gold, P.head_w, closed=True, part="hat")
+    f.tube("crown_edge", rows[-1], 0.0018, gold, P.head_w, closed=True, part="hat")
     for i in range(8, n, 16):
-        P.ball(f, "crown_tip", rows[-1][i], 0.0048, gold, P.head_w)
+        P.ball(f, "crown_tip", rows[-1][i], 0.0036, gold, P.head_w)
 
 
 # {
-#   "責務": {"crown": "水色の玉を抱いた小さな王冠を作る"},
-#   "処理": ["位置を決める", "輪を作る", "玉と前の石を置く"],
+#   "責務": {"crown_pin": "玉の上に立つ金の飾り棒と 2 枚の細い羽を作る"},
+#   "処理": ["棒を立てる", "先の玉を置く", "左右へ開く羽を付ける"],
+#   "引数": {"f": "Fit", "frame": "crown_frame の戻り値"},
+#   "戻り値": []
+# }
+def crown_pin(f, frame):
+    base, u, v, up = frame
+    gold = f.mat(GOLD, gloss=0.9, shadow=(0.80, 0.62, 0.46))
+    root, head = base + up * 0.056, base + up * 0.084
+    f.tube("crown_pin", [root, head], 0.0030, gold, P.head_w, part="hat")
+    P.ball(f, "crown_pinhead", head, 0.0068, gold, P.head_w)
+    for s in (1, -1):
+        leaf = [head + u * (s * x) + up * y for x, y in ((0.002, 0.004), (0.010, 0.015), (0.016, 0.026))]
+        f.tube("crown_wing", leaf, 0.0034, gold, P.head_w, part="hat")
+        P.ball(f, "crown_wingtip", leaf[-1], 0.0040, gold, P.head_w)
+
+
+# {
+#   "責務": {"crown": "水色の玉を抱いた王冠を作る"},
+#   "処理": ["位置を決める", "輪を作る", "玉と上の飾りと前の石を置く"],
 #   "引数": {"f": "Fit"},
 #   "戻り値": []
 # }
@@ -289,14 +378,16 @@ def crown(f):
     frame = crown_frame(f)
     base, u, v, up = frame
     crown_band(f, frame)
-    P.ball(f, "crown_orb", base + up * 0.030, 0.027, f.mat(PEARL, gloss=1.0), P.head_w)
+    P.ball(f, "crown_orb", base + up * 0.033, 0.030, f.mat(PEARL, gloss=1.0), P.head_w)
+    crown_pin(f, frame)
     n = (v if v.y > 0 else -v)
-    f.button("crown_gem", base + n * 0.034 + up * 0.010, n, 0.0075, f.mat(BLUE, gloss=1.0), P.head_w)
+    f.button("crown_seat", base + n * 0.035 + up * 0.012, n, 0.0115, f.mat(GOLD, gloss=0.9), P.head_w)
+    f.button("crown_gem", base + n * 0.039 + up * 0.012, n, 0.0078, f.mat(BLUE, gloss=1.0), P.head_w)
 
 
 # {
 #   "責務": {"build": "段フリルドレス一式を組み立てる"},
-#   "処理": ["身頃", "パフ袖", "土台スカート", "段フリル", "切り替え線", "首飾り", "後ろの閉じ", "袖リボン", "手袋", "王冠", "靴下と靴"],
+#   "処理": ["身頃", "パフ袖", "土台スカート", "段フリル", "腰のリボン", "首飾り", "後ろの閉じ", "袖リボン", "手袋", "王冠", "靴下と靴"],
 #   "引数": {"f": "Fit"},
 #   "戻り値": []
 # }
@@ -306,7 +397,7 @@ def build(f):
         puff_sleeve(f, s)
     base_skirt(f)
     tiers(f)
-    waist_line(f)
+    hip_bow(f)
     choker(f)
     neck_ribbon(f, top)
     back_closure(f, top)
