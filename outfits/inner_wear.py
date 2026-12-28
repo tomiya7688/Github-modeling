@@ -87,7 +87,6 @@ def underwear_layer(body, name, z0, z1, xmax, thick, material, leg=0.0):
             ob.modifiers.remove(m)
     bm = bmesh.new()
     bm.from_mesh(ob.data)
-    cut_underwear_shape(bm, skin, z0, z1, xmax, leg)
     bm.normal_update()
     for v, n in [(v, v.normal.copy()) for v in bm.verts]:
         v.co += n * thick
@@ -302,7 +301,7 @@ def make_underwear(V, body):
     覆う面の広い形で、メイド服の色 (白・水色・ピンク) に揃える。肌の面を少し浮かせて作る。"""
     m = underwear_materials(V)
     panties, drawers, bra = make_panties(body, m), make_drawers(body, m), make_bra(body, m)
-    pieces = [(o, None) for o in (panties, drawers, bra)]                    # 既定の下着は飾りを付けない
-    # 肩ひもは体の複製ではないので、追従させる骨を指定する
+    pieces = [(o, None) for o in (panties, drawers, bra)]                    
+    #飾りのない下着。プリセットは後に追加予定
     pieces += [(o, "J_Bip_C_UpperChest") for o in make_bra_straps(V, body, m)]
     return pieces
