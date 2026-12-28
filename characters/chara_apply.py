@@ -49,7 +49,7 @@ def du():
 # }
 def catalog():
     out = {}
-    for path in sorted(glob.glob(os.path.join(ROOT, "chara_*.json"))):
+    for path in sorted(glob.glob(os.path.join(ROOT, "characters", "chara_*.json"))):
         name = os.path.basename(path)[len("chara_"):-len(".json")]
         try:
             out[name] = load_config(name).get("label", name)
@@ -77,10 +77,11 @@ def load_config(name):
 # }
 def load_module(name):
     du().maker()
-    if not os.path.isfile(os.path.join(ROOT, "chara_%s.py" % name)):
+    folder = os.path.join(ROOT, "characters")
+    if not os.path.isfile(os.path.join(folder, "chara_%s.py" % name)):
         return None
-    if ROOT not in sys.path:
-        sys.path.append(ROOT)
+    if folder not in sys.path:
+        sys.path.append(folder)
     return importlib.import_module("chara_" + name)
 
 
