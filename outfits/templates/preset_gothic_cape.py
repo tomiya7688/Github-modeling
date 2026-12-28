@@ -13,6 +13,7 @@ import outfit_templates as T
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import _preset_parts as P
+import _waist_parts as X
 
 NAME = "黒茶ケープのゴシック服"
 ORDER = 221
@@ -59,91 +60,204 @@ def front_panel(f, top):
 
 
 # {
-#   "責務": {"panel_ribbons": "飾り前身頃に黒いリボンの帯とボタンを重ねる"},
-#   "処理": ["胸の下を横切る帯を2本通す", "下にボタンを並べる"],
+#   "責務": {"panel_ribbons": "飾り前身頃に黒い縦の筋と胸の下の帯とボタンを重ねる"},
+#   "処理": ["両脇寄りに縦の筋を2本通す", "胸の下を横切る帯を通す", "帯の下にボタンを並べる"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit", "top": "身頃"},
 #   "戻り値": []
 # }
 def panel_ribbons(f, top):
-    for z in (1.225, 1.160):
-        path = P.on_body(f, top, [(-0.060, z + 0.008), (0.0, z - 0.006), (0.060, z + 0.008)], 0.0095)
-        P.trim(f, "panel_band", path, 0.0042, DEEP, part="strap")
-    P.C.buttons(f, top, 0.0, (1.195, 1.130, 1.100), 0.0065, DEEP, gap=0.009)
+    panel = next(o for o in P.objs(f, "body") if o.name.endswith("_panel"))
+    for x in (-0.026, 0.026):
+        P.trim(f, "panel_stripe", P.on_body(f, panel, [(x, 1.262), (x * 1.08, 1.11)], 0.0022), 0.0024, DEEP,
+               part="strap")
+    path = P.on_body(f, panel, [(-0.046, 1.252), (0.0, 1.228), (0.046, 1.252)], 0.0032)
+    P.trim(f, "panel_band", path, 0.0058, DEEP, part="strap")
+    P.C.buttons(f, panel, 0.0, (1.196, 1.163), 0.0068, DEEP, gap=0.0042)
 
 
 # {
-#   "責務": {"sleeve_lacing": "袖の前にひもを交差させ、手首に縞の白いフリルを付ける"},
-#   "処理": ["前腕の表面にひもを交差させる", "上下をリボンで結ぶ", "白いフリルの袖口と黒い帯を付ける"],
+#   "責務": {"sleeve_lacing": "前腕の前にひもを交差させ、上下を小さなリボンで結ぶ"},
+#   "処理": ["前腕の表面にひもを交差させる", "両端にリボンを結ぶ"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
 #   "戻り値": []
 # }
 def sleeve_lacing(f):
     for s, side in ((1, "R"), (-1, "L")):
         sl = next(o for o in P.objs(f, "sleeve_" + side) if "_sleeve" in o.name)
-        z, x0, x1 = f.z(1.368), f.x(0.385), f.x(0.480)
+        z, x0, x1 = f.z(1.368), f.x(0.335), f.x(0.425)
         for d in (1, -1):
             pts = [f.surface(sl, s * (x0 + (x1 - x0) * i / 24), z + d * 0.014 * math.cos(math.pi * i / 6), gap=0.0035)
                    for i in range(25)]
             P.trim(f, "sleeve_lace", [p for p in pts if p], 0.0022, DEEP, "arm", part="sleeve_" + side)
-    P.cuff_ruffle(f, 0.040, WHITE_LOOK, flare=0.75, name="cuff_white")
-    P.cuff_ruffle(f, 0.022, ("cotton", DARK, DARK_EDGE), flare=0.62, back=0.022, name="cuff_dark")
+        for x in (x0, x1):
+            p = f.surface(sl, s * x, z, gap=0.006)
+            if p:
+                X.ribbon(f, "sleevebow", p, (0, 1, 0), 0.017, P.cloth(f, "cotton", DEEP), "arm", tail=0.028,
+                         part="sleeve_" + side)
 
 
 # {
-#   "責務": {"cape": "前が開く短いケープと、白いもこもこの縁を作る"},
-#   "処理": ["ひだのあるケープの格子を張る", "裾と前端にもこもこを付ける"],
-#   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
-#   "戻り値": {"rows": "首から裾の格子"}
+#   "責務": {"bell_rows": "前腕の途中から手首の先へ大きく広がる袖の格子を作る"},
+#   "処理": ["付け根の袖の太さを測る", "先ほど太くし、下側を長く垂らす"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "s": "右なら 1、左なら -1", "length": "広がる部分の長さ", "mouth": "袖口の半径"},
+#   "戻り値": {"rows": "付け根から袖口への輪"}
 # }
-def cape(f):
-    rows = P.cape_rows(f, (0.196, 0.130), (0.105, 0.178), (0.06, 0.34), wave=(13, 0.05))
-    f.grid("cape", rows, P.cloth(f, "satin", DARK), "all", 0.0009, loop=False, part="other")
-    P.trim(f, "cape_line", rows[-3], 0.0018, DARK_EDGE, "all")
-    P.fluff(f, "cape_fur", [p + Vector((0, 0, -0.004)) for p in rows[-1]], 0.0125, WHITE, "all")
-    for i in (0, -1):
-        P.fluff(f, "cape_fur_front", [r[i] for r in rows[9:]], 0.0095, WHITE, "all")
+def bell_rows(f, s, length, mouth):
+    ring, _ = P.sleeve_end(f, s)
+    end = sum(ring, Vector()) / len(ring)
+    sl = next(o for o in P.objs(f, "sleeve_R" if s > 0 else "sleeve_L") if "_sleeve" in o.name)
+    x0 = end.x * s - length
+    inside = [v.co.copy() for o in P.objs(f, "sleeve_R" if s > 0 else "sleeve_L", "cuff_R" if s > 0 else "cuff_L")
+              for v in o.data.vertices]
+    near = [v.co for v in sl.data.vertices if abs(v.co.x * s - x0) < 0.012]
+    c = sum(near, Vector()) / len(near)
+    r0 = sum(math.hypot(p.y - c.y, p.z - c.z) for p in near) / len(near) + 0.0012
+    rows = []
+    for j in range(17):
+        t = j / 16
+        r = r0 + (mouth - r0) * t ** 1.5
+        cy, cz = c.y + (end.y - c.y) * t, c.z + (end.z - c.z) * t - 0.020 * t * t
+        # 中の袖が突き抜けないように、同じ位置の袖より外にする
+        xj = x0 + length * t
+        under = [(math.atan2(p.y - cy, p.z - cz), math.hypot(p.y - cy, p.z - cz))
+                 for p in inside if abs(p.x * s - xj) < 0.009]
+        row = []
+        for i in range(48):
+            a = 2 * math.pi * i / 48
+            fold = 1 + 0.10 * t * math.sin(8 * a) * min(t * 2, 1.0)
+            x = x0 + (length + 0.004) * t + 0.020 * t * t * max(0.0, -math.cos(a))
+            floor = max([d for b, d in under if math.cos(a - b) > 0.95], default=0.0) + 0.0016
+            ri = max(r * fold, floor)
+            row.append(Vector((s * x, cy + math.sin(a) * ri, cz + math.cos(a) * ri)))
+        rows.append(row)
     return rows
 
 
 # {
-#   "責務": {"cape_collar": "ケープの上に重ねる、白いフリル縁の襟を作る"},
-#   "処理": ["ケープの上の方を少し浮かせて襟にする", "縁にフリルを付ける"],
+#   "責務": {"bell_cuffs": "両手首に、広がる袖と中からのぞく白いフリルと白い筋を付ける"},
+#   "処理": ["広がる袖を張る", "袖口の手前に白い筋を通す", "袖口の内側から白いフリルを出す", "袖口を縁取る"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
+#   "戻り値": []
+# }
+def bell_cuffs(f):
+    for s, side in ((1, "R"), (-1, "L")):
+        rows = bell_rows(f, s, 0.090, 0.056)
+        part = "cuff_" + side
+        f.grid("bellcuff_" + side, rows, P.cloth(f, "cotton", DARK), "arm", 0.0009, part=part)
+        mid = [sum(r, Vector()) / len(r) for r in rows]
+        band = [[p + (p - mid[j]).normalized() * 0.0014 for p in rows[j]] for j in (11, 13)]
+        f.grid("bellband_" + side, band, f.mat(WHITE), "arm", 0, part=part)
+        inner = [mid[14] + (p - mid[14]) * 0.86 for p in rows[14]]
+        outs = [(p - mid[14]).normalized() for p in inner]
+        P.ruffle(f, "bellfrill_" + side, inner, [o * 0.42 + Vector((s, 0, 0)) for o in outs], outs, 0.034, 13,
+                 WHITE_LOOK, "arm", depth=0.20, closed=True, part=part, lobe=0.12)
+        f.tube("belledge_" + side, rows[-1], 0.0022, f.mat(DARK_EDGE), "arm", closed=True, part=part)
+
+
+# {
+#   "責務": {"cape": "前が開く短いケープと、白いもこもこの縁と下からのぞくフリルを作る"},
+#   "処理": ["ひだのあるケープの格子を張る", "裾にフリルともこもこを付ける", "前端にもこもこを付ける"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
+#   "戻り値": {"rows": "首から裾の格子"}
+# }
+def cape(f):
+    rows = P.cape_rows(f, (0.196, 0.130), (0.105, 0.178), (0.06, 0.34), wave=(11, 0.06))
+    f.grid("cape", rows, P.cloth(f, "cotton", DARK), "all", 0.0009, loop=False, part="other")
+    cape_hem(f, rows)
+    for i in (0, -1):
+        P.fluff(f, "cape_fur_front", [r[i] for r in rows[7:]], 0.0095, WHITE, "all")
+    return rows
+
+
+# {
+#   "責務": {"cape_hem": "ケープの裾に、丸いフリルと太い毛の縁を重ねる"},
+#   "処理": ["裾の下へ向きを合わせてフリルを垂らす", "裾の上に毛の縁を通す"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "rows": "ケープの格子"},
+#   "戻り値": []
+# }
+def cape_hem(f, rows):
+    norms = [Vector((p.x, p.y - f.cy, 0)).normalized() for p in rows[-1]]
+    downs = [(a - b).normalized() + Vector((0, 0, -0.5)) for a, b in zip(rows[-1], rows[-4])]
+    P.ruffle(f, "cape_frill", rows[-1], downs, norms, 0.030, 30, WHITE_LOOK, "all", depth=0.18, part="trim",
+             lobe=0.1)
+    P.fluff(f, "cape_fur", [p + n * 0.005 for p, n in zip(rows[-1], norms)], 0.0150, WHITE, "all")
+
+
+# {
+#   "責務": {"collar_rows": "ケープの上に寝る、端が胸元へ向かって V 字に下がる襟の格子を作る"},
+#   "処理": ["列ごとに襟の深さを決める", "ケープの格子を深さまで読み直して浮かせる"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "rows": "ケープの格子"},
+#   "戻り値": {"grid": "首から襟の端への格子"}
+# }
+def collar_rows(f, rows):
+    grid, n = [], len(rows[0])
+    for k in range(11):
+        line = []
+        for i in range(n):
+            a = 2 * math.pi * i / (n - 1)
+            # 正面は胸元の石まで下がり、横へ 60 度ほどで浅くなって、後ろは深くする
+            turn = abs(math.atan2(math.sin(a), math.cos(a)))
+            depth = 0.24 + 0.32 * max(0.0, 1 - turn / 1.1) + 0.30 * T.smooth01((turn - 1.1) / 1.6)
+            at = depth * (len(rows) - 1) * k / 10
+            j = min(int(at), len(rows) - 2)
+            p = rows[j][i].lerp(rows[j + 1][i], at - j)
+            out = Vector((p.x, p.y - f.cy, 0)).normalized()
+            line.append(p + out * 0.0065 + Vector((0, 0, 0.0075)))
+        grid.append(line)
+    return grid
+
+
+# {
+#   "責務": {"cape_collar": "ケープに重ねる大きな襟と、フリルの縁を作る"},
+#   "処理": ["襟を張る", "端にフリルを付ける"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit", "rows": "ケープの格子"},
 #   "戻り値": []
 # }
 def cape_collar(f, rows):
-    top = []
-    for j in range(10):
-        row = []
-        for p in rows[j]:
-            out = Vector((p.x, p.y - f.cy, 0)).normalized()
-            row.append(p + out * 0.005 + Vector((0, 0, 0.007)))
-        top.append(row)
-    f.grid("capecollar", top, P.cloth(f, "satin", DEEP), "all", 0.0008, loop=False, part="collar")
+    top = collar_rows(f, rows)
+    f.grid("capecollar", top, P.cloth(f, "cotton", DEEP), "all", 0.0009, loop=False, part="collar")
     end = top[-1]
     outs = [(a - b).normalized() for a, b in zip(end, top[-3])]
     norms = [Vector((p.x, p.y - f.cy, 0.6)).normalized() for p in end]
-    P.ruffle(f, "capecollar_frill", end, outs, norms, 0.022, 26, WHITE_LOOK, "all", depth=0.16, part="collar",
-               lobe=0.1)
+    P.ruffle(f, "capecollar_frill", end, outs, norms, 0.026, 28, WHITE_LOOK, "all", depth=0.18, part="collar",
+             lobe=0.1)
 
 
 # {
-#   "責務": {"brooch": "首元の縞リボンと紫の石のブローチを付ける"},
-#   "処理": ["前の首元にリボンを結ぶ", "中央に金の台座と石を置く", "下にしずくを下げる"],
+#   "責務": {"oval_gem": "正面を向く楕円の石を金の台座に載せ、上に小さな金の飾りを付ける"},
+#   "処理": ["台座と石を丸みのある楕円で張る", "上に金の粒を3つ置く"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "c": "中心", "rx": "左右の半径", "rz": "上下の半径"},
+#   "戻り値": []
+# }
+def oval_gem(f, c, rx, rz):
+    layers = (("brooch_base", 1.42, 0.0, 0.003, P.GOLD), ("brooch", 1.0, 0.003, 0.006, AMETHYST))
+    for name, scale, back, high, rgb in layers:
+        rows = []
+        for j in range(6):
+            t = j / 5 * math.pi / 2
+            rows.append([c + Vector((math.cos(a) * rx * scale * math.cos(t), back + high * math.sin(t),
+                                     math.sin(a) * rz * scale * math.cos(t)))
+                         for a in (2 * math.pi * i / 24 for i in range(24))])
+        f.grid(name, rows, f.mat(rgb, gloss=0.9), "torso", 0.0006, part="collar")
+    for x, z, r in ((0.0, 1.75, 0.0042), (-0.75, 1.45, 0.0030), (0.75, 1.45, 0.0030)):
+        f.button("brooch_crown", c + Vector((x * rx, 0.003, z * rz)), Vector((0, 1, 0)), r, f.mat(P.GOLD, gloss=0.9),
+                 "torso", part="collar")
+
+
+# {
+#   "責務": {"brooch": "首元の白い筋のリボンと長い垂れ、紫の石のブローチを付ける"},
+#   "処理": ["ケープの前にリボンを結ぶ", "結び目にブローチを重ねる"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit", "rows": "ケープの格子"},
 #   "戻り値": []
 # }
 def brooch(f, rows):
-    y = max(rows[6][0].y, rows[6][-1].y) + 0.012
-    c = Vector((0, y, f.z(1.352)))
-    tree = P.W.surface_tree([o for o in P.objs(f, "body", "other") if o.name.endswith(("_body", "_panel", "_cape"))])
-    P.big_bow(f, "neckbow", c, (0, 1, 0.1), 0.050, P.cloth(f, "satin", DEEP), "torso", tail=0.095, tree=tree,
-              part="collar")
-    for x in (-0.030, 0.030):
-        P.trim(f, "neckbow_stripe", [c + Vector((x, 0.0185, -0.012)), c + Vector((x * 1.04, 0.0185, 0.014))],
-               0.0022, WHITE, part="collar")
-    P.gem(f, "brooch", c + Vector((0, 0.019, 0.001)), 0.0115, AMETHYST)
-    P.gem(f, "brooch_drop", c + Vector((0, 0.017, -0.024)), 0.0045, AMETHYST)
+    y = max(rows[11][0].y, rows[11][-1].y) + 0.016
+    c = Vector((0, y, f.z(1.345)))
+    tree = P.W.surface_tree([o for o in P.objs(f, "body", "other", "collar", "strap", "trim")
+                             if o.name.endswith(("_body", "_panel", "_cape", "_cape_fur_front", "_panel_band"))])
+    X.ribbon(f, "neckbow", c, (0, 1, 0.08), 0.056, P.cloth(f, "cotton", DEEP), "torso", tail=0.165, tree=tree,
+             lines=((-0.5, WHITE), (0.5, WHITE)), edge=DARK_EDGE, part="collar")
+    oval_gem(f, c + Vector((0, 0.016, 0.001)), 0.0095, 0.0125)
 
 
 # {
@@ -153,7 +267,7 @@ def brooch(f, rows):
 #   "戻り値": {"bell": "輪を返す関数"}
 # }
 def skirt_base(f):
-    bell = P.skirt_bell(f, 1.055, 0.735, 0.262, 0.218, power=0.72)
+    bell = P.skirt_bell(f, 1.055, 0.735, 0.238, 0.205, power=0.72)
     P.skirt_tier(f, "skirt_base", bell, (0.0, 1.0), P.cloth(f, "cotton", DARK), DARK_EDGE, wave=(16, 0.006))
     ring, outs = bell(0.93)
     P.ring_frill(f, "white_low", ring, outs, 0.058, WHITE_LOOK, 24, spread=0.52, lift=0.006)
@@ -186,7 +300,7 @@ def front_tiers(f, bell):
 #   "戻り値": {"rows": "上スカートの格子"}
 # }
 def overskirt(f, bell):
-    full = P.tier_rows(bell, (0.0, 0.66), 0.040, (10, 0.010), "overskirt", f.cy)
+    full = P.tier_rows(bell, (0.0, 0.66), 0.030, (10, 0.010), "overskirt", f.cy)
     cut = [16 + int(7 * j / 32) for j in range(33)]
     rows = [[r[(c + (P.N - 2 * c) * i // 120) % P.N] for i in range(121)] for r, c in zip(full, cut)]
     f.grid("overskirt", rows, P.cloth(f, "cotton", DARK), f.skirt_weights, 0.0009, loop=False, part="skirt", hang=True)
@@ -211,26 +325,57 @@ def skirt_bows(f, rows):
 
 
 # {
-#   "責務": {"waist": "腰帯と、前のリボンとレースの垂れを作る"},
-#   "処理": ["帯を張る", "前にリボンを結ぶ", "垂れに白いレースの筋を通す"],
+#   "責務": {"waist_band": "体に沿う黒茶の腰帯と、上下の白い縁と縫い目を作る"},
+#   "処理": ["帯を張る", "上下の縁と縫い目を通す"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "bell": "輪を返す関数"},
+#   "戻り値": {"rows": "下から上の輪"}
+# }
+def waist_band(f, bell):
+    rows = X.belt_rows(f, 1.022, 1.108, 0.0095, bell)
+    f.grid("waistband", rows, P.cloth(f, "cotton", DEEP), "torso", 0.0009, part="sash")
+    for r, rgb in ((rows[0], WHITE), (rows[-1], WHITE), (rows[-2], DARK_EDGE)):
+        P.trim(f, "waistband_edge", r, 0.0021, rgb, closed=True, part="sash")
+    return rows
+
+
+# {
+#   "責務": {"waist": "腰帯と、前の白いレース縁のリボンと長い垂れを作る"},
+#   "処理": ["帯を張る", "前の中央にリボンを結ぶ"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit", "bell": "輪を返す関数"},
 #   "戻り値": []
 # }
 def waist(f, bell):
-    rows = P.waist_belt(f, "waistband", bell, 1.098, P.cloth(f, "satin", DEEP), WHITE_EDGE)
-    c = max(rows[1], key=lambda p: p.y)
+    rows = waist_band(f, bell)
+    c = max(rows[3], key=lambda p: p.y)
     c = Vector((0, c.y + 0.012, c.z))
     tree = P.W.surface_tree(P.objs(f, "skirt", "hem", "sash", "body"))
-    tails = P.big_bow(f, "waistbow", c, (0, 1, 0.1), 0.068, P.cloth(f, "satin", DEEP), f.skirt_weights, tail=0.19,
-                      tree=tree, part="sash", hang=True)
-    for t in tails:
-        line = [P.W.outside(f, tree, r[4], 0.013) for r in t]
-        P.trim(f, "waist_lace", line, 0.0030, WHITE, f.skirt_weights, part="sash", hang=True)
+    X.ribbon(f, "waistbow", c, (0, 1, 0.08), 0.078, P.cloth(f, "cotton", DEEP), f.skirt_weights, tail=0.23,
+             tree=tree, lines=((-0.88, WHITE), (0.88, WHITE)), edge=WHITE, lace=WHITE)
 
 
 # {
-#   "責務": {"tights_image": "薄手の茶のタイツに、外側のバラのレース柄を描いた画像を返す"},
-#   "処理": ["地の色に前の明るさを付ける", "波打つつるを描く", "花と葉を並べる"],
+#   "責務": {"rose_mask": "1輪のレースのバラの、色を置く画素を返す"},
+#   "処理": ["花びらの出入りのある円を作る", "中の花びらの境を弧で抜く", "両脇に葉を置く"],
+#   "引数": {"x": "横の座標の配列 (m)", "y": "高さの座標の配列 (m)", "px": "花の横位置", "py": "花の高さ", "size": "花の半径", "turn": "花びらの向き"},
+#   "戻り値": {"ink": "色を置く画素"}
+# }
+def rose_mask(x, y, px, py, size, turn):
+    r = np.hypot(x - px, y - py) / size
+    a = np.arctan2(y - py, x - px) + turn
+    ink = r < 1.0 + 0.10 * np.cos(6 * a)
+    # 外側の花びら、内側の花びら、芯の順に弧を抜く
+    for radius, phase, width in ((0.72, 0.0, 0.075), (0.45, 2.2, 0.070), (0.20, 4.1, 0.060)):
+        ink &= ~((np.abs(r - radius) < width) & (np.cos(a * 1.5 + phase) > -0.55))
+    for s in (-1, 1):
+        lx, ly = x - px - s * size * 1.05, y - py - size * 0.95
+        u, v = (lx + s * ly) * 0.707, (ly - s * lx) * 0.707
+        ink |= (u / (size * 0.62)) ** 2 + (v / (size * 0.30)) ** 2 < 1
+    return ink
+
+
+# {
+#   "責務": {"tights_image": "薄手の茶のタイツに、外側を通る黒いバラのレースの帯を描いた画像を返す"},
+#   "処理": ["地の色に前の明るさを付ける", "帯の下地と縁の線を描く", "重なるほど詰めてバラを並べる"],
 #   "引数": {"name": "画像名"},
 #   "戻り値": {"img": "画像 (横は脚の一周、縦は足先から上)"}
 # }
@@ -238,22 +383,21 @@ def tights_image(name):
     W_, H = 512, 1024
     u, v = np.meshgrid((np.arange(W_) + 0.5) / W_ - 0.5, (np.arange(H) + 0.5) / H)
     base = np.array((112, 86, 92), np.float32) / 255
-    deep = np.array((48, 32, 40), np.float32) / 255
+    deep = np.array((40, 26, 34), np.float32) / 255
     # 正面は肌が透けて明るく、輪郭側は糸が重なって濃い
-    sheer = np.clip(np.cos((u + 0.16) * 2 * np.pi), 0, 1) ** 2
+    sheer = np.clip(np.cos(u * 2 * np.pi), 0, 1) ** 2
     rgb = base + sheer[..., None] * np.array((0.13, 0.09, 0.08), np.float32)
-    x, y = u * 0.27, v * 0.90                           # 脚の周と高さのおよその実寸 (m)
-    cx = 0.045 + 0.007 * np.sin(y * 52)
-    ink = np.abs(x - cx) < 0.0016
-    rng = random.Random(name)
-    for k in range(17):
-        yy = 0.06 + k * 0.047
-        px = 0.045 + 0.007 * math.sin(yy * 52) + rng.uniform(-0.006, 0.006)
-        r = np.hypot(x - px, y - yy)
-        a = np.arctan2(y - yy, x - px)
-        ink |= (r < 0.0125 * (1 + 0.22 * np.cos(5 * a + k))) & ~((r > 0.0045) & (r < 0.0072))
-        for s in (-1, 1):
-            ink |= (((x - px - s * 0.014) / 0.008) ** 2 + ((y - yy - 0.022 + s * 0.006) / 0.0045) ** 2) < 1
+    x, y = u * 0.34, v * 0.90                           # 脚の周と高さのおよその実寸 (m)
+    cx = 0.062
+    half = 0.012 + 0.008 * np.clip(y / 0.75, 0, 1)      # 足首は細く、太ももは太い帯
+    edge = np.abs(np.abs(x - cx) - half - 0.0015 * np.abs(np.sin(y * 330))) < 0.0012
+    lace = (np.abs(x - cx) < half) & (np.sin(x * 1500) * np.sin(y * 1500) > 0.25)
+    rgb[lace] = rgb[lace] * 0.45 + deep * 0.55
+    ink, rng, yy, k = edge, random.Random(name), 0.05, 0
+    while yy < 0.86:
+        size = 0.012 + 0.006 * min(yy / 0.75, 1.0)
+        ink = ink | rose_mask(x, y, cx + (k % 2 - 0.5) * size * 0.55, yy, size, rng.uniform(0, 6.3))
+        yy, k = yy + size * 1.75, k + 1
     rgb[ink] = deep
     img = bpy.data.images.new(name, W_, H, alpha=True)
     img.pixels.foreach_set(np.dstack([rgb, np.ones((H, W_))]).astype(np.float32).ravel())
@@ -389,7 +533,7 @@ def parasol_handle(f):
 
 # {
 #   "責務": {"upper_wear": "身頃とケープまわりを作る"},
-#   "処理": ["身頃", "飾り前身頃", "袖の飾り", "背中の編み上げ", "ケープと襟とブローチ"],
+#   "処理": ["身頃", "飾り前身頃", "袖の飾りと広がる袖口", "背中の編み上げ", "ケープと襟とブローチ"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
 #   "戻り値": []
 # }
@@ -398,6 +542,7 @@ def upper_wear(f):
     front_panel(f, top)
     panel_ribbons(f, top)
     sleeve_lacing(f)
+    bell_cuffs(f)
     P.back_lacing(f, top, 1.11, 1.30, 0.030, DEEP)
     rows = cape(f)
     cape_collar(f, rows)

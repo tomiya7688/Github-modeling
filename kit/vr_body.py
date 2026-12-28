@@ -26,7 +26,8 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 # 体型の項目 (変形の関数と対応するのでコードで持つ)
 RATIOS = ("head", "shoulder", "underbust", "bust", "waist", "hip",
-          "thigh_upper", "thigh_lower", "shin", "foot")
+          "thigh_upper", "thigh_lower", "shin", "foot",
+          "head_len", "neck_len", "torso_len", "hip_len", "leg_len")
 # 表示名・上下限・既定の素体は dressup_config.json の "body" にある
 if HERE not in sys.path:
     sys.path.append(HERE)
@@ -486,13 +487,13 @@ def _deform(inf, p, co, w, drape=None, side_of=None):
     x1, y1 = _deform_legs(inf, p, co, w, sign, spread, body_w)
     x2, y2 = _deform_torso(inf, p, co, x1, y1, body_w)
     x2, y2 = _adjust_bust(inf, p, co, w, x2, y2)
-    body = np.stack([x2, y2, _adjust_height(co, k)], 1)
+    body = np.stack([x2, y2, _adjust_height(inf, p, co, k)], 1)
     head = _adjust_head(inf, p, co, k)
     foot = _adjust_foot(inf, p, co, k, sign, spread)
 
     # 部位ウェイトで合成する
     out = body * body_w[:, None]
-    out += (foot - np.stack([co[:, 0], co[:, 1], _adjust_height(co, k)], 1)) * w[:, 5:6]
+    out += (foot - np.stack([co[:, 0], co[:, 1], _adjust_height(inf, p, co, k)], 1)) * w[:, 5:6]
     for col, bn in ((2, "J_Bip_L_UpperArm"), (3, "J_Bip_R_UpperArm")):
         out += _follow_arm(inf, p, co, bn, k, g) * w[:, col:col + 1]
     out = out * wide + head * w[:, 1:2]
@@ -515,13 +516,33 @@ def _side_sign(co, side_of):
 
 
 # {
+#   "責務": {"_zmap": "首・胴・腰・脚の長さの倍率を高さに反映する"},
+#   "処理": ["区間の境目の高さを集める", "区間ごとに長さを掛けて積み上げる", "境目の間を直線でつなぐ"],
+#   "引数": {"inf": "_info が返す基準値", "p": "体型パラメータ", "z": "元の高さ (数値か配列)"},
+#   "戻り値": {"z": "長さを変えた後の高さ (身長の倍率を掛ける前)"}
+# }
+def _zmap(inf, p, z):
+    lv, bone = inf["lv"], inf["bone"]
+    ankle, hip = bone["J_Bip_L_Foot"][2], bone["J_Bip_L_UpperLeg"][2]
+    neck = bone["J_Bip_C_Neck"][2]
+    # 足首より下は変えない。頭の骨より上は頭の調整が受け持つ
+    knots = [-1.0, ankle, hip, lv["waist"], neck, lv["head"], 5.0]
+    ratios = [1.0, p.get("leg_len", 1.0), p.get("hip_len", 1.0), p.get("torso_len", 1.0),
+              p.get("neck_len", 1.0), 1.0]
+    out = [knots[0]]
+    for i, r in enumerate(ratios):
+        out.append(out[-1] + (knots[i + 1] - knots[i]) * r)
+    return np.interp(z, knots, out)
+
+
+# {
 #   "責務": {"_adjust_height": "身長の調整を高さに反映する"},
-#   "処理": ["z に倍率を掛ける"],
-#   "引数": {"co": "元の頂点座標 (N,3)", "k": "身長の倍率"},
+#   "処理": ["長さの調整をしてから倍率を掛ける"],
+#   "引数": {"inf": "_info が返す基準値", "p": "体型パラメータ", "co": "元の頂点座標 (N,3)", "k": "身長の倍率"},
 #   "戻り値": {"z": "新しい高さ"}
 # }
-def _adjust_height(co, k):
-    return co[:, 2] * k
+def _adjust_height(inf, p, co, k):
+    return _zmap(inf, p, co[:, 2]) * k
 
 
 # {
@@ -533,7 +554,8 @@ def _adjust_height(co, k):
 def _adjust_head(inf, p, co, k):
     # Head 骨を中心に一様拡大
     pv = inf["bone"]["J_Bip_C_Head"]
-    return np.array([pv[0], pv[1], pv[2] * k]) + (co - pv) * p["head"]
+    stretch = np.array([1.0, 1.0, p.get("head_len", 1.0)])
+    return np.array([pv[0], pv[1], _zmap(inf, p, pv[2]) * k]) + (co - pv) * p["head"] * stretch
 
 
 # {
@@ -556,7 +578,7 @@ def _adjust_shoulder(p):
 def _follow_arm(inf, p, co, bone_name, k, g):
     # 肩関節の移動に平行移動で追従し、長さは身長に比例
     j = inf["bone"][bone_name]
-    nj = np.array([j[0] * p["shoulder"], j[1], j[2] * k])
+    nj = np.array([j[0] * p["shoulder"], j[1], _zmap(inf, p, j[2]) * k])
     d = co - j
     return nj + d * np.array([k / g, 1, 1])     # 後で g 倍されて長さは k 倍になる
 
@@ -654,7 +676,7 @@ def _adjust_foot(inf, p, co, k, sign, spread):
     x, y = co[:, 0], co[:, 1]
     px, py = inf["foot_pivot"]
     f = p["foot"]
-    return np.stack([sign * (px + spread) + (x - sign * px) * f, py + (y - py) * f, _adjust_height(co, k)], 1)
+    return np.stack([sign * (px + spread) + (x - sign * px) * f, py + (y - py) * f, _adjust_height(inf, p, co, k)], 1)
 
 
 # {
@@ -746,7 +768,7 @@ def _hang(inf, p, co, k):
     smooth = np.convolve(np.pad(raw, 20, "edge"), kernel / kernel.sum(), "valid")
     sx = np.interp(z, g, smooth)
     cy = np.interp(z, inf["torso_z"], inf["torso_cy"])
-    return np.stack([x * sx, cy + (y - cy) * sx, z * k], 1)
+    return np.stack([x * sx, cy + (y - cy) * sx, _zmap(inf, p, z) * k], 1)
 
 
 # {
@@ -788,6 +810,16 @@ def apply(arm, **changes):
 
 
 # {
+#   "責務": {"params": "保存されている体型の指定を、後から増えた項目も含めて返す"},
+#   "処理": ["元の倍率で埋めた辞書に、保存されている値を重ねる"],
+#   "引数": {"arm": "対象のアーマチュア"},
+#   "戻り値": {"p": "体型パラメータ"}
+# }
+def params(arm):
+    return {**{n: 1.0 for n in RATIOS}, **dict(arm["vrb_params"])}
+
+
+# {
 #   "責務": {"_updated_params": "変更を重ねた体型パラメータを作る"},
 #   "処理": ["未知の項目を拒む", "下限に丸めて重ねる"],
 #   "引数": {"arm": "対象のアーマチュア", "changes": "変える項目と値の辞書"},
@@ -797,7 +829,7 @@ def _updated_params(arm, changes):
     bad = set(changes) - set(RATIOS) - {"height"}
     if bad:
         raise TypeError(f"unknown parameter: {sorted(bad)}")
-    p = dict(arm["vrb_params"])
+    p = params(arm)
     for n, v in changes.items():
         if n == "height":
             p[n] = default_params(arm)[n] if v is None else max(float(v), 30.0)
@@ -948,7 +980,7 @@ def _girth(P, T, sel, z):
 def measure(arm):
     """素肌の寸法 (cm)。服の厚みは含まない。肩幅は肩関節の間隔。"""
     inf = _info(arm)
-    lv, p = inf["lv"], dict(arm["vrb_params"])
+    lv, p = inf["lv"], params(arm)
     k = _height_scale(inf, p)
     objs = meshes(arm)
     P = np.vstack([_coords(o.data.vertices, len(o.data.vertices)) for o in objs]).astype(float)
@@ -960,12 +992,12 @@ def measure(arm):
     torso = inf["mask_t"]
     leg = skin & ((W[:, 4] + W[:, 5]) > 0.5) & (B[:, 0] > 0)
     out = {"height": P[skin, 2].max()}
-    out["head"] = _measure_head(P, T, skin & (W[:, 1] > 0.9), lv, p, k)
+    out["head"] = _measure_head(P, T, skin & (W[:, 1] > 0.9), {**lv, "head": float(_zmap(inf, p, lv["head"]))}, p, k)
     out["shoulder"] = _measure_shoulder(arm)
     for n, key in (("underbust", "under"), ("bust", "bust"), ("waist", "waist"), ("hip", "hip")):
-        out[n] = _girth(P, T, torso, lv[key] * k)
+        out[n] = _girth(P, T, torso, _zmap(inf, p, lv[key]) * k)
     for n in ("thigh_upper", "thigh_lower", "shin"):
-        out[n] = _girth(P, T, leg, lv[n] * k)
+        out[n] = _girth(P, T, leg, _zmap(inf, p, lv[n]) * k)
     out["foot"] = _measure_foot(P, skin & (W[:, 5] > 0.5) & (B[:, 0] > 0))
     return {n: round(float(v) * 100, 2) for n, v in out.items()}
 
@@ -1022,7 +1054,7 @@ def fit(arm, tol=0.3, rounds=12, **targets):
     for _ in range(rounds):
         if all(abs(m[n] - g) <= tol for n, g in goals.items()):
             break
-        step = {n: _next_ratio(n, arm["vrb_params"][n], m[n], g, hist) for n, g in goals.items()}
+        step = {n: _next_ratio(n, params(arm)[n], m[n], g, hist) for n, g in goals.items()}
         apply(arm, **step)
         m = measure(arm)
     res = {n: (m[n], g) for n, g in goals.items()}
@@ -1225,7 +1257,7 @@ def _on_change(self, context):
 def _sync(context, arm):
     global _syncing
     _syncing = True
-    for n, v in dict(arm["vrb_params"]).items():
+    for n, v in params(arm).items():
         setattr(context.scene.vrb, n, v)
     _syncing = False
 

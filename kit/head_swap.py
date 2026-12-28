@@ -701,7 +701,7 @@ def rest_body(arm):
     if not arm.get("vrb"):
         return None
     import vr_body
-    saved = dict(arm["vrb_params"])
+    saved = vr_body.params(arm)
     vr_body._cache.clear()
     vr_body.apply(arm, height=None, **{n: 1.0 for n in vr_body.RATIOS})
     return saved

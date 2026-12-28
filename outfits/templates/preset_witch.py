@@ -6,6 +6,7 @@ import outfit_templates as T
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import _cute_parts as C
 import _outing_parts as P
+import _taut_strap as S
 
 NAME = "白魔女のおでかけ"
 ORDER = 300
@@ -75,19 +76,79 @@ def witch_skirt(f):
 
 
 # {
-#   "責務": {"satchel": "金の縁取りがある革のななめがけかばんを下げる"},
-#   "処理": ["かばんを作る", "ふたの縁に金の線を通す"],
+#   "責務": {"satchel": "金の縁取りがある革のかばんと、胸を斜めに渡る肩ひもを作る"},
+#   "処理": ["かばんを作って斜め前へ向ける", "ふたの縁に金の線を通す", "張った肩ひもを付ける"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit", "body": "身頃"},
-#   "戻り値": []
+#   "戻り値": {"strap": "肩ひも"}
 # }
 def satchel(f, body):
     T.bag(f, [body], color=LEATHER, side=-1)
-    P.flat_strap(f, LEATHER)
-    flap = next((o for o in f.coll.objects if o.name.endswith("bag_flap")), None)
-    if flap:
-        co = [v.co for v in flap.data.vertices][-9:]
-        f.tube("bag_gold", [p + Vector((-0.0015, 0, 0.002)) for p in co], 0.0017, f.mat(GOLD, gloss=0.8),
-               lambda p: {"J_Bip_C_Hips": 1.0}, part="bag", line=0)
+    bag = S.face_front(f)
+    bag_gold(f)
+    return S.taut_strap(f, bag, LEATHER, GOLD)
+
+
+# {
+#   "責務": {"bag_gold": "かばんのふたの下の縁に金の線を通す"},
+#   "処理": ["ふたの下端の列を取り、少し外へ出して管にする"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
+#   "戻り値": []
+# }
+def bag_gold(f):
+    flap = next(o for o in f.coll.objects if o.name.endswith("bag_flap"))
+    co = [v.co.copy() for v in flap.data.vertices][-9:]
+    out = Vector((-0.55, 0.83, 0)) * 0.002
+    f.tube("bag_gold", [p + out for p in co], 0.0022, f.mat(GOLD, gloss=0.8), lambda p: {"J_Bip_C_Hips": 1.0},
+           part="bag", line=0)
+
+
+# {
+#   "責務": {"shoulder_frills": "肩の袖付けに沿う白いフリルを付ける"},
+#   "処理": ["左右の袖の付け根の上側の弧を測る", "手先の向きへ広がるフリルを垂らす"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
+#   "戻り値": []
+# }
+def shoulder_frills(f):
+    for s, side in ((1, "R"), (-1, "L")):
+        sleeve = next(o for o in f.coll.objects if o.get("part") == "sleeve_" + side and "_sleeve" in o.name)
+        path, outs, normals = _sleeve_arc(f, sleeve, s, f.x(0.128))
+        f.frill("shoulder_frill_" + side, path, outs, normals, 0.024, f.mat(WHITE),
+                lambda p: f.weights_at(p, side), closed=False, pleats=14, part="sleeve_" + side)
+
+
+# {
+#   "責務": {"_sleeve_arc": "袖の指定の位置を、前から上を通って後ろへ回る弧を返す"},
+#   "処理": ["断面の中心を求める", "中心から光線を当てて袖の表面を取る"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "sleeve": "袖", "s": "左右の向き", "x": "腕に沿う位置 (m)"},
+#   "戻り値": ["弧の点列", "フリルの広がる向き", "ひだが前後する向き"]
+# }
+def _sleeve_arc(f, sleeve, s, x):
+    near = [v.co for v in sleeve.data.vertices if abs(v.co.x * s - x) < 0.014]
+    c = Vector((s * x, sum(v.y for v in near) / len(near), sum(v.z for v in near) / len(near)))
+    tree = T.BVHTree.FromPolygons([v.co for v in sleeve.data.vertices], [list(p.vertices) for p in sleeve.data.polygons])
+    path, outs, normals = [], [], []
+    for i in range(25):
+        a = math.radians(-105 + 210 * i / 24)
+        d = Vector((0, math.sin(a), math.cos(a)))
+        hit = tree.ray_cast(c + d * 0.2, -d, 0.2)[0]
+        path.append((hit or c + d * 0.035) + d * 0.0015)
+        outs.append((d * 0.55 + Vector((s, 0, 0))).normalized())
+        normals.append(d)
+    return path, outs, normals
+
+
+# {
+#   "責務": {"collar_badge": "大きな襟の左胸に金と桃色の丸い飾りを付ける"},
+#   "処理": ["襟の面の上の点を取る", "金の輪と桃色の玉を重ねる"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
+#   "戻り値": []
+# }
+def collar_badge(f):
+    lay = T.layer(f, [o for o in f.coll.objects if o.get("part") in ("body", "collar")])
+    p = lay(Vector((-0.064, 0.3, f.z(1.268))), 0.002)
+    n = Vector((-0.3, 1, 0.1))
+    f.button("badge", p, n, 0.0105, f.mat(GOLD, gloss=0.9), part="trim")
+    f.button("badge_gem", p + n.normalized() * 0.0045, n, 0.0064, f.mat((240, 120, 170), gloss=0.6), part="trim")
 
 
 # {
@@ -186,7 +247,7 @@ def _crown(f, frame):
 
 # {
 #   "責務": {"build": "白魔女の服を組み立てる"},
-#   "処理": ["ブラウスと大きな襟", "スカート", "縞のリボン", "靴下と靴", "かばん", "帽子"],
+#   "処理": ["ブラウスと大きな襟", "スカート", "肩のフリルと襟の飾り", "かばんと肩ひも", "縞のリボン", "靴下と靴", "帽子"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
 #   "戻り値": []
 # }
@@ -195,8 +256,13 @@ def build(f):
     wide_collar(f, body)
     witch_skirt(f)
     f.parts.setdefault("ribbon", {}).update(color=(96, 78, 76), pattern="stripe", color2=STRIPE, scale=1.5, angle=45)
+    shoulder_frills(f)
+    collar_badge(f)
+    # ひもを先に掛け、リボンを結ぶ間だけ襟の一部として扱ってひもの上に載せる
+    strap = satchel(f, body)
+    strap["part"] = "collar"
     P.ribbon(f, 1.300, 0.056, (96, 78, 76), tail=0.070)
-    satchel(f, body)
+    strap["part"] = "bag"
     T.socks(f, color=WHITE, top_z=0.22)
     T.shoes(f, color=(104, 64, 52), sole_color=(62, 38, 34), style="strap", accent=GOLD, sole_h=0.026)
     witch_hat(f)

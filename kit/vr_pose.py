@@ -173,7 +173,7 @@ def setup_skirt(arm):
         return _chains(arm)
     if any(len(c) != 2 for c in _chains(arm)):
         return _chains(arm)
-    params = dict(arm["vrb_params"])            # 体型調整は一度戻して最後に掛け直す
+    params = vb.params(arm)            # 体型調整は一度戻して最後に掛け直す
     clear_pose(arm)
     vb.reset(arm)
     chains = _chains(arm)

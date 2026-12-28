@@ -108,7 +108,7 @@ def _plain(arm):
     """体型が変えてあれば一旦素に戻し、戻すための値を返す (服は素の体で作ってから一緒に変形する)。"""
     if not arm.get("vrb"):
         return None
-    saved = dict(arm["vrb_params"])
+    saved = vb.params(arm)
     base = vb.default_params(arm)
     if all(abs(saved[k] - base[k]) < 1e-6 for k in base):
         return None

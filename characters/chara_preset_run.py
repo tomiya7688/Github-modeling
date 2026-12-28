@@ -190,7 +190,7 @@ def build(V, cfg, style, deco):
         D.tail(d, cfg["tail"])
     deco(d, head, face)
     dress(V, arm, body, head, cfg)
-    H.keep_outside(hair, head, H.clothes_tree(body))
+    H.keep_outside(hair, head, H.clothes_tree(body), cfg.get("hair_reach"))
     V.add_outline(body, 0.00105)
     stand(V, arm, cfg)
     MH.settle(V, arm, hair)

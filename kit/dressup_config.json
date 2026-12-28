@@ -25,9 +25,7 @@
   "HAIR_COLOR_NAMES": {"lilac": "藤色", "pink": "ピンク", "blonde": "金", "brown": "茶", "black": "黒",
                        "silver": "銀", "blue": "水色"},
   "HAIR_LABELS": {"length": "長さ", "volume": "ボリューム", "spread": "広がり", "bang_length": "前髪の長さ"},
-  "LIMITS": {"height": [130.0, 210.0], "head": [0.85, 1.15], "shoulder": [0.85, 1.15], "underbust": [0.85, 1.2],
-             "bust": [0.7, 1.35], "waist": [0.85, 1.25], "hip": [0.85, 1.25], "thigh_upper": [0.85, 1.2],
-             "thigh_lower": [0.85, 1.2], "shin": [0.85, 1.2], "foot": [0.85, 1.2]},
+  "LIMITS": {"height": [130.0, 210.0], "head": [0.3, 3.0], "shoulder": [0.3, 3.0], "underbust": [0.3, 3.0], "bust": [0.3, 3.0], "waist": [0.3, 3.0], "hip": [0.3, 3.0], "thigh_upper": [0.3, 3.0], "thigh_lower": [0.3, 3.0], "shin": [0.3, 3.0], "foot": [0.3, 3.0], "head_len": [0.3, 3.0], "neck_len": [0.3, 3.0], "torso_len": [0.3, 3.0], "hip_len": [0.3, 3.0], "leg_len": [0.3, 3.0]},
   "DEFAULT_OUTFIT": "maid",
   "CHOICES": {
     "d_side": {"center": "中央", "right": "右", "left": "左", "both": "両方"},
@@ -74,7 +72,7 @@
     "DEFAULT_BASE": "Sendagaya_Shino",
     "LABELS": {"height": "身長", "head": "頭", "shoulder": "肩幅", "underbust": "アンダー",
                "bust": "トップ", "waist": "腰(ウエスト)", "hip": "おしり回り",
-               "thigh_upper": "腿(上)", "thigh_lower": "腿(下)", "shin": "脛", "foot": "足"},
+               "thigh_upper": "腿(上)", "thigh_lower": "腿(下)", "shin": "脛", "foot": "足", "head_len": "頭の長さ", "neck_len": "首の長さ", "torso_len": "胴の長さ", "hip_len": "腰の長さ", "leg_len": "脚の長さ"},
     "MIN_RATIO": 0.3,
     "HEIGHT_RANGE": [130.0, 210.0]
   }

@@ -501,7 +501,7 @@ def _bind_rigid(surf, grp, items):
 def follow(arm):
     mod = vb()
     inf = mod._info(arm)
-    p = dict(arm["vrb_params"])
+    p = vb().params(arm)
     k, g = mod._height_scale(inf, p), mod._girth_scale(inf, p)
     for o in bpy.context.scene.objects:
         if o.type != "MESH" or "du_mode" not in o:
@@ -677,7 +677,7 @@ class at_default_size:
     #   "戻り値": {"self": "このコンテキスト"}
     # }
     def __enter__(self):
-        self.saved = dict(self.arm["vrb_params"])
+        self.saved = vb().params(self.arm)
         vb().reset(self.arm)
         bpy.context.view_layer.update()
         self.before = {o.session_uid for o in bpy.data.objects}
@@ -1034,7 +1034,7 @@ def add_inner(slot, objs):
 # }
 def _default_size(arm):
     d = vb().default_params(arm)
-    return all(abs(arm["vrb_params"][k] - d[k]) < 1e-4 for k in d)
+    return all(abs(vb().params(arm)[k] - d[k]) < 1e-4 for k in d)
 
 
 # {
@@ -1901,7 +1901,7 @@ def _size_prop(name, label):
     # }
     def get(self):
         a = _ready()
-        return float(a["vrb_params"][name]) if a else lo
+        return float(a["vrb_params"].get(name, 1.0)) if a else lo
 
     # {
     #   "責務": {"set_": "体型の値を適用する"},

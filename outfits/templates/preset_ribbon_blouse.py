@@ -9,6 +9,7 @@ import outfit_templates as T
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import _preset_parts as P
+import _waist_parts as X
 
 NAME = "背中リボンの桃色ブラウス"
 ORDER = 220
@@ -85,31 +86,65 @@ def skirt_lower(f, bell):
 
 
 # {
-#   "責務": {"waist": "桃色の太い腰帯を巻く"},
-#   "処理": ["スカートの上端から身頃へ帯を張る"],
+#   "責務": {"corset_band": "スカートと同じ黒の、高い位置まである腰帯を体に沿わせて張る"},
+#   "処理": ["帯を張る", "上下の縁と前の2本の縫い目を通す"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit", "bell": "スカートの輪の関数"},
-#   "戻り値": {"rows": "帯の輪"}
+#   "戻り値": {"rows": "下から上の輪"}
+# }
+def corset_band(f, bell):
+    rows = X.belt_rows(f, 1.012, 1.114, 0.0092, bell)
+    f.grid("corset", rows, P.cloth(f, "cotton", BLACK), "torso", 0.0009, part="sash")
+    for r in (rows[0], rows[-1]):
+        P.trim(f, "corset_edge", r, 0.0022, BLACK_EDGE, closed=True, part="sash")
+    for i in (13, -13):
+        path = [r[i] + Vector((0, 0.0014, 0)) for r in rows]
+        P.trim(f, "corset_seam", path, 0.0014, BLACK_EDGE, part="sash")
+    return rows
+
+
+# {
+#   "責務": {"corset_buttons": "腰帯の前に2列の丸い飾りボタンを並べる"},
+#   "処理": ["前の縫い目の内側にボタンを置く"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "rows": "腰帯の輪"},
+#   "戻り値": []
+# }
+def corset_buttons(f, rows):
+    for j in (1, 3, 5):
+        for i in (8, -8):
+            p = rows[j][i]
+            out = Vector((p.x, p.y - f.cy, 0)).normalized()
+            f.button("corsetbutton", p + out * 0.001, out, 0.0052, f.mat(PINK_PALE, gloss=0.8), "torso", part="sash")
+
+
+# {
+#   "責務": {"waist": "裾を入れてふくらませた身頃、黒い腰帯、脇から背中へ回る桃色の結びひもを作る"},
+#   "処理": ["身頃の裾", "腰帯とボタン", "結びひもと脇の留めボタン"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "bell": "スカートの輪の関数"},
+#   "戻り値": {"rows": "結びひもの列"}
 # }
 def waist(f, bell):
-    return P.waist_belt(f, "waistband", bell, 1.095, P.cloth(f, "kimono", PINK), PINK_DARK)
+    X.blouson(f, "blouson", 1.098, 1.180, 0.023, P.cloth(f, "cotton", PINK))
+    corset_buttons(f, corset_band(f, bell))
+    rows = X.side_band(f, 1.056, 1.098, 0.0132, P.cloth(f, "satin", PINK), PINK_DARK)
+    for i in (0, -1):
+        p = rows[2][i]
+        out = Vector((p.x, p.y - f.cy, 0)).normalized()
+        f.button("tiebutton", p + out * 0.002, out, 0.0085, f.mat(PINK_DARK, gloss=0.5), "torso", part="sash")
+    return rows
 
 
 # {
 #   "責務": {"back_ribbon": "背中の大きなリボンと、先にレースの付いた長い垂れを作る"},
-#   "処理": ["帯の背中側にリボンを結ぶ", "垂れの先にレースを足す"],
-#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "rows": "帯の輪"},
+#   "処理": ["結びひもの背中の中央にリボンを結ぶ"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "rows": "結びひもの列"},
 #   "戻り値": []
 # }
 def back_ribbon(f, rows):
-    c = min(rows[1], key=lambda p: p.y)
-    c = Vector((0.0, c.y - 0.012, c.z))
+    c = min(rows[2], key=lambda p: p.y)
+    c = Vector((0.0, c.y - 0.010, c.z))
     tree = P.W.surface_tree(P.objs(f, "skirt", "hem", "sash", "body"))
-    tails = P.big_bow(f, "backbow", c, (0, -1, 0), 0.135, P.cloth(f, "satin", PINK), f.skirt_weights, tail=0.25,
-                      tree=tree, part="sash", hang=True)
-    for t in tails:
-        end = t[-2]
-        f.frill("backbow_lace", end, [Vector((0, -0.15, -1))] * len(end), [Vector((0, -1, 0))] * len(end), 0.028, None,
-                f.skirt_weights, closed=False, pleats=8, part="sash", hang=True, lace=LACE)
+    X.ribbon(f, "backbow", c, (0, -1, 0), 0.118, P.cloth(f, "satin", PINK), f.skirt_weights, tail=0.27, tree=tree,
+             lines=((-1.0, PINK_DARK), (1.0, PINK_DARK)), edge=PINK_DARK, lace=LACE)
 
 
 # {
@@ -127,7 +162,7 @@ def legwear(f):
 
 # {
 #   "責務": {"build": "桃色ブラウスの服を組み立てる"},
-#   "処理": ["ブラウス", "襟と前の飾りと背中の開き", "スカート", "腰帯と背中のリボン", "脚まわり", "陰の焼き込み"],
+#   "処理": ["ブラウス", "襟と前の飾りと背中の開き", "スカート", "腰まわりと背中のリボン", "脚まわり", "陰の焼き込み"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
 #   "戻り値": []
 # }
