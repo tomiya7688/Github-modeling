@@ -6,7 +6,6 @@
     layers.violations(arm, coll.objects)         # 下の層より内側にある頂点の数
     layers.thickness_report(coll.objects)        # 二重面・厚み付けの数
 
-素体の肌と下着の形は変えない (下の面として読むだけ)。
 """
 # 分けたフォルダのモジュールを読めるようにする
 import os as _os, sys as _sys
