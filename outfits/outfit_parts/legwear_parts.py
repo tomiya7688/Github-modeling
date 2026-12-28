@@ -91,7 +91,7 @@ PARTS = [
               dict(sock_params(0.76, cuff=4), density=("濃さ %", 35, 10, 100)), color=(100, 66, 62), color2=(60, 44, 52)),
     shoe_part("ft_loafer", "ローファー", "loafer", (104, 62, 62), (62, 42, 44)),
     shoe_part("ft_strap", "ストラップシューズ", "strap", (62, 46, 60), (44, 34, 44)),
-    shoe_part("ft_platform", "厚底ストラップシューズ", "strap", (244, 168, 198), (250, 246, 250), sole=6.0),
+    shoe_part("ft_platform", "厚底ストラップシューズ", "strap", (244, 168, 198), (250, 246, 250), sole=4.0),
     shoe_part("ft_boot_short", "ブーツ: 短", "boot", (108, 68, 62), (58, 40, 42), top=0.24),
     shoe_part("ft_boot_long", "ブーツ: 長", "boot", (54, 46, 58), (36, 30, 38), top=0.52),
     shoe_part("ft_boot_lace", "ブーツ: 編み上げ", "lacing_boot", (112, 72, 66), (236, 220, 188), top=0.36),

@@ -2487,9 +2487,8 @@ def shoes(f, color=(120, 80, 70), sole_color=(70, 48, 48), style="loafer", accen
     """style: "loafer" (甲が浅い) / "strap" (甲にベルト) / "sneaker" (ひも靴, 足首まで)。
     sole_h: 底の厚み。accent: ベルトやひもの色。
     """
-    feet = [co for co, _ in f.wv if co.z < f.z(0.20)]
-    for s in (1, -1):
-        _shoe(f, s, feet, style, sole_h, name, color, gloss, sole_color, accent)
+    import shoe_parts                       # shoe_parts はこのモジュールを読むので、ここで読み込む
+    shoe_parts.build_pair(f, color, sole_color, style, accent, sole_h, gloss, name)
 
 
 # ================================================================ 靴下の飾り
