@@ -1,6 +1,8 @@
 # 衣装の型: 黒の長袖ロングワンピース、たっぷりした白フリルエプロン、黒いヘッドドレス、白タイツ。
 """クラシックなロングのメイド服。"""
 import math
+import bmesh
+from mathutils.geometry import tessellate_polygon
 import os
 import sys
 
@@ -35,46 +37,60 @@ def bodice(f):
     return P.bridge_top(f, top)
 
 
+# 銀の枝の輪郭 (参考画像を起こして拡大した図の上の座標)
+THORN_OUTLINE = [
+    (372, 915), (362, 790), (342, 715), (385, 690), (395, 645), (280, 660), (300, 625), (400, 590),
+    (425, 545), (440, 515), (340, 485), (380, 470), (455, 485), (500, 450), (525, 410), (480, 350),
+    (515, 348), (560, 385), (610, 375), (640, 320), (580, 260), (585, 238), (615, 232), (640, 265),
+    (690, 285), (715, 272), (740, 292), (775, 300), (840, 315), (915, 320), (985, 295), (950, 335),
+    (870, 345), (785, 345), (770, 362), (705, 375), (665, 405), (695, 410), (640, 440), (600, 448),
+    (580, 490), (620, 500), (600, 520), (530, 535), (500, 585), (495, 620), (530, 665), (495, 680),
+    (455, 660), (455, 720), (465, 755), (420, 800), (390, 865)]
+
+
 # {
-#   "責務": {"brooch_leaf": "胸の面に寝かせた、葉脈で折れた葉を1枚作る"},
-#   "処理": ["付け根から先へ向かう格子を作る", "各点を身頃の表面へ当てる"],
-#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "top": "身頃", "base": "(x, 基準の高さ) の付け根", "angle": "向き (度)", "size": "長さ"},
-#   "戻り値": []
+#   "責務": {"thorn_points": "枝の輪郭を、胸の上の位置 (左右, 基準の高さ) に直す"},
+#   "処理": ["図の上の横と縦を、胸に置く幅と高さへ縮める"],
+#   "引数": {},
+#   "戻り値": {"points": "(x, 基準の高さ) の列"}
 # }
-def brooch_leaf(f, top, base, angle, size):
-    a = math.radians(angle)
-    along, across = Vector((math.cos(a), math.sin(a))), Vector((-math.sin(a), math.cos(a)))
-    rows = [[], [], []]
-    for i in range(9):
-        t = i / 8
-        half = size * 0.24 * math.sin(math.pi * min(t * 0.9 + 0.02, 1.0)) * (1 - t ** 4)
-        for row, w in zip(rows, (-1, 0, 1)):
-            q = along * (size * t) + across * (half * w)
-            row.append(D.chest_point(f, top, base[0] + q.x, f.z(base[1]) + q.y, 0.0058 + 0.0018 * (w == 0)))
-    if all(p is not None for r in rows for p in r):
-        f.grid("brooch_leaf", rows, f.mat(SILVER, gloss=0.9), "torso", 0.0006, loop=False, part="trim")
+def thorn_points():
+    # 画面の右はキャラの左右の負の向き
+    return [(0.054 - (u - 280) / 705 * 0.088, 1.340 - (v - 232) / 683 * 0.082) for u, v in THORN_OUTLINE]
 
 
 # {
-#   "責務": {"leaf_brooch": "詰め襟の下から胸へ斜めに広がる、銀の枝葉の飾りを付ける"},
-#   "処理": ["太い枝を2本通す", "枝の節と先に葉を重ねる", "根元に石を置く"],
+#   "責務": {"thorn_triangles": "輪郭の内側を、胸の丸みに沿える細かさの三角形に分ける"},
+#   "処理": ["輪郭を三角形に分ける", "辺を分けて点を増やす"],
+#   "引数": {"points": "(x, 高さ) の輪郭"},
+#   "戻り値": ["点の列", "面の列"]
+# }
+def thorn_triangles(points):
+    bm = bmesh.new()
+    verts = [bm.verts.new((x, z, 0)) for x, z in points]
+    for tri in tessellate_polygon([[Vector((x, z, 0)) for x, z in points]]):
+        bm.faces.new([verts[i] for i in tri])
+    for _ in range(2):
+        bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=1, use_grid_fill=True)
+        bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    bm.verts.index_update()
+    out = [(v.co.x, v.co.y) for v in bm.verts], [[v.index for v in f.verts] for f in bm.faces]
+    bm.free()
+    return out
+
+
+# {
+#   "責務": {"thorn_brooch": "詰め襟の下から胸へ斜めに伸びる、とげと鉤のある銀の枝の飾りを付ける"},
+#   "処理": ["輪郭を三角形に分ける", "各点を身頃の表面へ当てる", "1枚の飾りにする"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit", "top": "身頃"},
 #   "戻り値": []
 # }
-def leaf_brooch(f, top):
-    m = f.mat(SILVER, gloss=0.9)
-    main = [(0.006, 1.335), (-0.010, 1.315), (-0.032, 1.306), (-0.056, 1.290)]
-    sub = [(0.006, 1.335), (0.022, 1.312), (0.030, 1.292)]
-    for path, widths in ((main, (0.0058, 0.0040, 0.0018)), (sub, (0.0048, 0.0032, 0.0015))):
-        D.surface_band(f, "brooch_stem", top, path, widths, m, gap=0.0066)
-    leaves = [((-0.004, 1.322), 150, 0.024), ((-0.004, 1.322), 250, 0.022), ((-0.022, 1.309), 115, 0.026),
-              ((-0.022, 1.309), 232, 0.025), ((-0.040, 1.301), 135, 0.024), ((-0.040, 1.301), 250, 0.022),
-              ((-0.054, 1.291), 196, 0.022), ((-0.054, 1.291), 235, 0.018), ((0.014, 1.323), 25, 0.022),
-              ((0.023, 1.310), 300, 0.020), ((0.026, 1.303), 350, 0.022), ((0.030, 1.292), 275, 0.022),
-              ((0.008, 1.335), 40, 0.018), ((0.008, 1.335), 130, 0.016)]
-    for base, angle, size in leaves:
-        brooch_leaf(f, top, base, angle, size)
-    P.gem(f, "brooch_gem", D.chest_point(f, top, 0.007, f.z(1.335), 0.007), 0.0060, (206, 214, 240))
+def thorn_brooch(f, top):
+    points, faces = thorn_triangles(thorn_points())
+    on_body = [D.chest_point(f, top, x, f.z(z), 0.0066) for x, z in points]
+    faces = [face for face in faces if all(on_body[i] is not None for i in face)]
+    f.mesh("brooch_thorn", [q or Vector((0, 0, f.z(1.3))) for q in on_body], faces,
+           f.mat(SILVER, gloss=0.9), "torso", 0.0005, part="trim")
 
 
 # {
@@ -306,7 +322,7 @@ def legwear(f):
 # }
 def build(f):
     top = bodice(f)
-    leaf_brooch(f, top)
+    thorn_brooch(f, top)
     bell = long_skirt(f)
     apron_skirt(f)
     apron_bib(f, top)
