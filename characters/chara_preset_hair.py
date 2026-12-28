@@ -112,12 +112,14 @@ def nape(B, end):
 
 # {
 #   "責務": {"build_locks": "髪型の定義から房を一通り作る"},
-#   "処理": ["地肌・前髪・横・束・背中・殻を作る", "うなじと縦ロールを足す"],
+#   "処理": ["地肌・前髪・横・束・背中・殻を作る", "うなじと縦ロールを足す", "キャラ独自の房 (extra) を足す"],
 #   "引数": {"B": "髪の組み立て役", "style": "髪型の定義"},
 #   "戻り値": []
 # }
 def build_locks(B, style):
     B.build()
+    for part in style.get("extra", ()):
+        part(B)
     if "nape" in style:
         nape(B, style["nape"])
     if "drills" in style:
@@ -211,15 +213,15 @@ def clothes_tree(body):
 # {
 #   "責務": {"keep_outside": "首より下の髪を体と服の外へ出す"},
 #   "処理": ["前側の頂点は前から、後ろ側の頂点は後ろから光線を当てて押し出す"],
-#   "引数": {"objs": "髪のオブジェクトの一覧", "head": "頭の位置", "tree": "体と服の当たり判定"},
+#   "引数": {"objs": "髪のオブジェクトの一覧", "head": "頭の位置", "tree": "体と服の当たり判定", "reach": "これより左右に外れた頂点は動かさない (T ポーズの腕に押されないため)。None なら全部"},
 #   "戻り値": []
 # }
-def keep_outside(objs, head, tree):
+def keep_outside(objs, head, tree, reach=None):
     z0 = head.z - 0.07
     for o in objs:
         for v in o.data.vertices:
             co = v.co
-            if co.z > z0:
+            if co.z > z0 or (reach and abs(co.x) > reach):
                 continue
             front = co.y > head.y - 0.015
             d = 1.0 if front else -1.0

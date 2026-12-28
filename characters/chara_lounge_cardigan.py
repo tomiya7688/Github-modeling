@@ -5,11 +5,10 @@
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
 _sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
-import os, sys
+import math, os, random, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import chara_preset_run as R
-import chara_preset_hair as H
 import chara_preset_deco as D
 import maid_hair as MH
 
@@ -31,16 +30,60 @@ def bangs():
 
 
 # {
-#   "責務": {"sides": "頬の横で切りそろえて胸へ下りる房の定義を返す"},
-#   "処理": ["もみあげと横髪を指定する"],
+#   "責務": {"sides": "頬の横を通り、毛先があごの高さでゆるく内へ向く横髪の定義を返す"},
+#   "処理": ["首元を横切らないもみあげと横髪を指定する"],
 #   "引数": {},
 #   "戻り値": {"strands": "横の房の一覧"}
 # }
 def sides():
-    return [MH.FRAME[0],
-            {"name": "side", "w": 0.038, "th": 0.010, "prof": (0.7, 0.45, 2.6), "face": "head",
-             "pts": [(0.066, 0.052, 0.190), (0.099, 0.056, 0.110), (0.108, 0.056, 0.030), (0.105, 0.056, -0.050),
-                     (0.092, 0.060, -0.105)]}]
+    frame = dict(MH.FRAME[0], pts=[(0.040, 0.066, 0.200), (0.083, 0.078, 0.140), (0.101, 0.066, 0.065),
+                                   (0.104, 0.062, -0.002), (0.099, 0.064, -0.044), (0.080, 0.070, -0.072)])
+    side = {"name": "side", "w": 0.040, "th": 0.010, "prof": (0.7, 0.45, 2.0), "face": "head",
+            "pts": [(0.066, 0.052, 0.190), (0.100, 0.056, 0.110), (0.114, 0.054, 0.030), (0.112, 0.054, -0.030),
+                    (0.099, 0.058, -0.074), (0.077, 0.062, -0.092)]}
+    return [frame, side]
+
+
+# {
+#   "責務": {"tail_locks": "毛先が1つの流れにまとまる二つ結びの房の一覧を返す"},
+#   "処理": ["幅の広い房を同じ向きに曲げて毛先を1か所へ寄せる"],
+#   "引数": {"s": "左右の符号", "sk": "左右の文字"},
+#   "戻り値": {"out": "房の設定の一覧"}
+# }
+def tail_locks(s, sk):
+    rnd = random.Random(21 if s > 0 else 37)
+    out = []
+    for i in range(8):
+        # 長さを少しだけ変えて、毛先が2段の房に見えるようにする
+        out.append({"name": "tail%02d_%s" % (i, sk), "ang": 2 * math.pi * i / 8 + rnd.uniform(-0.1, 0.1),
+                    "rad": 0.45, "len": (1.0, 0.94)[i % 2] + rnd.uniform(-0.01, 0.0), "amp": 0.002, "ph": 0.0,
+                    "w": 0.046, "curl": 46.0 + 6.0 * (i % 2), "to": (0.0, 0.10), "samples": 8})
+    return out
+
+
+# {
+#   "責務": {"tails": "低めの二つ結びの束の定義を返す"},
+#   "処理": ["内へ少し寄ってから毛先が外へ流れる芯と太さを指定する"],
+#   "引数": {},
+#   "戻り値": {"bundle": "bundles の1件"}
+# }
+def tails():
+    return {"spine": [(0.092, -0.025, 0.150), (0.148, -0.040, 0.145), (0.174, -0.050, 0.075),
+                      (0.172, -0.050, 0.000), (0.166, -0.045, -0.070)],
+            "radius": [(0, 0.008), (0.2, 0.024), (0.55, 0.028), (0.8, 0.019), (1.0, 0.008)],
+            "locks": tail_locks, "points": 20, "gather": 0.95, "curl_from": 0.55, "tip": 2.8}
+
+
+# {
+#   "責務": {"back_hair": "首の後ろで毛先が内へ向く桃色の内側の髪の定義を返す"},
+#   "処理": ["背中の短い幕を指定する"],
+#   "引数": {},
+#   "戻り値": {"sheet": "sheets の1件"}
+# }
+def back_hair():
+    return dict(MH.BACK, name="inback", n=11, half=0.064, end=-0.098, spread=0.20, amp=0.002, flick=0.0,
+                ripple=0.0, ragged=0.15, w=(0.022, 0.028), thin=1.0, curl=(34, 22, 0, -22, -34), curl_from=0.62,
+                prof=(0.5, 0.5, 2.6))
 
 
 # {
@@ -50,17 +93,11 @@ def sides():
 #   "戻り値": {"style": "髪型の定義"}
 # }
 def style():
-    tails = {"spine": [(0.092, -0.025, 0.150), (0.148, -0.040, 0.145), (0.176, -0.050, 0.070),
-                       (0.176, -0.050, -0.010), (0.180, -0.045, -0.080)],
-             "radius": [(0, 0.008), (0.2, 0.028), (0.6, 0.034), (1.0, 0.024)],
-             "locks": H.tail_locks("tail", 9, 0.024, (30.0, -22.0, 40.0)), "points": 16, "gather": 0.6, "tip": 1.8}
-    back = dict(MH.BACK, name="inback", n=11, half=0.086, end=-0.150, spread=0.45, amp=0.004, flick=0.2,
-                ripple=0.3, ragged=0.4, w=(0.040, 0.050), thin=0.9)
-    inner = [{"name": "instrand", "w": 0.026, "th": 0.006, "prof": (0.7, 0.45, 2.0), "gap": 0.010,
-              "pts": [(0.082, 0.010, 0.120), (0.104, 0.022, 0.030), (0.108, 0.026, -0.060), (0.096, 0.030, -0.135)]}]
+    inner = [{"name": "instrand", "w": 0.028, "th": 0.006, "prof": (0.7, 0.45, 2.0), "gap": 0.010,
+              "pts": [(0.082, 0.010, 0.120), (0.106, 0.022, 0.030), (0.108, 0.028, -0.055), (0.084, 0.036, -0.095)]}]
     return {"crown": MH.CROWN, "bangs": bangs(), "strands": sides(),
-            "curtain": {"az": list(range(62, 299, 12)), "end": -0.105, "w": 0.050}, "bundles": [tails],
-            "nape": -0.110, "accent": {"sheets": [back], "strands": inner}}
+            "curtain": {"az": list(range(62, 299, 12)), "end": -0.108, "w": 0.052}, "bundles": [tails()],
+            "nape": -0.108, "accent": {"sheets": [back_hair()], "strands": inner}}
 
 
 # {

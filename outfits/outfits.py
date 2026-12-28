@@ -22,6 +22,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
 from mathutils.bvhtree import BVHTree
 import outfit_templates as T
+import grounding
 import outfit_decor as D
 import garment_adjust as ga
 import vr_body as vb
@@ -302,6 +303,7 @@ def build_outfit(key, ctx, rebuild=False):
     for o in list(coll.objects):
         bpy.data.objects.remove(o)
     ctx = _ctx(ctx)
+    grounding.reset()                 # 服は元の高さで作る
     saved = _plain(ctx.arm)
     try:
         f = T.Fit(ctx.V, ctx.arm, ctx.body, coll, key)
@@ -322,6 +324,7 @@ def build_outfit(key, ctx, rebuild=False):
         _track(ctx.arm, coll.objects)
     finally:
         _restore(ctx.arm, saved)
+    grounding.apply()                 # 靴の底を床に着ける
     return coll
 
 

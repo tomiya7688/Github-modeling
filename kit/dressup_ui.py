@@ -869,6 +869,8 @@ def apply_visibility(arm):
     _show_inner(arm, inner)
     if outfits and full:
         outfits.update_cover()
+    if full:
+        kit_module("grounding").apply()      # 選んだ靴の底を床に着ける
 
 
 # {
