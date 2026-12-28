@@ -125,7 +125,7 @@ def collar_and_tie(f):
     rows = []
     for j in range(13):
         t = j / 12
-        half, z = 0.007 + 0.030 * t, 1.398 - 0.094 * t
+        half, z = 0.010 + 0.030 * t, 1.398 - 0.052 * t   # 胸当てに掛からない短めの丈 (依頼者指定)
         rows.append([skin_front(f, put, half * (i / 8 - 1), z, 0.0036 + 0.0030 * t * (1 + math.sin(i * 1.6)))
                      for i in range(17)])
     f.grid("tie", rows, P.cloth(f, "satin", BLACK), "torso", 0.0007, loop=False, part="collar")
@@ -168,9 +168,10 @@ def belt_apron(f):
     for z in (1.085, 1.052):
         f.decor.append({"type": "button", "side": "both", "x": 0.020, "z": z, "size": 0.0055, "color": (214, 206, 228)})
     F.front_apron(f, "apron_front", 1.038, 0.842, (50, 50), WHITE_LOOK, width=0.030)
-    F.ribbon_decor(f, -0.062, 0.998, 0.038, BLUE, tail=1.6)
-    for x, z, r, angle in ((0.000, 0.893, 0.038, 0.0), (0.068, 0.913, 0.024, -20.0), (-0.066, 0.899, 0.015, 18.0),
-                           (0.034, 0.958, 0.014, -10.0)):
+    # 配置は参考どおり (x が正の側は、正面から見て左)
+    F.ribbon_decor(f, 0.062, 0.990, 0.036, BLUE, tail=1.6)
+    for x, z, r, angle in ((0.018, 0.886, 0.040, 0.0), (0.072, 0.911, 0.023, 20.0), (0.040, 0.936, 0.013, 0.0),
+                           (-0.040, 0.885, 0.013, -10.0)):
         f.decor.append({"type": "paw", "x": x, "z": z, "size": r, "angle": angle, "color": PAW})
     F.back_tie(f, "apron_backbow", 1.066, 0.068, 0.19, WHITE)
 
