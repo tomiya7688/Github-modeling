@@ -78,57 +78,84 @@ def sleeve_lacing(f, sleeve, s, side):
 
 
 # {
+#   "責務": {"skin_spot": "首元の肌の少し外の点を返す"},
+#   "処理": ["前の斜め上から光線を当てる", "外れたら一番近い肌を使う", "面の外向きと光線の向きの中間へ浮かせる"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "x": "左右位置", "z": "基準の体の高さ", "gap": "肌からの浮き (m)"},
+#   "戻り値": {"p": "点"}
+# }
+def skin_spot(f, x, z, gap):
+    d = Vector((0, 1, 0.6)).normalized()
+    start = Vector((x, f.neck_y, f.z(z))) + d * 0.3
+    hit, normal = f.torso.ray_cast(start, -d)[:2]
+    if hit is None:
+        hit, normal = f.torso.find_nearest(Vector((x, f.neck_y, f.z(z))))[:2]
+    if normal.dot(d) < 0:
+        normal = -normal
+    return hit + (normal + d).normalized() * gap
+
+
+# {
 #   "責務": {"collar_point": "付け襟の尖った襟先を片側作る"},
-#   "処理": ["首の付け根から胸へ下がる三角の面を肌から浮かせて作る", "黒い線を2本通す"],
+#   "処理": ["首の脇と前中央から外の縁と襟先へ広がる面を肌に沿わせる", "外の縁と平行に黒い線を2本通す", "外周に縁の線を付ける"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit", "s": "左右の向き"},
 #   "戻り値": []
 # }
 def collar_point(f, s):
-    put = P.C.drape(f, P.objs(f, "body"))
-    on = lambda x, z, g: skin_front(f, put, s * x, z, g)
+    # 内側の縁は首の脇から前中央、外側の縁は肩寄りの角から襟先 (x, z)
+    inner, outer = ((0.033, 1.444), (0.002, 1.428)), ((0.062, 1.414), (0.036, 1.374))
     rows = []
-    for j in range(9):
-        t = j / 8
-        a = (0.004 + 0.012 * t, 1.402 - 0.052 * t)
-        b = (0.040 + 0.020 * t, 1.412 - 0.040 * t)
-        rows.append([on(a[0] + (b[0] - a[0]) * i / 8, a[1] + (b[1] - a[1]) * i / 8, 0.0052) for i in range(9)])
-    f.grid("detcollar", rows, f.mat(WHITE), "torso", 0.0006, loop=False, part="collar")
-    for k in (6, 7):
-        line = [r[k] + Vector((0, 0.0009, 0)) for r in rows]
-        P.trim(f, "detcollar_line", line, 0.0012, BLACK, "torso", part="collar")
+    for j in range(13):
+        t = j / 12
+        (ax, az), (bx, bz) = [(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for a, b in (inner, outer)]
+        rows.append([skin_spot(f, s * (ax + (bx - ax) * i / 10), az + (bz - az) * i / 10, 0.0062) for i in range(11)])
+    f.grid("detcollar", rows, f.mat(WHITE), "torso", 0.0008, loop=False, part="collar")
+    lift = Vector((0, 0.0010, 0.0006))
+    for k in (7, 8):
+        P.trim(f, "detcollar_line", [r[k] + lift for r in rows], 0.0009, BLACK, "torso", part="collar")
+    edge = rows[0] + [r[-1] for r in rows[1:]] + rows[-1][::-1][1:]
+    P.trim(f, "detcollar_edge", [q + lift * 0.5 for q in edge], 0.0005, EDGE, "torso", part="collar")
 
 
 # {
-#   "責務": {"skin_front": "胴の肌か服の前面の点を返す"},
-#   "処理": ["前から光線を当てる", "服より内側なら服の外にする"],
-#   "引数": {"f": "衣装を作る対象の体型情報 Fit", "put": "服の上へ載せる関数", "x": "左右位置", "z": "基準の高さ", "gap": "浮き"},
-#   "戻り値": {"p": "点"}
+#   "責務": {"neck_band": "首の細い所に付け襟の台になる白い帯を巻く"},
+#   "処理": ["首の輪を上下で測る", "2本の輪の間に面を張る"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
+#   "戻り値": []
 # }
-def skin_front(f, put, x, z, gap):
-    hit = f.torso.ray_cast(Vector((x, 0.7, f.z(z))), Vector((0, -1, 0)))[0]
-    if hit is None:
-        return put(Vector((x, f.neck_y + 0.3, f.z(z))), gap)
-    return hit + Vector((0, gap, 0))
+def neck_band(f):
+    low = A.neck_ring(f, 1.430, 0.0030)[0]
+    high = A.neck_ring(f, 1.446, 0.0026)[0]
+    f.grid("neckband", [low, high], f.mat(WHITE), "torso", 0.0007, part="collar")
 
 
 # {
-#   "責務": {"collar_and_tie": "首の帯、尖った付け襟、黒いひだのタイを作る (部品 collar)"},
-#   "処理": ["首の帯", "左右の襟先", "下へ広がるタイ"],
+#   "責務": {"neck_tie": "襟の合わせ目から下へ広がる黒いひだのタイを作る"},
+#   "処理": ["段ごとに幅を広げて肌に沿わせる", "下ほど深いひだを付ける", "上端に結び目を置く"],
+#   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
+#   "戻り値": []
+# }
+def neck_tie(f):
+    rows = []
+    for j in range(15):
+        t = j / 14
+        half, z = 0.006 + 0.024 * t, 1.424 - 0.070 * t   # 胸当てに掛からない短めの丈 (依頼者指定)
+        rows.append([skin_spot(f, half * (i / 8 - 1), z, 0.0050 + 0.0008 * t * (1 + math.sin(i * 1.6)))
+                     for i in range(17)])
+    satin = P.cloth(f, "satin", BLACK)
+    f.grid("tie", rows, satin, "torso", 0.0007, loop=False, part="collar")
+    knot = skin_spot(f, 0.0, 1.425, 0.0080)
+    f.button("tie_knot", knot, Vector((0, 1, 0.6)), 0.0075, satin, "torso", part="collar")
+
+
+# {
+#   "責務": {"collar_and_tie": "首の帯、黒いひだのタイ、尖った付け襟を作る (部品 collar)"},
+#   "処理": ["首の帯", "下へ広がるタイ", "左右の襟先"],
 #   "引数": {"f": "衣装を作る対象の体型情報 Fit"},
 #   "戻り値": []
 # }
 def collar_and_tie(f):
-    low = A.neck_ring(f, 1.404, 0.0042)[0]
-    high = A.neck_ring(f, 1.424, 0.0042)[0]
-    f.grid("neckband", [low, high], f.mat(WHITE), "torso", 0.0006, part="collar")
-    put = P.C.drape(f, P.objs(f, "body", "trim"))
-    rows = []
-    for j in range(13):
-        t = j / 12
-        half, z = 0.010 + 0.030 * t, 1.398 - 0.052 * t   # 胸当てに掛からない短めの丈 (依頼者指定)
-        rows.append([skin_front(f, put, half * (i / 8 - 1), z, 0.0036 + 0.0030 * t * (1 + math.sin(i * 1.6)))
-                     for i in range(17)])
-    f.grid("tie", rows, P.cloth(f, "satin", BLACK), "torso", 0.0007, loop=False, part="collar")
+    neck_band(f)
+    neck_tie(f)
     for s in (1, -1):
         collar_point(f, s)
 

@@ -18,6 +18,7 @@ import random
 import sys
 
 import bpy
+import numpy as np
 from mathutils import Vector
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -25,6 +26,8 @@ PREFIX = "chara-"                  # キャラの髪型と衣装のキーの頭 
 GROUPS = {"ears": "耳", "tail": "尻尾", "deco": "髪飾り"}
 FACTORS = ("length", "volume", "spread", "bang_length")
 HEAD_BONE, HIPS_BONE = "J_Bip_C_Head", "J_Bip_C_Hips"
+LEG_TOP = 0.76                      # これより下の肌を脚として塗り直す (rest_z, m)。下着の描き込みより下
+SKIN_BAND = (0.74, 0.85)            # 脚の肌色を取る高さ (rest_z, m)
 
 
 # {
@@ -850,6 +853,144 @@ def drop_unused(arm):
     d.vb()._cache.clear()
 
 
+# ---------------------------------------------------------------- 脚の肌
+# 素体の肌画像には元の衣装の靴下と靴が描き込まれていることがある。キャラの衣装は靴下を部品で持つので、
+# 切り替えている間は脚の描き込みを肌色にする。脚より上の画素には触れない。
+# {
+#   "責務": {"uv_mask": "三角形の UV が覆う画素の印を作る"},
+#   "処理": ["三角形ごとに外接する範囲の画素を重心座標で判定する"],
+#   "引数": {"tris": "画素座標の三角形 (n, 3, 2)", "size": "画像の幅と高さ"},
+#   "戻り値": {"mask": "覆う画素が True の配列"}
+# }
+def uv_mask(tris, size):
+    w, h = size
+    mask = np.zeros((h, w), bool)
+    for a, b, c in tris:
+        lo = np.clip(np.floor(np.minimum(np.minimum(a, b), c)).astype(int), 0, (w - 1, h - 1))
+        hi = np.clip(np.ceil(np.maximum(np.maximum(a, b), c)).astype(int), 0, (w - 1, h - 1))
+        (bx, by), (cx, cy) = b - a, c - a
+        area = bx * cy - by * cx
+        if abs(area) < 1e-9:
+            continue
+        y, x = np.mgrid[lo[1]:hi[1] + 1, lo[0]:hi[0] + 1]
+        px, py = x + 0.5 - a[0], y + 0.5 - a[1]
+        u, v = (px * cy - py * cx) / area, (bx * py - by * px) / area
+        mask[y, x] |= (u >= -0.02) & (v >= -0.02) & (u + v <= 1.02)
+    return mask
+
+
+# {
+#   "責務": {"grow": "印を周りへ広げる"},
+#   "処理": ["上下左右へ 1 画素ずつ、許された画素にだけ広げる"],
+#   "引数": {"mask": "印", "allowed": "広げてよい画素", "steps": "広げる画素数"},
+#   "戻り値": {"mask": "広げた印"}
+# }
+def grow(mask, allowed, steps=4):
+    for _ in range(steps):
+        near = np.zeros_like(mask)
+        near[1:] |= mask[:-1]
+        near[:-1] |= mask[1:]
+        near[:, 1:] |= mask[:, :-1]
+        near[:, :-1] |= mask[:, 1:]
+        mask = mask | (near & allowed)
+    return mask
+
+
+# {
+#   "責務": {"leg_triangles": "体の肌の三角形を脚とそれ以外に分け、脚の肌色を取る頂点の UV を返す"},
+#   "処理": ["元の高さ (rest_z) で分ける", "腕は左右の位置で除く"],
+#   "引数": {"body": "体", "index": "肌の材質番号"},
+#   "戻り値": {"legs": "脚の UV の三角形", "others": "他の UV の三角形", "sample": "肌色を取る UV"}
+# }
+def leg_triangles(body, index):
+    me = body.data
+    me.calc_loop_triangles()
+    rest = me.attributes["rest_z"].data
+    uv = me.uv_layers.active.data
+    legs, others, sample = [], [], []
+    for t in me.loop_triangles:
+        if t.material_index != index:
+            continue
+        zs = [rest[v].value for v in t.vertices]
+        corners = [tuple(uv[i].uv) for i in t.loops]
+        side = max(abs(me.vertices[v].co.x) for v in t.vertices) < 0.2
+        (legs if side and max(zs) < LEG_TOP else others).append(corners)
+        if side and SKIN_BAND[0] < min(zs) and max(zs) < SKIN_BAND[1]:
+            sample.extend(corners)
+    return np.array(legs), np.array(others), np.array(sample)
+
+
+# {
+#   "責務": {"bare_image": "脚の描き込みを肌色にした画像を作る"},
+#   "処理": ["脚の画素の色が肌色と違うかを調べる", "違えば脚の画素と縁の余白を肌色で塗る"],
+#   "引数": {"src": "今の肌画像", "legs": "脚の UV の三角形", "others": "他の UV の三角形", "sample": "肌色を取る UV"},
+#   "戻り値": {"img": "塗った画像。描き込みが無ければ None"}
+# }
+def bare_image(src, legs, others, sample):
+    w, h = src.size
+    px = np.empty(w * h * 4, np.float32)
+    src.pixels.foreach_get(px)
+    px = px.reshape(h, w, 4)
+    size = np.array((w, h))
+    at = (sample % 1.0 * size).astype(int)
+    skin = np.median(px[at[:, 1], at[:, 0], :3], 0)
+    mask = uv_mask(legs * size, (w, h))
+    if (np.abs(px[mask][:, :3] - skin).max(1) > 0.08).mean() < 0.3:      # 陰影だけの肌はそのまま使う
+        return None
+    mask = grow(mask, ~uv_mask(others * size, (w, h)))
+    px[mask, :3] = skin
+    img = bpy.data.images.new(src.name + "_bare", w, h, alpha=True)
+    img.pixels.foreach_set(px.ravel())
+    img.pack()
+    return img
+
+
+# {
+#   "責務": {"bare_legs": "肌の画像に描かれた脚の靴下と靴を消す"},
+#   "処理": ["肌の材質ごとに塗った画像へ差し替える", "元の画像名を材質に記録する"],
+#   "引数": {},
+#   "戻り値": [],
+#   "補足": ["rest_z を持たない体は対象にしない"]
+# }
+def bare_legs():
+    body = bpy.data.objects.get("Body")
+    if not body or "rest_z" not in body.data.attributes:
+        return
+    base = {m.name: i for i, m in enumerate(body.data.materials) if m and "SKIN" in m.name}
+    done = {}
+    for name, index in base.items():
+        mat = bpy.data.materials[name]
+        line = name.endswith("_line")
+        index = base.get(name[:-len("_line")], index) if line else index       # 輪郭線の材質には面が無い
+        for node in mat.node_tree.nodes:
+            src = node.image if node.type == "TEX_IMAGE" else None
+            if not src or src.name.endswith("_bare"):
+                continue
+            if src.name not in done:
+                legs, others, sample = leg_triangles(body, index)
+                done[src.name] = bare_image(src, legs, others, sample) if len(legs) and len(sample) else None
+            if done[src.name]:
+                src.use_fake_user = True
+                mat["chara_painted"] = src.name
+                node.image = done[src.name]
+
+
+# {
+#   "責務": {"restore_legs": "脚の描き込みがある元の肌画像へ戻す"},
+#   "処理": ["記録した画像へ差し替える"],
+#   "引数": {},
+#   "戻り値": []
+# }
+def restore_legs():
+    for mat in bpy.data.materials:
+        src = bpy.data.images.get(mat.get("chara_painted", ""))
+        if not src:
+            continue
+        for node in mat.node_tree.nodes:
+            if node.type == "TEX_IMAGE" and node.image and node.image.name.endswith("_bare"):
+                node.image = src
+
+
 # ---------------------------------------------------------------- まとめて切り替え
 # {
 #   "責務": {"hide_base_accessories": "素体に付いている小物の表示を切り替える"},
@@ -945,7 +1086,7 @@ def restore_hair(arm):
 
 # {
 #   "責務": {"apply": "一覧で選んだキャラに切り替える"},
-#   "処理": ["前のキャラの飾りを外す", "頭と顔を合わせる", "髪と飾りと衣装を着せる", "色の微調整を戻して記録する"],
+#   "処理": ["前のキャラの飾りを外す", "頭と顔を合わせる", "髪と飾りと衣装を着せる", "脚の肌の描き込みを消す", "色の微調整を戻して記録する"],
 #   "引数": {"arm": "アーマチュア", "name": "キャラの名前"},
 #   "戻り値": []
 # }
@@ -963,6 +1104,8 @@ def apply(arm, name):
         d.set_color(target)
     note = dress_up(arm, name, cfg, mod)
     drop_unused(arm)
+    if not note:                        # 衣装が替わらなかったときは脚もそのままにする
+        bare_legs()
     d.apply_visibility(arm)
     for target in ("hair", "outfit"):
         d.set_color(target)
@@ -971,7 +1114,7 @@ def apply(arm, name):
 
 # {
 #   "責務": {"clear": "キャラを外して素体の見た目に戻す"},
-#   "処理": ["飾りと顔と頭を戻す", "素体の小物・髪型・衣装に戻す"],
+#   "処理": ["飾りと顔と頭を戻す", "素体の小物・髪型・衣装・脚の肌に戻す"],
 #   "引数": {"arm": "アーマチュア"},
 #   "戻り値": []
 # }
@@ -984,5 +1127,6 @@ def clear(arm):
     hide_base_accessories(False)
     restore_hair(arm)
     d.set_outfit(arm, d.DEFAULT_OUTFIT)
+    restore_legs()
     drop_unused(arm)
     arm["du_chara"], arm["du_chara_note"] = "", ""
