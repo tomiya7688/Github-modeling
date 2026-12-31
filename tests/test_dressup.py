@@ -4,6 +4,7 @@
 実行: blender -b output/vr_maid_1/maid.blend -t 2 --python-exit-code 1 --python test_dressup.py -- [--render=出力フォルダ]
 登録・オペレータ・衣装×髪型の全組合せ・体型の最小/最大・身長 130/158/180/210・服の編集を通し、
 表示の重複や残りオブジェクトが無いことと、肌や下着が服を突き抜ける割合を調べる。
+区切って実行: --stage=switch,inner,... (項目名は STAGES)、--outfits=maid,... (skirt, size, toggle, edit の対象)
 """
 # 分けたフォルダのモジュールを読めるようにする
 import os as _os, sys as _sys
@@ -13,6 +14,7 @@ import json
 import math
 import os
 import sys
+import time
 
 import bpy
 import numpy as np
@@ -26,6 +28,10 @@ import dressup_ui as du
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 RENDER = next((a.split("=", 1)[1] for a in ARGS if a.startswith("--render=")), "")
 KEY = "zz_dressup_test"
+ONLY = [x for a in ARGS if a.startswith("--stage=") for x in a.split("=", 1)[1].split(",") if x]
+OUTFITS = [x for a in ARGS if a.startswith("--outfits=") for x in a.split("=", 1)[1].split(",") if x]
+STAGES = ("switch", "inner", "random", "strip", "skirt", "adjust", "lining", "size", "color", "toggle",
+          "head", "edit", "generic")
 FAILS = []
 REPORT = []
 
@@ -244,7 +250,8 @@ def check_head(tag, arm):
     """髪と髪飾り (頭の骨だけに付く物) が、頭の骨との位置関係を保っていること。"""
     head = arm.data.bones["J_Bip_C_Head"]
     now, was = np.array(head.head_local), np.array(head["vrb_head"])
-    scale = arm["vrb_params"]["head"]
+    params = arm["vrb_params"]
+    scale = params["head"] * np.array([1.0, 1.0, params["head_len"]])      # 頭の長さは縦だけに掛かる
     for o in visible_meshes():
         if "headhair" in o.name or o.name.startswith(("Hair", "pin_")):
             want = now + (du.vb()._get(o.data, "vrb_base") - was) * scale
@@ -884,12 +891,66 @@ def _render_sheets():
 
 
 # {
-#   "責務": {"main": "テスト全体を順に実行する"},
-#   "処理": ["登録と準備を確かめる", "項目ごとのテストを呼ぶ", "汎用素体を調べて失敗を表示する"],
+#   "責務": {"_build_all": "全部の衣装と髪型を一度作る"},
+#   "処理": ["衣装と髪型を順に切り替えて、最初の状態に戻す"],
+#   "引数": {"p": "画面のプロパティ", "outfits": "衣装キーの一覧", "hairs": "髪型キーの一覧"},
+#   "戻り値": []
+# }
+def _build_all(p, outfits, hairs):
+    first, hair = p.outfit, p.hair
+    for k in outfits:
+        p.outfit = k
+    for h in hairs:
+        p.hair = h
+    p.outfit, p.hair = first, hair
+
+
+# {
+#   "責務": {"_stage_table": "項目名と呼び出しの対応を作る"},
+#   "処理": ["項目ごとのテストを引数付きの呼び出しにする"],
+#   "引数": {"arm": "対象のアーマチュア", "p": "画面のプロパティ", "outfits": "衣装キーの一覧", "picked": "体型と編集で調べる衣装", "hairs": "髪型キーの一覧", "base": "部品名と元の座標"},
+#   "戻り値": {"table": "{項目名: 関数}"}
+# }
+def _stage_table(arm, p, outfits, picked, hairs, base):
+    import random
+    return {
+        "switch": lambda: _test_switching(arm, p, outfits, hairs),
+        "inner": lambda: _test_inner_swap(arm, p),
+        # 上・下・靴下・靴とインナー枠の混ぜ合わせ。乱数の種を固定して毎回同じ順にする
+        "random": lambda: _test_random(arm, p, random.Random(1), outfits),
+        "strip": lambda: _test_strip(arm, p),
+        "skirt": lambda: _test_skirt(p, picked),
+        "adjust": lambda: _test_adjust(arm, p, outfits),
+        "lining": lambda: _test_lining(p, outfits),
+        "size": lambda: _test_body_size(arm, p, picked, hairs, base),
+        "color": lambda: _test_hair_color(p),
+        "toggle": lambda: _test_toggle(arm, p, picked),
+        "head": lambda: _test_head_from_default(arm, p),
+        "edit": lambda: _test_edit(p, picked),
+    }
+
+
+# {
+#   "責務": {"_test_head_from_default": "標準の衣装にしてから頭の付け替えを確かめる"},
+#   "処理": ["衣装を標準にする", "頭のテストを呼ぶ"],
+#   "引数": {"arm": "対象のアーマチュア", "p": "画面のプロパティ"},
+#   "戻り値": []
+# }
+def _test_head_from_default(arm, p):
+    p.outfit = du.DEFAULT_OUTFIT
+    _test_head(arm, p)
+
+
+# {
+#   "責務": {"main": "テスト全体、または指定した項目を順に実行する"},
+#   "処理": ["登録と準備を確かめる", "途中の項目から始める時は衣装と髪を先に作る", "項目ごとのテストを呼んで時間を出す", "汎用素体を調べて失敗を表示する"],
 #   "引数": {},
 #   "戻り値": []
 # }
 def main():
+    unknown = [x for x in ONLY if x not in STAGES]
+    check(not unknown, f"知らない項目 {unknown}")
+    stages = [x for x in STAGES if not ONLY or x in ONLY]
     du.register()
     du.register()                                   # 2 回実行しても登録し直せる
     check(bpy.ops.dressup.setup() == {"FINISHED"}, "setup")
@@ -900,40 +961,32 @@ def main():
     outfits = [k for k in du.catalog("outfit_") if k != KEY]
     hairs = list(du.catalog("hair_"))
     base = {o.name: coords(o) for o in visible_meshes()}          # 元に戻せたかを比べる基準
-
-    _test_switching(arm, p, outfits, hairs)
-    # 上・下・靴下・靴の混ぜ合わせと、インナー枠の差し替えをでたらめな順で
-    import random
-    # 乱数の種を固定して毎回同じ順にする
-    rnd = random.Random(1)
-    _test_inner_swap(arm, p)
-    _test_random(arm, p, rnd, outfits)
-    _test_strip(arm, p)
-    _test_skirt(p, outfits)
-    _test_adjust(arm, p, outfits)
-    _test_lining(p, outfits)
-    _test_body_size(arm, p, outfits, hairs, base)
-    _test_hair_color(p)
-    _test_toggle(arm, p, outfits)
-    p.outfit = du.DEFAULT_OUTFIT
-    _test_head(arm, p)
-    _test_edit(p, outfits)
+    picked = [k for k in outfits if not OUTFITS or k in OUTFITS]
+    print("OUTFITS", ",".join(outfits), flush=True)
+    if "switch" not in stages and "random" in stages:
+        _build_all(p, outfits, hairs)
+    table = _stage_table(arm, p, outfits, picked, hairs, base)
+    for name in stages:
+        if name in table:
+            began, before = time.time(), len(FAILS)
+            table[name]()
+            print(f"STAGE {name} {time.time() - began:.0f}s NG {len(FAILS) - before}", flush=True)
     if RENDER:
         _render_sheets()
-
-    generic()
+    if "generic" in stages:
+        generic()
     _print_fails()
 
 
 # {
 #   "責務": {"_print_fails": "失敗の件数と内容を表示する"},
-#   "処理": ["先頭40件を出す"],
+#   "処理": ["全件を出す"],
 #   "引数": {},
 #   "戻り値": []
 # }
 def _print_fails():
     print("FAILS", len(FAILS))
-    for f in FAILS[:40]:
+    for f in FAILS:
         print("  ", f)
 
 
@@ -941,8 +994,9 @@ BLEND = bpy.data.filepath
 try:
     main()
 finally:
+    # 並行して走る他の区切りの分を消さないよう、服を作る項目を実行した時だけ消す
     path = os.path.join(HERE, "outfits", "templates", KEY + ".py")
-    if os.path.isfile(path):
+    if (not ONLY or "edit" in ONLY) and os.path.isfile(path):
         os.remove(path)
 if FAILS:
     sys.exit(1)

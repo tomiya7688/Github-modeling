@@ -301,7 +301,7 @@ def register():
 
 # {
 #   "責務": {"unregister": "キャラ欄の登録を解除する"},
-#   "処理": ["追加したプロパティを消す", "記録したクラスを解除する"],
+#   "処理": ["追加したプロパティを消す", "記録したクラスを解除する。記録が無ければこのモジュールのクラスを解除する"],
 #   "引数": {},
 #   "戻り値": []
 # }
@@ -309,6 +309,8 @@ def unregister():
     for owner, name in ((bpy.types.Scene, "dressup_chara"), (bpy.types.Material, "chara_color")):
         if hasattr(owner, name):
             delattr(owner, name)
-    for c in reversed(bpy.app.driver_namespace.pop("dressup_chara_classes", [])):
+    # ファイルを開き直すと記録が消えるので、その場合はこのモジュールのクラスを対象にする
+    classes = bpy.app.driver_namespace.pop("dressup_chara_classes", []) or [DU_OT_chara, DU_PT_chara]
+    for c in reversed(classes):
         if c.is_registered:
             bpy.utils.unregister_class(c)
