@@ -273,7 +273,7 @@ def setup(context=None):
     arm = find_arm(context)
     if arm and arm.get("du_ready"):
         return arm
-    if not (arm and "J_Bip_C_Head" in arm.data.bones and bpy.data.objects.get("Body") and outfit_root(DEFAULT_OUTFIT)):
+    if not (arm and "J_Bip_C_Head" in arm.data.bones and bpy.data.objects.get("Body")):
         _setup_generic(scene)
         return None
     _classify_accessories(scene)

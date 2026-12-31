@@ -62,6 +62,17 @@ def catalog():
 
 
 # {
+#   "責務": {"face_object": "顔のメッシュを返す"},
+#   "処理": ["Face を探す", "無ければ Face.001 のような連番の付いた名前を探す"],
+#   "引数": {},
+#   "戻り値": {"face": "顔のオブジェクト。無ければ None"}
+# }
+def face_object():
+    return bpy.data.objects.get("Face") or next(
+        (o for o in bpy.data.objects if o.type == "MESH" and o.name.startswith("Face.")), None)
+
+
+# {
 #   "責務": {"load_config": "キャラの設定を読む"},
 #   "処理": ["chara_<名前>.json を読む"],
 #   "引数": {"name": "キャラの名前"},
@@ -224,7 +235,7 @@ def builder_factors(h):
 def preset_hair(arm, name, cfg, mod, head):
     d = du()
     V, H = d.maker(), d.kit_module("chara_preset_hair", True)
-    face, body = bpy.data.objects["Face"], bpy.data.objects["Body"]
+    face, body = face_object(), bpy.data.objects["Body"]
     objs = H.make_hair(V, head, face, body, mod.style(), cfg)
     if "hair_other" in cfg:
         H.split_color(V, objs, head, cfg["hair_other"])
@@ -241,7 +252,7 @@ def preset_hair(arm, name, cfg, mod, head):
 def common_hair(arm, name, cfg, mod, head):
     d = du()
     V, K, MH = d.maker(), d.kit_module("chara_hairkit", True), d.hair_module()
-    face, body = bpy.data.objects["Face"], bpy.data.objects["Body"]
+    face, body = face_object(), bpy.data.objects["Body"]
     hair = K.build_hair(V, arm, face, body, head, mod.style(), cfg)
     K.outline(V, hair)
     for o in hair.objs:
@@ -425,7 +436,7 @@ def remove_accessories():
 def make_preset_accessories(arm, cfg, mod, hair):
     d = du()
     V, D = d.maker(), d.kit_module("chara_preset_deco", True)
-    head, face = head_position(arm), bpy.data.objects["Face"]
+    head, face = head_position(arm), face_object()
     tool = D.Deco(V, arm, hair + [face], head, cfg)
     if "ears" in cfg:
         D.ears(tool, cfg["ears"])
@@ -1097,7 +1108,7 @@ def apply(arm, name):
     reset_adjust(arm)
     hide_base_accessories(True)
     apply_head(arm, cfg)
-    apply_face(bpy.data.objects["Face"], cfg)
+    apply_face(face_object(), cfg)
     if not (hasattr(mod, "style") and "hair" in cfg):
         restore_hair(arm)
     for target in ("hair", "outfit"):
@@ -1123,7 +1134,7 @@ def clear(arm):
     remove_accessories()
     reset_adjust(arm)
     apply_head(arm, {})
-    reset_face(bpy.data.objects["Face"])
+    reset_face(face_object())
     hide_base_accessories(False)
     restore_hair(arm)
     d.set_outfit(arm, d.DEFAULT_OUTFIT)

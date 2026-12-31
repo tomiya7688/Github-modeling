@@ -2,6 +2,10 @@
 
 Blender 用のモデリング素材です。動作確認は Blender 5.3.1 (Linux) だけで、Windows 版と GUI の画面操作は未確認です。
 
+## 着せ替えアプリの起動
+Windows は `start.bat`、Linux / macOS は `./start.sh` を実行します。モデルを指定する場合は `start.bat models\maid_face1.blend` のようにします。
+Blender の場所が違う場合は、環境変数 `BLENDER` に blender.exe の場所を設定します。起動後、3D ビュー右側の「着せ替え」パネルで操作します。
+
 ## フォルダ
 | 場所 | 内容 |
 |---|---|
