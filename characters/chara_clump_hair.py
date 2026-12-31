@@ -1,26 +1,175 @@
-# 幅の広い大きな束でまとまった面に見せる髪の部品 (school_long・longdress で使う)。
-# chara_flow_hair の曲線と波を使い、房の幅を保ったまま先だけ細くする。
+# 幅の広い大きな束でまとまった面に見せる髪の部品 (school_long・longdress・和風メイドで使う)。
+# 房の断面は稜線と溝のある平たい三角形にして面の角で光を折り、溝と片面は暗い色で塗り分け、毛先は分ける。
+# chara_flow_hair の曲線と波を使う。
 """座標は hair_style と同じ (x, 前, 上)。+x は正面画像の左側。style["extra"] から呼ぶ。"""
-# 分けたフォルダのモジュールを読めるようにする
-import os as _os, sys as _sys
-_REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+import functools
+import random
+
 from mathutils import Vector
 
 import chara_flow_hair as F
 import hair_style as HS
 
+# 断面の輪 (横位置 -1〜1, 厚み方向の高さ)。前半が表で、片寄った稜線と溝を持つ。後半は裏
+SECTION = [(1.0, 0.0), (0.62, 0.50), (0.18, 1.25), (-0.20, 0.78), (-0.31, 0.12), (-0.42, 0.66),
+           (-0.72, 0.58), (-1.0, 0.0), (-0.40, -0.30), (0.40, -0.30)]
+RING = len(SECTION)
+# 断面の辺ごとの塗り (辺の番号: 色の倍率)。3・4 は溝、0 は片端の影の面。載っていない辺は髪の色のまま
+TONES = {3: "line", 4: "line", 0: "shade"}
+TINTS = {"shade": (0.88, 0.85, 0.90), "line": (0.70, 0.65, 0.72)}
+# これより細い房は溝と塗り分けを付けない
+GROOVE_MIN = 0.018
+
+
+# {
+#   "責務": {"tone_material": "元の髪の画像を暗くした材質を作る"},
+#   "処理": ["同じ画像に色を掛けたトゥーン材質を作る"],
+#   "引数": {"V": "vr_maid モジュール", "base": "元の髪の材質", "tone": "TINTS のキー"},
+#   "戻り値": {"material": "材質"}
+# }
+def tone_material(V, base, tone):
+    return V.toon("%s_%s" % (base.name, tone), V.tex_of(base), tint=TINTS[tone], shadow=(0.82, 0.74, 0.84),
+                  rim=0.18, lit_range=(-0.1, 0.35))
+
+
+# {
+#   "責務": {"painted_mesh": "房をメッシュにして、刃の面の折り目と塗り分けを付ける"},
+#   "処理": ["元の手順でメッシュにする", "暗い材質を足す", "刃の面を平らな陰影にして辺ごとの材質を割り当てる"],
+#   "引数": {"locks": "hair_style.Locks", "name": "名前", "material": "髪の材質"},
+#   "戻り値": {"o": "オブジェクト"}
+# }
+def painted_mesh(locks, name, material):
+    o = HS.Locks.mesh(locks, name, material)
+    order = list(TINTS)
+    for tone in order:
+        o.data.materials.append(tone_material(locks.V, material, tone))
+    for index, tone in locks.tones.items():
+        face = o.data.polygons[index]
+        face.use_smooth = False
+        if tone:
+            face.material_index = 1 + order.index(tone)
+    return o
+
+
+# {
+#   "責務": {"blade_ring": "平たい三角形の断面の輪を1つ置く"},
+#   "処理": ["断面の形を幅と厚みに合わせて並べ、両端を少し頭側へ回す"],
+#   "引数": {"locks": "hair_style.Locks", "center": "中心", "S": "幅方向", "N": "表の向き", "size": "(半分の幅, 厚み, 回り込み, 左右反転の符号, 溝の深さの割合)", "var": "筋のパターン番号"},
+#   "戻り値": []
+# }
+def blade_ring(locks, center, S, N, size, var):
+    w, th, cup, flip, groove = size
+    for u, h in SECTION:
+        # 根元と毛先は溝を浅くして、平らな1枚にまとめる
+        if 0.0 < h < 0.3:
+            h = 0.85 - (0.85 - h) * groove
+        x = u * flip
+        locks._vert(center + S * (x * w) + N * (h * th - cup * w * u * u), var, x)
+
+
+# {
+#   "責務": {"blade_frames": "房の芯の各点の幅方向と表の向きを返す"},
+#   "処理": ["進行方向と表の向きから幅方向を作る", "ねじれないよう前の点と向きをそろえる"],
+#   "引数": {"path": "芯の点", "out": "表の向きを返す関数"},
+#   "戻り値": {"frames": "(位置の割合, 点, 幅方向, 表の向き) の列 (両端を除く)"}
+# }
+def blade_frames(path, out):
+    lens = [0.0]
+    for a, b in zip(path, path[1:]):
+        lens.append(lens[-1] + (b - a).length)
+    frames, prev = [], None
+    for i in range(1, len(path) - 1):
+        t = lens[i] / lens[-1]
+        T = (path[i + 1] - path[i - 1]).normalized()
+        N = out(path[i], t)
+        N = (N - T * N.dot(T)).normalized()
+        S = T.cross(N).normalized()
+        if prev is not None and S.dot(prev) < 0:
+            S, N = -S, -N
+        prev = S
+        frames.append((t, path[i], S, N))
+    return frames
+
+
+# {
+#   "責務": {"blade_faces": "刃の面を張って塗り分けを記録する"},
+#   "処理": ["根元と毛先の点を足して面を張る", "溝のある区間だけ辺ごとの塗りを記録する"],
+#   "引数": {"locks": "hair_style.Locks", "path": "芯の点", "base": "最初の頂点番号", "grooves": "輪ごとの溝の深さの割合", "var": "筋のパターン番号"},
+#   "戻り値": []
+# }
+def blade_faces(locks, path, base, grooves, var):
+    r0 = len(locks.verts)
+    locks._vert(path[0], var, 0)
+    locks._vert(path[-1], var, 0)
+    m, first = len(grooves), len(locks.faces)
+    for i in range(m - 1):
+        for j in range(RING):
+            a, b = base + i * RING + j, base + i * RING + (j + 1) % RING
+            locks.faces.append((a, b, b + RING, a + RING))
+            locks.tones[first + i * RING + j] = TONES.get(j) if grooves[i] > 0.45 else None
+    for j in range(RING):
+        locks.faces.append((r0, base + (j + 1) % RING, base + j))
+        last = base + (m - 1) * RING
+        locks.faces.append((r0 + 1, last + j, last + (j + 1) % RING))
+
+
+# {
+#   "責務": {"blade": "稜線と溝のある平たい房を1本足す"},
+#   "処理": ["塗り分けの記録と仕上げを入れ物に用意する", "芯の位置ごとに断面の輪を置く", "面を張って名前を記録する"],
+#   "引数": {"locks": "hair_style.Locks", "name": "房の名前", "ctrl": "通る点", "width": "最大の幅", "thick": "稜線の高さ", "out": "表の向きを返す関数", "profile": "幅の割合を返す関数", "samples": "区間ごとの分割数", "cup": "両端の回り込み量"},
+#   "戻り値": []
+# }
+def blade(locks, name, ctrl, width, thick, out, profile, samples=6, cup=0.08):
+    if not hasattr(locks, "tones"):
+        locks.tones = {}
+        locks.mesh = functools.partial(painted_mesh, locks)
+    path = locks.V.bez(ctrl, samples)
+    base, var = len(locks.verts), locks.rnd.randrange(4)
+    flip = 1 if sum(map(ord, name)) % 3 else -1
+    grooves = []
+    for t, p, S, N in blade_frames(path, out):
+        k = max(profile(t), 0.02)
+        g = HS.smooth((t - 0.10) / 0.18) * HS.smooth((0.93 - t) / 0.15) if width >= GROOVE_MIN else 0.0
+        blade_ring(locks, p, S, N, (width * k / 2, thick * min(1.0, k * 1.6), cup, flip, g), var)
+        grooves.append(g)
+    blade_faces(locks, path, base, grooves, var)
+    locks.groups.append((name, base, len(locks.verts)))
+
+
+# {
+#   "責務": {"split_tips": "房の先から分かれる細い毛先を足す"},
+#   "処理": ["房の途中の端から出て外へ離れる点を作る", "細い刃として足す"],
+#   "引数": {"locks": "hair_style.Locks", "name": "元の房の名前", "path": "元の房の芯の点", "width": "元の房の幅", "out": "表の向きを返す関数", "count": "毛先の数"},
+#   "戻り値": []
+# }
+def split_tips(locks, name, path, width, out, count=2):
+    rnd = random.Random(name)
+    frames = blade_frames(path, out)
+    for k in range(count):
+        side = 1 if k % 2 == 0 else -1
+        start = rnd.uniform(0.52, 0.66)
+        far, reach = rnd.uniform(0.25, 0.60) * width, rnd.uniform(0.82, 1.0)
+        pts = []
+        for t, p, S, N in frames:
+            if start <= t <= reach:
+                f = (t - start) / (reach - start)
+                pts.append(p + S * (side * (width * 0.22 + far * f * f)) - N * (0.002 * (1 - f)))
+        if len(pts) > 6:
+            pts = pts[::4] + [pts[-1]]
+            fine = width * rnd.uniform(0.26, 0.40)
+            blade(locks, "%s_s%d" % (name, k), pts, fine, fine * 0.16, out, HS.prof(0.35, 0.3, 1.7), 4)
+
 
 # {
 #   "責務": {"clump": "幅を保って先だけ細くなる大きな束を1枚足す"},
-#   "処理": ["通る点を等間隔に取り直して波と巻きを付ける", "幅に合った厚みで房を追加する"],
+#   "処理": ["通る点を等間隔に取り直して波と巻きを付ける", "幅に合った厚みの刃の房を追加する", "毛先を分ける"],
 #   "引数": {"B": "髪の組み立て役", "locks": "B.A か B.B", "name": "名前", "ctrl": "通る点", "w": "幅", "out": "表の向きを返す関数", "wave": "(大きさ, 回数, 位相)", "coil": "(半径, 回数, 始まり, 向き) か None", "tip": "先細りの指数 (大きいほど先だけ細い)"},
 #   "戻り値": {"points": "房の芯の点"}
 # }
 def clump(B, locks, name, ctrl, w, out, wave=(0.0, 1.0, 0.0), coil=None, tip=3.2):
     pts = F.shape(B, F.resample(B, ctrl, 36), wave, coil)
-    thick = max(0.004, min(0.011, w * 0.14))
-    locks.add(name, pts, w, thick, out, HS.prof(0.42, 0.34, tip), 3, cup=0.20)
+    blade(locks, name, pts, w, max(0.004, min(0.011, w * 0.15)), out, HS.prof(0.42, 0.34, tip), 3)
+    split_tips(locks, name, locks.V.bez(pts, 3), w, out)
     return pts
 
 
