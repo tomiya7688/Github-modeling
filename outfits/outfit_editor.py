@@ -120,6 +120,7 @@ import layers
 import lining
 import outfits as O
 import outfit_decor as D
+from outfit_variants import to_variant
 import outfit_place as P
 import outfit_shape as S
 from outfit_neck_limit import neck_bottom
@@ -197,8 +198,10 @@ def refresh_parts():
         # 1 ファイルに複数の別設定を並べて書ける
         try:
             with open(path, encoding="utf-8") as fh:
-                for data in json.load(fh):
-                    _add_variant(data)
+                # 項目の名前が品の表示名。"_" で始まる項目は説明
+                for name, item in json.load(fh).items():
+                    if not name.startswith("_"):
+                        _add_variant(to_variant(name, item))
         except Exception:
             print("OUTFIT PART ERROR", path)
             traceback.print_exc()

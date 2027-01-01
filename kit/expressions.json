@@ -1,59 +1,416 @@
 {
-  "targets": ["ALL_Angry", "ALL_Fun", "ALL_Joy", "ALL_Sorrow", "ALL_Surprised",
-    "BRW_Angry", "BRW_Fun", "BRW_Joy", "BRW_Sorrow", "BRW_Surprised",
-    "EYE_Natural", "EYE_Angry", "EYE_Close", "EYE_Close_R", "EYE_Close_L", "EYE_Joy", "EYE_Joy_R", "EYE_Joy_L", "EYE_Sorrow", "EYE_Surprised", "EYE_Extra",
-    "MTH_Up", "MTH_Down", "MTH_Angry", "MTH_Neutral", "MTH_Fun", "MTH_Joy", "MTH_Sorrow", "MTH_Surprised", "MTH_A", "MTH_I", "MTH_U", "MTH_E", "MTH_O",
-    "HA_Fung1", "HA_Fung1_Low", "HA_Fung1_Up", "HA_Fung2", "HA_Fung2_Low", "HA_Fung2_Up", "EyeExtra_On"],
+  "targets": [
+    "ALL_Angry",
+    "ALL_Fun",
+    "ALL_Joy",
+    "ALL_Sorrow",
+    "ALL_Surprised",
+    "BRW_Angry",
+    "BRW_Fun",
+    "BRW_Joy",
+    "BRW_Sorrow",
+    "BRW_Surprised",
+    "EYE_Natural",
+    "EYE_Angry",
+    "EYE_Close",
+    "EYE_Close_R",
+    "EYE_Close_L",
+    "EYE_Joy",
+    "EYE_Joy_R",
+    "EYE_Joy_L",
+    "EYE_Sorrow",
+    "EYE_Surprised",
+    "EYE_Extra",
+    "MTH_Up",
+    "MTH_Down",
+    "MTH_Angry",
+    "MTH_Neutral",
+    "MTH_Fun",
+    "MTH_Joy",
+    "MTH_Sorrow",
+    "MTH_Surprised",
+    "MTH_A",
+    "MTH_I",
+    "MTH_U",
+    "MTH_E",
+    "MTH_O",
+    "HA_Fung1",
+    "HA_Fung1_Low",
+    "HA_Fung1_Up",
+    "HA_Fung2",
+    "HA_Fung2_Low",
+    "HA_Fung2_Up",
+    "EyeExtra_On"
+  ],
+
   "expressions": {
-    "normal":      {"name": "通常", "keys": null},
-    "serious":     {"name": "真顔", "keys": {"MTH_Neutral": 0.5, "MTH_Sorrow": 0.22, "MTH_I": 0.12}},
-    "smile":       {"name": "微笑み", "keys": {"EYE_Joy": 0.32, "BRW_Joy": 0.5, "MTH_Fun": 0.85}},
-    "grin":        {"name": "笑顔", "keys": {"EYE_Joy": 1.0, "BRW_Joy": 0.6, "MTH_Fun": 1.0}},
-    "joy":         {"name": "喜び", "keys": {"BRW_Fun": 0.8, "MTH_Joy": 0.45}, "extras": ["blush_l", "blush_r", "star_l", "star_r"]},
-    "laugh":       {"name": "大笑い", "keys": {"EYE_Joy": 1.0, "BRW_Joy": 1.0, "MTH_Joy": 0.75}, "extras": ["happytear_l", "happytear_r"]},
-    "hope":        {"name": "希望", "keys": {"BRW_Surprised": 0.9, "MTH_Fun": 0.5, "MTH_A": 0.28}, "extras": ["glint_l", "glint_r", "ray"]},
-    "expect":      {"name": "期待", "keys": {"BRW_Fun": 0.5, "BRW_Surprised": 0.3, "MTH_U": 0.3, "MTH_Fun": 0.5}, "extras": ["spark_l", "spark_r", "blush_l", "blush_r"]},
-    "gentle":      {"name": "おっとり", "keys": {"EYE_Sorrow": 0.55, "EYE_Close": 0.22, "BRW_Sorrow": 0.35, "MTH_Fun": 0.45}, "extras": ["flower"]},
-    "shy":         {"name": "恥ずかしい", "keys": {"BRW_Sorrow": 0.8, "EYE_Sorrow": 0.3, "MTH_U": 0.3}, "extras": ["shyblush_l", "shyblush_r", "sweat_small"]},
-    "troubled":    {"name": "困る", "keys": {"BRW_Sorrow": 1.0, "MTH_I": 0.2, "MTH_Sorrow": 0.25}, "extras": ["sweat"]},
-    "sad":         {"name": "悲しみ", "keys": {"BRW_Sorrow": 0.9, "EYE_Sorrow": 0.8, "EYE_Close": 0.3, "MTH_Sorrow": 0.6}},
-    "cry":         {"name": "泣く", "keys": {"BRW_Sorrow": 1.0, "EYE_Close": 1.0, "MTH_A": 0.35, "MTH_Sorrow": 0.4}, "extras": ["tear_l", "tear_r"]},
-    "despair":     {"name": "絶望", "keys": {"BRW_Sorrow": 1.0, "EYE_Surprised": 0.3, "MTH_O": 0.2, "MTH_Sorrow": 0.3}, "highlight": false, "extras": ["shade_l", "shade_r", "gloom"]},
-    "angry":       {"name": "怒る", "keys": {"BRW_Angry": 1.0, "EYE_Angry": 0.55, "MTH_Angry": 0.45, "MTH_Sorrow": 0.2}, "extras": ["anger"]},
-    "surprise":    {"name": "驚き", "keys": {"BRW_Surprised": 1.0, "EYE_Surprised": 0.45, "MTH_O": 0.45}},
-    "wink_l":      {"name": "ウインク左", "keys": {"EYE_Joy_L": 1.0, "BRW_Joy": 0.4, "MTH_Fun": 0.7}},
-    "wink_r":      {"name": "ウインク右", "keys": {"EYE_Joy_R": 1.0, "BRW_Joy": 0.4, "MTH_Fun": 0.7}},
-    "sleepy":      {"name": "眠い", "keys": {"BRW_Sorrow": 0.25, "EYE_Close": 0.65, "MTH_O": 0.18}, "extras": ["zzz"]},
-    "jito":        {"name": "ジト目", "keys": {"EYE_Close": 0.45, "BRW_Angry": 0.2, "MTH_Neutral": 0.3, "MTH_I": 0.1}},
-    "a":           {"name": "あ", "keys": {"MTH_A": 0.7}},
-    "i":           {"name": "い", "keys": {"MTH_I": 0.7}},
-    "u":           {"name": "う", "keys": {"MTH_U": 0.6}},
-    "e":           {"name": "え", "keys": {"MTH_E": 0.7}},
-    "o":           {"name": "お", "keys": {"MTH_O": 0.7}}
+    "normal": {
+      "name": "通常",
+      "keys": null
+    },
+    "serious": {
+      "name": "真顔",
+      "keys": {
+        "MTH_Neutral": 0.5,
+        "MTH_Sorrow": 0.22,
+        "MTH_I": 0.12
+      }
+    },
+    "smile": {
+      "name": "微笑み",
+      "keys": {
+        "EYE_Joy": 0.32,
+        "BRW_Joy": 0.5,
+        "MTH_Fun": 0.85
+      }
+    },
+    "grin": {
+      "name": "笑顔",
+      "keys": {
+        "EYE_Joy": 1.0,
+        "BRW_Joy": 0.6,
+        "MTH_Fun": 1.0
+      }
+    },
+    "joy": {
+      "name": "喜び",
+      "keys": {
+        "BRW_Fun": 0.8,
+        "MTH_Joy": 0.45
+      },
+      "extras": ["blush_l", "blush_r", "star_l", "star_r"]
+    },
+    "laugh": {
+      "name": "大笑い",
+      "keys": {
+        "EYE_Joy": 1.0,
+        "BRW_Joy": 1.0,
+        "MTH_Joy": 0.75
+      },
+      "extras": ["happytear_l", "happytear_r"]
+    },
+    "hope": {
+      "name": "希望",
+      "keys": {
+        "BRW_Surprised": 0.9,
+        "MTH_Fun": 0.5,
+        "MTH_A": 0.28
+      },
+      "extras": ["glint_l", "glint_r", "ray"]
+    },
+    "expect": {
+      "name": "期待",
+      "keys": {
+        "BRW_Fun": 0.5,
+        "BRW_Surprised": 0.3,
+        "MTH_U": 0.3,
+        "MTH_Fun": 0.5
+      },
+      "extras": ["spark_l", "spark_r", "blush_l", "blush_r"]
+    },
+    "gentle": {
+      "name": "おっとり",
+      "keys": {
+        "EYE_Sorrow": 0.55,
+        "EYE_Close": 0.22,
+        "BRW_Sorrow": 0.35,
+        "MTH_Fun": 0.45
+      },
+      "extras": ["flower"]
+    },
+    "shy": {
+      "name": "恥ずかしい",
+      "keys": {
+        "BRW_Sorrow": 0.8,
+        "EYE_Sorrow": 0.3,
+        "MTH_U": 0.3
+      },
+      "extras": ["shyblush_l", "shyblush_r", "sweat_small"]
+    },
+    "troubled": {
+      "name": "困る",
+      "keys": {
+        "BRW_Sorrow": 1.0,
+        "MTH_I": 0.2,
+        "MTH_Sorrow": 0.25
+      },
+      "extras": ["sweat"]
+    },
+    "sad": {
+      "name": "悲しみ",
+      "keys": {
+        "BRW_Sorrow": 0.9,
+        "EYE_Sorrow": 0.8,
+        "EYE_Close": 0.3,
+        "MTH_Sorrow": 0.6
+      }
+    },
+    "cry": {
+      "name": "泣く",
+      "keys": {
+        "BRW_Sorrow": 1.0,
+        "EYE_Close": 1.0,
+        "MTH_A": 0.35,
+        "MTH_Sorrow": 0.4
+      },
+      "extras": ["tear_l", "tear_r"]
+    },
+    "despair": {
+      "name": "絶望",
+      "keys": {
+        "BRW_Sorrow": 1.0,
+        "EYE_Surprised": 0.3,
+        "MTH_O": 0.2,
+        "MTH_Sorrow": 0.3
+      },
+      "highlight": false,
+      "extras": ["shade_l", "shade_r", "gloom"]
+    },
+    "angry": {
+      "name": "怒る",
+      "keys": {
+        "BRW_Angry": 1.0,
+        "EYE_Angry": 0.55,
+        "MTH_Angry": 0.45,
+        "MTH_Sorrow": 0.2
+      },
+      "extras": ["anger"]
+    },
+    "surprise": {
+      "name": "驚き",
+      "keys": {
+        "BRW_Surprised": 1.0,
+        "EYE_Surprised": 0.45,
+        "MTH_O": 0.45
+      }
+    },
+    "wink_l": {
+      "name": "ウインク左",
+      "keys": {
+        "EYE_Joy_L": 1.0,
+        "BRW_Joy": 0.4,
+        "MTH_Fun": 0.7
+      }
+    },
+    "wink_r": {
+      "name": "ウインク右",
+      "keys": {
+        "EYE_Joy_R": 1.0,
+        "BRW_Joy": 0.4,
+        "MTH_Fun": 0.7
+      }
+    },
+    "sleepy": {
+      "name": "眠い",
+      "keys": {
+        "BRW_Sorrow": 0.25,
+        "EYE_Close": 0.65,
+        "MTH_O": 0.18
+      },
+      "extras": ["zzz"]
+    },
+    "jito": {
+      "name": "ジト目",
+      "keys": {
+        "EYE_Close": 0.45,
+        "BRW_Angry": 0.2,
+        "MTH_Neutral": 0.3,
+        "MTH_I": 0.1
+      }
+    },
+    "a": {
+      "name": "あ",
+      "keys": {
+        "MTH_A": 0.7
+      }
+    },
+    "i": {
+      "name": "い",
+      "keys": {
+        "MTH_I": 0.7
+      }
+    },
+    "u": {
+      "name": "う",
+      "keys": {
+        "MTH_U": 0.6
+      }
+    },
+    "e": {
+      "name": "え",
+      "keys": {
+        "MTH_E": 0.7
+      }
+    },
+    "o": {
+      "name": "お",
+      "keys": {
+        "MTH_O": 0.7
+      }
+    }
   },
+
   "extras": {
-    "blush_l":     {"image": "blush", "anchor": "eye_l", "offset": [0.008, -0.030], "size": [0.030, 0.018], "on": "skin"},
-    "blush_r":     {"image": "blush", "anchor": "eye_r", "offset": [-0.008, -0.030], "size": [0.030, 0.018], "on": "skin"},
-    "shyblush_l":  {"image": "shyblush", "anchor": "eye_l", "offset": [0.002, -0.028], "size": [0.046, 0.024], "on": "skin"},
-    "shyblush_r":  {"image": "shyblush", "anchor": "eye_r", "offset": [-0.002, -0.028], "size": [0.046, 0.024], "on": "skin"},
-    "tear_l":      {"image": "tear", "anchor": "eye_l", "offset": [0.006, -0.030], "size": [0.014, 0.042], "on": "skin"},
-    "tear_r":      {"image": "tear", "anchor": "eye_r", "offset": [-0.006, -0.030], "size": [0.014, 0.042], "on": "skin"},
-    "happytear_l": {"image": "sweat", "anchor": "eye_l", "offset": [0.022, -0.010], "size": [0.009, 0.013], "on": "skin"},
-    "happytear_r": {"image": "sweat", "anchor": "eye_r", "offset": [-0.022, -0.010], "size": [0.009, 0.013], "on": "skin"},
-    "star_l":      {"image": "star", "anchor": "eye_l", "offset": [0.052, 0.035], "size": [0.026, 0.026], "on": "front"},
-    "star_r":      {"image": "star", "anchor": "eye_r", "offset": [-0.052, -0.012], "size": [0.018, 0.018], "on": "front"},
-    "glint_l":     {"image": "glint", "anchor": "eye_l", "offset": [0.003, 0.002], "size": [0.019, 0.022], "on": "eye"},
-    "glint_r":     {"image": "glint", "anchor": "eye_r", "offset": [0.003, 0.002], "size": [0.019, 0.022], "on": "eye"},
-    "spark_l":     {"image": "eyestar", "anchor": "eye_l", "offset": [0.0, -0.001], "size": [0.023, 0.025], "on": "eye"},
-    "spark_r":     {"image": "eyestar", "anchor": "eye_r", "offset": [0.0, -0.001], "size": [0.023, 0.025], "on": "eye"},
-    "shade_l":     {"image": "shade", "anchor": "eye_l", "offset": [0.0, 0.001], "size": [0.026, 0.030], "on": "eye"},
-    "shade_r":     {"image": "shade", "anchor": "eye_r", "offset": [0.0, 0.001], "size": [0.026, 0.030], "on": "eye"},
-    "gloom":       {"image": "gloom", "anchor": "eye_l", "offset": [-0.002, 0.040], "size": [0.050, 0.046], "on": "front"},
-    "ray":         {"image": "ray", "anchor": "eye_r", "offset": [-0.046, 0.040], "size": [0.040, 0.040], "on": "front"},
-    "flower":      {"image": "flower", "anchor": "eye_l", "offset": [0.056, 0.036], "size": [0.026, 0.026], "on": "front"},
-    "anger":       {"image": "anger", "anchor": "eye_l", "offset": [0.030, 0.048], "size": [0.028, 0.028], "on": "front"},
-    "sweat":       {"image": "sweat", "anchor": "eye_r", "offset": [-0.040, 0.026], "size": [0.020, 0.030], "on": "front"},
-    "sweat_small": {"image": "sweat", "anchor": "eye_r", "offset": [-0.042, 0.018], "size": [0.012, 0.018], "on": "front"},
-    "zzz":         {"image": "zzz", "anchor": "eye_l", "offset": [0.050, 0.038], "size": [0.038, 0.038], "on": "front"}
+    "blush_l": {
+      "image": "blush",
+      "anchor": "eye_l",
+      "offset": [0.008, -0.03],
+      "size": [0.03, 0.018],
+      "on": "skin"
+    },
+    "blush_r": {
+      "image": "blush",
+      "anchor": "eye_r",
+      "offset": [-0.008, -0.03],
+      "size": [0.03, 0.018],
+      "on": "skin"
+    },
+    "shyblush_l": {
+      "image": "shyblush",
+      "anchor": "eye_l",
+      "offset": [0.002, -0.028],
+      "size": [0.046, 0.024],
+      "on": "skin"
+    },
+    "shyblush_r": {
+      "image": "shyblush",
+      "anchor": "eye_r",
+      "offset": [-0.002, -0.028],
+      "size": [0.046, 0.024],
+      "on": "skin"
+    },
+    "tear_l": {
+      "image": "tear",
+      "anchor": "eye_l",
+      "offset": [0.006, -0.03],
+      "size": [0.014, 0.042],
+      "on": "skin"
+    },
+    "tear_r": {
+      "image": "tear",
+      "anchor": "eye_r",
+      "offset": [-0.006, -0.03],
+      "size": [0.014, 0.042],
+      "on": "skin"
+    },
+    "happytear_l": {
+      "image": "sweat",
+      "anchor": "eye_l",
+      "offset": [0.022, -0.01],
+      "size": [0.009, 0.013],
+      "on": "skin"
+    },
+    "happytear_r": {
+      "image": "sweat",
+      "anchor": "eye_r",
+      "offset": [-0.022, -0.01],
+      "size": [0.009, 0.013],
+      "on": "skin"
+    },
+    "star_l": {
+      "image": "star",
+      "anchor": "eye_l",
+      "offset": [0.052, 0.035],
+      "size": [0.026, 0.026],
+      "on": "front"
+    },
+    "star_r": {
+      "image": "star",
+      "anchor": "eye_r",
+      "offset": [-0.052, -0.012],
+      "size": [0.018, 0.018],
+      "on": "front"
+    },
+    "glint_l": {
+      "image": "glint",
+      "anchor": "eye_l",
+      "offset": [0.003, 0.002],
+      "size": [0.019, 0.022],
+      "on": "eye"
+    },
+    "glint_r": {
+      "image": "glint",
+      "anchor": "eye_r",
+      "offset": [0.003, 0.002],
+      "size": [0.019, 0.022],
+      "on": "eye"
+    },
+    "spark_l": {
+      "image": "eyestar",
+      "anchor": "eye_l",
+      "offset": [0.0, -0.001],
+      "size": [0.023, 0.025],
+      "on": "eye"
+    },
+    "spark_r": {
+      "image": "eyestar",
+      "anchor": "eye_r",
+      "offset": [0.0, -0.001],
+      "size": [0.023, 0.025],
+      "on": "eye"
+    },
+    "shade_l": {
+      "image": "shade",
+      "anchor": "eye_l",
+      "offset": [0.0, 0.001],
+      "size": [0.026, 0.03],
+      "on": "eye"
+    },
+    "shade_r": {
+      "image": "shade",
+      "anchor": "eye_r",
+      "offset": [0.0, 0.001],
+      "size": [0.026, 0.03],
+      "on": "eye"
+    },
+    "gloom": {
+      "image": "gloom",
+      "anchor": "eye_l",
+      "offset": [-0.002, 0.04],
+      "size": [0.05, 0.046],
+      "on": "front"
+    },
+    "ray": {
+      "image": "ray",
+      "anchor": "eye_r",
+      "offset": [-0.046, 0.04],
+      "size": [0.04, 0.04],
+      "on": "front"
+    },
+    "flower": {
+      "image": "flower",
+      "anchor": "eye_l",
+      "offset": [0.056, 0.036],
+      "size": [0.026, 0.026],
+      "on": "front"
+    },
+    "anger": {
+      "image": "anger",
+      "anchor": "eye_l",
+      "offset": [0.03, 0.048],
+      "size": [0.028, 0.028],
+      "on": "front"
+    },
+    "sweat": {
+      "image": "sweat",
+      "anchor": "eye_r",
+      "offset": [-0.04, 0.026],
+      "size": [0.02, 0.03],
+      "on": "front"
+    },
+    "sweat_small": {
+      "image": "sweat",
+      "anchor": "eye_r",
+      "offset": [-0.042, 0.018],
+      "size": [0.012, 0.018],
+      "on": "front"
+    },
+    "zzz": {
+      "image": "zzz",
+      "anchor": "eye_l",
+      "offset": [0.05, 0.038],
+      "size": [0.038, 0.038],
+      "on": "front"
+    }
   }
 }

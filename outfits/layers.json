@@ -1,11 +1,46 @@
 {
- "tiers": ["body", "inner", "clothes", "decor", "accessory"],
- "labels": ["身体", "下着", "服", "飾り", "アクセサリー"],
- "gap_mm": 0.8,
- "parts": {"socks": [2, 0], "shoes": [2, 1], "sole": [2, 1], "leg": [2, 1], "hip": [2, 1], "body": [2, 2], "sleeve": [2, 2],
-           "lining": [2, 2], "skirt": [2, 3], "hem": [2, 3], "hemline": [2, 3], "cuff": [2, 3], "collar": [2, 4], "hood": [2, 4],
-           "apron": [2, 5], "sash": [2, 6], "strap": [2, 7], "trim": [3, 0], "decor": [3, 1], "other": [3, 2],
-           "bag": [4, 1], "hat": [4, 1]},
- "items": {"cape": [2, 8], "apron": [2, 5], "sash": [2, 6], "shoulder_frill": [3, 0], "ribbon": [3, 3], "cord": [3, 4],
-           "band": [4, 0], "bag": [4, 1], "muffler": [4, 1], "necktie": [3, 2], "jabot": [3, 2]}
+  "tiers": ["body", "inner", "clothes", "decor", "accessory"],
+
+  "labels": ["身体", "下着", "服", "飾り", "アクセサリー"],
+
+  "gap_mm": 0.8,
+
+  "parts": {
+    "socks": [2, 0],
+    "shoes": [2, 1],
+    "sole": [2, 1],
+    "leg": [2, 1],
+    "hip": [2, 1],
+    "body": [2, 2],
+    "sleeve": [2, 2],
+    "lining": [2, 2],
+    "skirt": [2, 3],
+    "hem": [2, 3],
+    "hemline": [2, 3],
+    "cuff": [2, 3],
+    "collar": [2, 4],
+    "hood": [2, 4],
+    "apron": [2, 5],
+    "sash": [2, 6],
+    "strap": [2, 7],
+    "trim": [3, 0],
+    "decor": [3, 1],
+    "other": [3, 2],
+    "bag": [4, 1],
+    "hat": [4, 1]
+  },
+
+  "items": {
+    "cape": [2, 8],
+    "apron": [2, 5],
+    "sash": [2, 6],
+    "shoulder_frill": [3, 0],
+    "ribbon": [3, 3],
+    "cord": [3, 4],
+    "band": [4, 0],
+    "bag": [4, 1],
+    "muffler": [4, 1],
+    "necktie": [3, 2],
+    "jabot": [3, 2]
+  }
 }

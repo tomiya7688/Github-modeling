@@ -1,78 +1,320 @@
 {
   "INNER": "underwear",
+
   "ROOT_COLL": "着せ替え",
+
   "GIRTH": 0.5,
+
   "COMMON_PARTS": [
-    ["pins", "ヘアピン", ["pin_"]],
-    ["hairribbon", "髪のリボン", ["tie_bow"]],
-    ["ears", "猫耳", ["Hair"]],
-    ["tail", "しっぽ", ["tail"]],
-    ["hand", "手の小物", ["stick", "candy"]]
+    [
+      "pins",
+      "ヘアピン",
+      ["pin_"]
+    ],
+    [
+      "hairribbon",
+      "髪のリボン",
+      ["tie_bow"]
+    ],
+    [
+      "ears",
+      "猫耳",
+      ["Hair"]
+    ],
+    [
+      "tail",
+      "しっぽ",
+      ["tail"]
+    ],
+    [
+      "hand",
+      "手の小物",
+      ["stick", "candy"]
+    ]
   ],
-  "GROUPS": {"apron": "エプロン", "sash": "腰帯・コルセット", "strap": "肩ひも", "sleeve": "袖", "cuff": "カフス",
-             "collar": "襟", "trim": "フリル", "headdress": "髪飾り", "ribbon": "胸と背中のリボン", "other": "その他"},
-  "SLOTS": {"top": "上", "bottom": "下", "socks": "靴下", "shoes": "靴"},
+
+  "GROUPS": {
+    "apron": "エプロン",
+    "sash": "腰帯・コルセット",
+    "strap": "肩ひも",
+    "sleeve": "袖",
+    "cuff": "カフス",
+    "collar": "襟",
+    "trim": "フリル",
+    "headdress": "髪飾り",
+    "ribbon": "胸と背中のリボン",
+    "other": "その他"
+  },
+
+  "SLOTS": {
+    "top": "上",
+    "bottom": "下",
+    "socks": "靴下",
+    "shoes": "靴"
+  },
+
   "BOTTOM_PARTS": ["skirt", "hem", "hemline", "hip", "leg_R", "leg_L", "apron"],
-  "INNER_SLOTS": {"upper": "インナー上", "lower": "インナー下"},
+
+  "INNER_SLOTS": {
+    "upper": "インナー上",
+    "lower": "インナー下"
+  },
+
   "INNER_ITEMS": {
-    "upper": {"default": ["ブラジャー", null, null],
-              "tank": ["タンクトップ", "top", {"sleeve": 0.0, "hem_z": 1.02}],
-              "tshirt": ["Tシャツ", "top", {"sleeve": 0.35, "hem_z": 1.0}]},
-    "lower": {"default": ["ショーツ", null, null],
-              "short_thigh": ["太もも丈の短パン", "pants", {"ankle_z": 0.70}],
-              "short_knee": ["膝丈の短パン", "pants", {"ankle_z": 0.56}]}
+    "upper": {
+      "default": ["ブラジャー", null, null],
+      "tank": [
+        "タンクトップ",
+        "top",
+        {
+          "sleeve": 0.0,
+          "hem_z": 1.02
+        }
+      ],
+      "tshirt": [
+        "Tシャツ",
+        "top",
+        {
+          "sleeve": 0.35,
+          "hem_z": 1.0
+        }
+      ]
+    },
+    "lower": {
+      "default": ["ショーツ", null, null],
+      "short_thigh": [
+        "太もも丈の短パン",
+        "pants",
+        {
+          "ankle_z": 0.7
+        }
+      ],
+      "short_knee": [
+        "膝丈の短パン",
+        "pants",
+        {
+          "ankle_z": 0.56
+        }
+      ]
+    }
   },
-  "HAIR_COLOR_NAMES": {"lilac": "藤色", "pink": "ピンク", "blonde": "金", "brown": "茶", "black": "黒",
-                       "silver": "銀", "blue": "水色"},
-  "HAIR_LABELS": {"length": "長さ", "volume": "ボリューム", "spread": "広がり", "bang_length": "前髪の長さ"},
-  "LIMITS": {"height": [130.0, 210.0], "head": [0.3, 3.0], "shoulder": [0.3, 3.0], "underbust": [0.3, 3.0], "bust": [0.3, 3.0], "waist": [0.3, 3.0], "hip": [0.3, 3.0], "thigh_upper": [0.3, 3.0], "thigh_lower": [0.3, 3.0], "shin": [0.3, 3.0], "foot": [0.3, 3.0], "head_len": [0.3, 3.0], "neck_len": [0.3, 3.0], "torso_len": [0.3, 3.0], "hip_len": [0.3, 3.0], "leg_len": [0.3, 3.0]},
+
+  "HAIR_COLOR_NAMES": {
+    "lilac": "藤色",
+    "pink": "ピンク",
+    "blonde": "金",
+    "brown": "茶",
+    "black": "黒",
+    "silver": "銀",
+    "blue": "水色"
+  },
+
+  "HAIR_LABELS": {
+    "length": "長さ",
+    "volume": "ボリューム",
+    "spread": "広がり",
+    "bang_length": "前髪の長さ"
+  },
+
+  "LIMITS": {
+    "height": [130.0, 210.0],
+    "head": [0.3, 3.0],
+    "shoulder": [0.3, 3.0],
+    "underbust": [0.3, 3.0],
+    "bust": [0.3, 3.0],
+    "waist": [0.3, 3.0],
+    "hip": [0.3, 3.0],
+    "thigh_upper": [0.3, 3.0],
+    "thigh_lower": [0.3, 3.0],
+    "shin": [0.3, 3.0],
+    "foot": [0.3, 3.0],
+    "head_len": [0.3, 3.0],
+    "neck_len": [0.3, 3.0],
+    "torso_len": [0.3, 3.0],
+    "hip_len": [0.3, 3.0],
+    "leg_len": [0.3, 3.0]
+  },
+
   "DEFAULT_OUTFIT": "maid",
+
   "CHOICES": {
-    "d_side": {"center": "中央", "right": "右", "left": "左", "both": "両方"},
-    "m_top": {"dress": "ワンピース", "shirt": "シャツ"},
-    "m_bottom": {"skirt": "スカート", "pants": "ズボン"},
-    "m_collar": {"peter": "丸襟", "shirt": "尖り襟", "stand": "詰め襟", "hood": "フード", "none": "なし"},
-    "m_shoes": {"loafer": "ローファー", "strap": "ベルト付き", "sneaker": "スニーカー", "none": "なし"}
+    "d_side": {
+      "center": "中央",
+      "right": "右",
+      "left": "左",
+      "both": "両方"
+    },
+    "m_top": {
+      "dress": "ワンピース",
+      "shirt": "シャツ"
+    },
+    "m_bottom": {
+      "skirt": "スカート",
+      "pants": "ズボン"
+    },
+    "m_collar": {
+      "peter": "丸襟",
+      "shirt": "尖り襟",
+      "stand": "詰め襟",
+      "hood": "フード",
+      "none": "なし"
+    },
+    "m_shoes": {
+      "loafer": "ローファー",
+      "strap": "ベルト付き",
+      "sneaker": "スニーカー",
+      "none": "なし"
+    }
   },
+
   "SKIRT_SLIDERS": {
     "length": ["丈 (0=なし 1=床)", 0.0, 1.0, 0.5],
     "flare": ["裾の広がり", 0.0, 0.35, 0.09],
     "thickness": ["厚み", 0.0, 0.02, 0.0]
   },
+
   "NUMBERS": {
-    "scale": {"name": "柄の大きさ cm", "default": 3.5, "min": 0.5, "max": 30},
-    "angle": {"name": "柄の角度", "default": 0, "min": -90, "max": 90},
-    "d_count": {"name": "個数", "default": 1, "min": 1, "max": 12},
-    "d_size": {"name": "大きさ cm (0=標準)", "default": 0, "min": 0, "max": 20},
-    "m_top_hem": {"name": "シャツの裾の高さ m", "default": 1.0, "min": 0.9, "max": 1.08},
-    "m_sleeve": {"name": "袖丈 (0=なし 1=手首)", "default": 0.35, "min": 0, "max": 1},
-    "m_length": {"name": "スカート丈 m (0=なし)", "default": 0.5, "min": 0.0, "max": 0.9},
-    "m_flare": {"name": "裾の広がり", "default": 0.09, "min": 0, "max": 0.16},
-    "m_pleats": {"name": "ひだの数", "default": 0, "min": 0, "max": 30},
-    "m_ankle": {"name": "ズボン裾の高さ m", "default": 0.11, "min": 0.08, "max": 0.7},
-    "m_socks_top": {"name": "靴下の高さ m", "default": 0.3, "min": 0.18, "max": 0.71}
+    "scale": {
+      "name": "柄の大きさ cm",
+      "default": 3.5,
+      "min": 0.5,
+      "max": 30
+    },
+    "angle": {
+      "name": "柄の角度",
+      "default": 0,
+      "min": -90,
+      "max": 90
+    },
+    "d_count": {
+      "name": "個数",
+      "default": 1,
+      "min": 1,
+      "max": 12
+    },
+    "d_size": {
+      "name": "大きさ cm (0=標準)",
+      "default": 0,
+      "min": 0,
+      "max": 20
+    },
+    "m_top_hem": {
+      "name": "シャツの裾の高さ m",
+      "default": 1.0,
+      "min": 0.9,
+      "max": 1.08
+    },
+    "m_sleeve": {
+      "name": "袖丈 (0=なし 1=手首)",
+      "default": 0.35,
+      "min": 0,
+      "max": 1
+    },
+    "m_length": {
+      "name": "スカート丈 m (0=なし)",
+      "default": 0.5,
+      "min": 0.0,
+      "max": 0.9
+    },
+    "m_flare": {
+      "name": "裾の広がり",
+      "default": 0.09,
+      "min": 0,
+      "max": 0.16
+    },
+    "m_pleats": {
+      "name": "ひだの数",
+      "default": 0,
+      "min": 0,
+      "max": 30
+    },
+    "m_ankle": {
+      "name": "ズボン裾の高さ m",
+      "default": 0.11,
+      "min": 0.08,
+      "max": 0.7
+    },
+    "m_socks_top": {
+      "name": "靴下の高さ m",
+      "default": 0.3,
+      "min": 0.18,
+      "max": 0.71
+    }
   },
+
   "COLORS": {
-    "color": ["色", [250, 248, 252]],
-    "color2": ["柄の色", [180, 160, 230]],
-    "d_color": ["飾りの色", [238, 132, 172]],
-    "m_color": ["上の色", [188, 222, 246]],
-    "m_color2": ["下の色", [72, 84, 132]],
-    "m_socks_color": ["靴下の色", [255, 252, 255]],
-    "m_shoes_color": ["靴の色", [104, 66, 70]]
+    "color": [
+      "色",
+      [250, 248, 252]
+    ],
+    "color2": [
+      "柄の色",
+      [180, 160, 230]
+    ],
+    "d_color": [
+      "飾りの色",
+      [238, 132, 172]
+    ],
+    "m_color": [
+      "上の色",
+      [188, 222, 246]
+    ],
+    "m_color2": [
+      "下の色",
+      [72, 84, 132]
+    ],
+    "m_socks_color": [
+      "靴下の色",
+      [255, 252, 255]
+    ],
+    "m_shoes_color": [
+      "靴の色",
+      [104, 66, 70]
+    ]
   },
-  "COLOR_SLIDERS": [["hue", "色あい", -0.5, 0.5], ["sat", "鮮やかさ", 0.0, 2.0], ["val", "明るさ", 0.4, 1.5]],
+
+  "COLOR_SLIDERS": [
+    ["hue", "色あい", -0.5, 0.5],
+    ["sat", "鮮やかさ", 0.0, 2.0],
+    ["val", "明るさ", 0.4, 1.5]
+  ],
+
   "ADJUST": {
-    "groups": {"sleeve_L": "左袖", "sleeve_R": "右袖", "body": "肩から腰まで", "skirt": "スカート", "apron": "エプロン",
-               "pants": "ズボン", "socks": "靴下", "sash": "腰帯", "collar": "襟"},
+    "groups": {
+      "sleeve_L": "左袖",
+      "sleeve_R": "右袖",
+      "body": "肩から腰まで",
+      "skirt": "スカート",
+      "apron": "エプロン",
+      "pants": "ズボン",
+      "socks": "靴下",
+      "sash": "腰帯",
+      "collar": "襟"
+    },
     "length": [1.0, 200.0],
     "height": [-15.0, 15.0]
   },
+
   "body": {
     "DEFAULT_BASE": "Sendagaya_Shino",
-    "LABELS": {"height": "身長", "head": "頭", "shoulder": "肩幅", "underbust": "アンダー",
-               "bust": "トップ", "waist": "腰(ウエスト)", "hip": "おしり回り",
-               "thigh_upper": "腿(上)", "thigh_lower": "腿(下)", "shin": "脛", "foot": "足", "head_len": "頭の長さ", "neck_len": "首の長さ", "torso_len": "胴の長さ", "hip_len": "腰の長さ", "leg_len": "脚の長さ"},
+    "LABELS": {
+      "height": "身長",
+      "head": "頭",
+      "shoulder": "肩幅",
+      "underbust": "アンダー",
+      "bust": "トップ",
+      "waist": "腰(ウエスト)",
+      "hip": "おしり回り",
+      "thigh_upper": "腿(上)",
+      "thigh_lower": "腿(下)",
+      "shin": "脛",
+      "foot": "足",
+      "head_len": "頭の長さ",
+      "neck_len": "首の長さ",
+      "torso_len": "胴の長さ",
+      "hip_len": "腰の長さ",
+      "leg_len": "脚の長さ"
+    },
     "MIN_RATIO": 0.3,
     "HEIGHT_RANGE": [130.0, 210.0]
   }

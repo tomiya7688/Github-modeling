@@ -71,6 +71,8 @@ _sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "character
 # outfit_templates.shoes と footwear.py から使う。
 # 素体の足はかかとが高い姿勢 (母指球の下が床から約 3.6cm) なので、靴の接地面は床ではなく「前底の厚さ」から決める。
 import math
+import json
+import os
 
 import numpy as np
 from mathutils import Vector
@@ -87,22 +89,34 @@ PLATFORM = 0.030        # これ以上の底の指定は厚底にする
 BRASS = (236, 218, 156)
 
 # 形ごとの寸法。heel/side は履き口の深さ (足裏から)、start/end は U 字の口が閉じ始める/閉じる前後の割合
-STYLES = {
-    "loafer": {"heel": 0.040, "side": 0.027, "start": 0.48, "end": 0.68, "sole": 0.009, "spring": 0.004,
-               "bottom": "heel"},
-    "strap": {"heel": 0.038, "side": 0.019, "start": 0.56, "end": 0.76, "sole": 0.008, "spring": 0.003,
-              "bottom": "heel"},
-    "sneaker": {"heel": 0.047, "side": 0.038, "start": 0.34, "end": 0.66, "sole": 0.015, "spring": 0.011,
-                "bottom": "wedge", "throat": 0.017},
-    "pumps": {"heel": 0.034, "side": 0.012, "start": 0.60, "end": 0.82, "sole": 0.010, "spring": 0.002,
-              "bottom": "pin"},
-    "slipper": {"heel": 0.0, "side": 0.0, "start": 0.0, "end": 0.0, "sole": 0.009, "spring": 0.003,
-                "bottom": "heel", "front": 0.60},
-    "boot": {"heel": 0.075, "side": 0.075, "start": 1.0, "end": 1.0, "sole": 0.011, "spring": 0.005,
-             "bottom": "heel", "cut": 0.118},
-    "zori": {"heel": 0.0, "side": 0.0, "start": 0.0, "end": 0.0, "sole": 0.013, "spring": 0.002,
-             "bottom": "wedge"},
-}
+# 靴の形の数値は shoe_parts.json にある。ここでは日本語の名前を内部の名前に読み替える
+STYLE_NAMES = {"ローファー": "loafer", "ストラップ靴": "strap", "スニーカー": "sneaker", "パンプス": "pumps", "スリッパ": "slipper", "ブーツ": "boot", "草履": "zori"}
+FIELD_NAMES = {"かかと側の深さ": "heel", "脇の深さ": "side", "甲の開き始め": "start", "甲の開き終わり": "end", "底の厚み": "sole", "つま先の反り": "spring", "底の形": "bottom", "甲の開きの幅": "throat", "覆いの始まり": "front", "はき口の高さ": "cut"}
+BOTTOM_NAMES = {"かかと": "heel", "一枚底": "wedge", "ピン": "pin"}
+
+
+# {
+#   "責務": {"load_styles": "靴の形の表を読み込む"},
+#   "処理": ["shoe_parts.json を読む", "靴の名前と項目名を内部の名前にする"],
+#   "引数": {},
+#   "戻り値": {"styles": "靴の名前 → 形の数値"}
+# }
+def load_styles():
+    path = os.path.splitext(os.path.abspath(__file__))[0] + ".json"
+    with open(path, encoding="utf-8") as fh:
+        table = json.load(fh)
+    styles = {}
+    for name, spec in table.items():
+        # "_" で始まる項目は説明
+        if name.startswith("_"):
+            continue
+        style = {FIELD_NAMES[label]: value for label, value in spec.items()}
+        style["bottom"] = BOTTOM_NAMES[style["bottom"]]
+        styles[STYLE_NAMES[name]] = style
+    return styles
+
+
+STYLES = load_styles()
 
 
 # ================================================================ 足の点と木型
