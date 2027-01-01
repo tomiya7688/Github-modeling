@@ -154,10 +154,6 @@ def set_expression(V, face, keys):
 #   "戻り値": []
 # }
 def wear_underwear(V, arm, body):
-    import inner_wear
-    from mathutils.bvhtree import BVHTree
-    if not hasattr(inner_wear, "BVHTree"):
-        inner_wear.BVHTree = BVHTree
     V.add_underwear(arm, body)
 
 

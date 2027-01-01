@@ -2,19 +2,16 @@
 """着せる処理がまだ未実装なため実装する必要あり
 骨への追従とコレクションへの配置が必要。
 """
-# 分けたフォルダのモジュールを読めるようにする
-import os as _os, sys as _sys
-_REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
 import json
 import math
+import os
 
 import bpy, bmesh
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-# 寸法と色は outfits/inner_wear.json で変える
-with open(_os.path.join(_REPO, "outfits", "inner_wear.json"), encoding="utf-8") as _f:
+# 寸法と色は、隣の _inner_wear.json で変える
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "_inner_wear.json"), encoding="utf-8") as _f:
     CFG = json.load(_f)
 # 設定の日本語の部品名と、Blender のオブジェクト名の対応
 PARTS = {"ショーツ": "panties", "ドロワーズ": "drawers", "ブラ": "bra"}
@@ -381,3 +378,17 @@ def make_underwear(V, body):
     #飾りのない下着。プリセットは後に追加予定
     pieces += [(o, "J_Bip_C_UpperChest") for o in make_bra_straps(V, body, m)]
     return pieces
+
+
+# {
+#   "責務": {"build": "下着一式を作って着せる (ほかの服の型と同じ入口)"},
+#   "処理": ["部品を作る", "衣装の置き場へ移す", "骨の指定がある部品は骨に追従させる"],
+#   "引数": {"f": "衣装の採寸と部品置き場 (outfit_templates.Fit)"},
+#   "戻り値": []
+# }
+def build(f):
+    for ob, bone in make_underwear(f.V, f.body):
+        f.adopt(ob)
+        if bone:
+            # 肩ひものように体の複製でない部品は、指定の骨だけに付ける
+            f.bind(ob, lambda p: {bone: 1.0})

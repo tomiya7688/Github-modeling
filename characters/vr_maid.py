@@ -1459,6 +1459,20 @@ def swap_bangs(arm, hair, head, material):
 
 
 # {
+#   "責務": {"inner_wear_module": "下着の型 (outfits/templates/_inner_wear.py) を読み込む"},
+#   "処理": ["templates を読み込み先に加える", "読み込んで返す"],
+#   "引数": {},
+#   "戻り値": {"module": "_inner_wear モジュール"}
+# }
+def inner_wear_module():
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "outfits", "templates")
+    if path not in sys.path:
+        sys.path.append(path)
+    import _inner_wear
+    return _inner_wear
+
+
+# {
 #   "責務": {"wear_underwear": "作った下着を着せる"},
 #   "処理": ["underwear コレクションを作る", "衣装共通の Fit.adopt で配置する", "骨の指定がある物は Fit.bind で追従させる"],
 #   "引数": {"arm": "アーマチュアオブジェクト", "body": "体のメッシュ", "pieces": "(オブジェクト, 骨名または None) の一覧"},
@@ -1487,8 +1501,8 @@ def wear_underwear(arm, body, pieces):
 def add_underwear(arm, body):
     """服の下の下着を作って着せる。見た目は inner_wear.py が作る。"""
     sys.path.insert(0, ROOT)
-    import inner_wear
-    return wear_underwear(arm, body, inner_wear.make_underwear(sys.modules[__name__], body))
+    _inner_wear = inner_wear_module()
+    return wear_underwear(arm, body, _inner_wear.make_underwear(sys.modules[__name__], body))
 
 
 # {
