@@ -1,5 +1,5 @@
 # 素体に下着と服を着せる。
-# このファイルにあるもの: wear_base_inner, wear_base_outfit, hollow_under_inner, wear_base_set
+# このファイルにあるもの: wear_base_inner, wear_base_outfit,  wear_base_set
 from outfit_context import _track
 from outfit_build import build_outfit
 
@@ -28,15 +28,6 @@ def wear_base_outfit(ctx, key):
     return build_outfit(key, ctx)
 
 
-# {
-#   "責務": {"hollow_under_inner": "下着の下の肌を抜く"},
-#   "処理": ["着せる側の処理を呼ぶ"],
-#   "引数": {"ctx": "素体の情報 (Ctx)"},
-#   "戻り値": []
-# }
-def hollow_under_inner(ctx):
-    import inner_wear
-    inner_wear.hollow_skin(ctx.body)
 
 
 # {
@@ -48,6 +39,4 @@ def hollow_under_inner(ctx):
 def wear_base_set(ctx, key="base_wear"):
     wear_base_inner(ctx)
     coll = wear_base_outfit(ctx, key)
-    # 肌は服を作った後で抜く。体の面を写して作る服があるので、先に抜くと服にも穴が開く
-    hollow_under_inner(ctx)
     return coll
