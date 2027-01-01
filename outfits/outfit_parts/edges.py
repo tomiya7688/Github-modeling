@@ -1,11 +1,21 @@
 # 任意の縁 (裾・袖口・襟ぐり・身頃の下端・靴下の口) に沿って付けるフリル、レース、縁取り。
+# 部品の名前・分類・色・調整の範囲は、隣の _edges.json で変える。ここには作る処理だけを書く。
+#
+# ===== このファイルの目次 (上から順) =====
+#  縁の分類        GROUPS      … 調整「縁の場所」の番号の並び
+#  縁に付ける処理  edge_trim   … 指定の場所の縁を全部取り出す
+#                  edge_piece  … 縁1本に飾りと芯の管を作る
+#  部品一覧        BUILDERS (一覧表の「作り」→ 作る処理) と PARTS
+# 読む順: edge_trim → edge_piece。縁の列を取り出す処理は outfit_shape.py の edge_paths。
 import outfit_shape as S
 from _oe_common import *
 
+# ===== 縁の分類 =====
+# 並び順が調整の番号になる (_edges.json の「縁の場所」の説明と合わせる)
 GROUPS = ("skirt", "body", "sleeve", "socks", "pants", "apron", "collar")
-GROUP_LABEL = "縁の場所 (0=スカート 1=身頃 2=袖 3=靴下 4=ズボン 5=エプロン 6=襟)"
 
 
+# ===== 縁に付ける処理 =====
 # {
 #   "責務": {"edge_trim": "指定の縁に沿って飾りを付ける"},
 #   "処理": ["衣装本体の縁の列を取る", "縁ごとに飾りを作る"],
@@ -14,10 +24,14 @@ GROUP_LABEL = "縁の場所 (0=スカート 1=身頃 2=袖 3=靴下 4=ズボン 
 #   "エラー": {"ValueError": "指定の場所に縁が無い"}
 # }
 def edge_trim(c, kind):
+    # 番号を分類の名前にする
     group = GROUPS[int(round(c.p["group"]))]
+    # 衣装本体から、その分類の布の上端か下端の列を取る
     paths = S.edge_paths(c.base, group, "top" if c.p["end"] >= 0.5 else "bottom")
+    # 該当する布が無ければ知らせる
     if not paths:
         raise ValueError("その場所の布がありません: %s" % group)
+    # 左右の袖のように複数ある縁は、1本ずつ作る
     for i, path in enumerate(paths):
         edge_piece(c, kind, group, "trim_%s%d" % (kind, i), path)
 
@@ -29,26 +43,34 @@ def edge_trim(c, kind):
 #   "戻り値": []
 # }
 def edge_piece(c, kind, group, name, path):
+    # 点・布の続きの向き・外向き・閉じているか
     pts, down, radial, closed = path
+    # 布に埋まらないように外へ浮かせる (mm → m)
     pts = [p + r * (c.p["lift"] / 1000) for p, r in zip(pts, radial)]
+    # スカートの縁は腰から垂れる服として揺れるウェイト、他は一番近い体の動きに付ける
     hang = group == "skirt"
     weights = c.f.skirt_weights if hang else (lambda p: c.f.weights_at(p, "all"))
     m = c.f.mat(c.color)
+    # 縁取り (pipe) は管だけ。フリルとレースはひだを出す
     if kind != "pipe":
+        # ひだの数は縁の長さから計算する (調整は 10 cm あたり、最低6)
         length = sum((b - a).length for a, b in zip(pts, pts[1:]))
         c.f.frill(name, pts, [d + r * 0.25 for d, r in zip(down, radial)], radial, c.p["width"] / 100, m, weights,
                   closed=closed, pleats=max(6, int(length * 10 * c.p["pleats"])), hang=hang,
                   lace=c.color if kind == "lace" else None)
+    # 付け根の芯の管。閉じた縁は始点を足して輪にする
     c.f.tube(name + "_edge", pts + pts[:1] if closed else pts, c.p["thick"] / 1000, m, weights, part="trim",
              hang=hang, line=0.0003)
 
 
-BASE = {"group": (GROUP_LABEL, 0, 0, 6), "end": ("端 (0=下・手首側 1=上)", 0, 0, 1), "thick": ("縁の太さ mm", 0.6, 0.1, 8.0),
-        "lift": ("浮き mm", 1.0, 0.0, 10.0)}
-FRILL = dict(BASE, width=("幅 cm", 2.4, 0.5, 8.0), pleats=("ひだ /10cm", 6.0, 2.0, 14.0))
+# ===== 部品一覧 =====
+# 一覧表の「作り」→ (部品を区別するキー, 作る処理)。キーは保存した衣装が参照するので変えない
+BUILDERS = {
+    "フリル": ("edge_frill", lambda c: edge_trim(c, "frill")),
+    "レース": ("edge_lace", lambda c: edge_trim(c, "lace")),
+    "パイピング": ("edge_pipe", lambda c: edge_trim(c, "pipe")),
+}
+# 一覧表の調整の名前 → 作る処理が c.p で読む名前
+PARAM_KEYS = {"縁の場所": "group", "端": "end", "縁の太さ": "thick", "浮き": "lift", "幅": "width", "ひだ": "pleats"}
 
-PARTS = [
-    part("edge_frill", "縁のフリル", "フリル・レース", lambda c: edge_trim(c, "frill"), "edge", FRILL, color=(250, 248, 253)),
-    part("edge_lace", "縁のレース", "フリル・レース", lambda c: edge_trim(c, "lace"), "edge", FRILL, color=(250, 248, 253)),
-    part("edge_pipe", "縁取り (パイピング)", "フリル・レース", lambda c: edge_trim(c, "pipe"), "edge", BASE, color=(52, 46, 60)),
-]
+PARTS = parts_from_settings("edges", BUILDERS, PARAM_KEYS)
