@@ -74,7 +74,7 @@ def store(arm, name, path, v):
 # ===== 作り直し =====
 # {
 #   "責務": {"rebuild": "今の値で下着を作り直す"},
-#   "処理": ["素の体型に戻す", "古いショーツとブラを消す", "作って元のコレクションへ移す", "下の肌を抜く", "体型を戻して表示を直す"],
+#   "処理": ["素の体型に戻す", "古いショーツとブラを消す", "作って元のコレクションへ移す", "体型を戻して表示を直す"],
 #   "引数": {"arm": "アーマチュア"},
 #   "戻り値": []
 # }
@@ -82,9 +82,6 @@ def rebuild(arm):
     wear = ui.kit_module("inner_wear", True)
     context = ui.kit_module("outfit_context", True)
     body = bpy.data.objects["Body"]
-    # 控えが無いまま肌が抜けている素体は、下着の元になる形が無い
-    if wear.FULL_KEY not in body and wear.is_hollow(body):  # 昔の素体
-        raise RuntimeError("この素体は古い作りです。base_model.py で作り直してください")
     saved = context._plain(arm)
     try:
         inner = bpy.data.collections[ui.INNER]
@@ -104,7 +101,6 @@ def rebuild(arm):
             made.objects.unlink(o)
         bpy.data.collections.remove(made)
         context._track(arm, objs)
-        # 素体と同じように、下着の下の肌は持たない (範囲は型の json)
     finally:
         context._restore(arm, saved)
     ui.apply_visibility(arm)
@@ -189,11 +185,7 @@ class DU_OT_shape(bpy.types.Operator):
             key = ui.kit_module("inner_wear", True).SHAPE_KEY
             if key in arm:
                 del arm[key]
-        try:
-            rebuild(arm)
-        except RuntimeError as e:
-            self.report({"ERROR"}, str(e))
-            return {"CANCELLED"}
+        rebuild(arm)
         return {"FINISHED"}
 
 
@@ -234,7 +226,6 @@ class DU_PT_shape(ui._Panel, bpy.types.Panel):
         col.prop(p, "width")
         col.operator("dressup.underwear_shape", text="この形で作り直す").what = "apply"
         col.operator("dressup.underwear_shape", text="型の値に戻す").what = "reset"
-        col.label(text="小さくした所は肌が無いので穴に見えます")
 
 
 CLASSES = (DU_ShapeProps, DU_OT_shape, DU_PT_shape)

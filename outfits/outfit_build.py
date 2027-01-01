@@ -5,7 +5,6 @@ import json
 import outfit_templates as T
 import outfit_decor as D
 import grounding
-import inner_wear
 from outfit_state import OUTFITS, _BUILDERS
 from outfit_skirt_shape import _adjust_skirt, hide_drawers
 from outfit_context import _coll, _ctx, _plain, _restore, _track
@@ -75,9 +74,7 @@ def build_outfit(key, ctx, rebuild=False):
         # GUI で指定した丈・広がり・厚みは Fit に渡し、型の skirt に反映させる
         f.length, f.flare, f.thickness = (opts.get(n) for n in ("length", "flare", "thickness"))
         _forget_dead_materials(f.V)
-        # 肌の面を写す服があるので、肌を抜いた素体では抜く前の形を元にする
-        with inner_wear.full_skin(ctx.body):
-            _BUILDERS[key](f)
+        _BUILDERS[key](f)
         # 型の関数を使わないスカートは、作った後で形を直す
         if opts:
             _adjust_skirt(f, opts)
