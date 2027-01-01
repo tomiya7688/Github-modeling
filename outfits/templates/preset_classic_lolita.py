@@ -1,12 +1,12 @@
 # ===== このファイルの地図 =====
-# 作る物: ベージュと茶のロリータ (角襟ぐりの身頃、胸当て、姫袖、段フリルスカート、腰帯、ドロワーズ、ヘッドドレス、靴下、厚底靴)
+# 作る物: ベージュと茶のロリータ (角襟ぐりの身頃、胸当て、姫袖、段フリルスカート、腰帯、ヘッドドレス、靴下、厚底靴)
 # 呼ばれる順:
 #   build
 #     bodice → cut_square → yoke (→ yoke_points) → square_frill (→ square_path, frill_rows)
 #     → (下着隠し) → collar_tie → back_closure (→ neck_binding) → chest_bow → neck_ribbon_v
 #     → hime_sleeve (→ bell_rows, bell_layer) → skirt_layers (→ tier, skirt_lace) → skirt_bows
-#     → hem_bows → sash → drawers → headdress (→ headdress_arc) → footwear
-# 関数の役割: 上から順に、身頃、襟ぐりと胸、首と背中、姫袖、スカートと腰、ドロワーズ、頭、足
+#     → hem_bows → sash → headdress (→ headdress_arc) → footwear
+# 関数の役割: 上から順に、身頃、襟ぐりと胸、首と背中、姫袖、スカートと腰、頭、足
 # C は _cute_parts、P は _presetA_parts、M は _mark_fix (同じフォルダの共通部品)
 
 # ベージュと茶のクラシカルなロリータ。姫袖、段フリル、ヘッドドレス、ドロワーズ、編み上げの靴下と厚底靴。
@@ -427,40 +427,6 @@ def sash(f):
     C.bow_on(f, C.pick(f, "sash")[0], "back_bow", 0.0, 1.050, 0.085, WHITE, front=False, gap=0.018, tail=1.7)
 
 
-# ===== ドロワーズ =====
-# {
-#   "責務": {"drawers": "白いドロワーズと裾の帯・フリルを作る"},
-#   "処理": ["ゆったりした短いズボンを作る", "脚ごとに裾の輪を取ってフリルを付ける"],
-#   "引数": {"f": "Fit"},
-#   "戻り値": []
-# }
-def drawers(f):
-    # ズボンの型で、ひざ上までの白い筒を作る
-    T.pants(f, WHITE, ankle_z=0.685, waist_z=1.03, ease=0.008, loose=0.012,
-            parts={"hip": {"color": WHITE}, "leg": {"color": WHITE}})
-    # ズボン型の帯・ベルト・金具・縫い目は下着風の服には要らないので外す
-    # 名前に _pants を含む部品のうち、帯や金具などを消す
-    for o in list(f.coll.objects):
-        if "_pants" in o.name and any(k in o.name for k in ("band", "belt", "buckle", "loop", "fly", "pocket",
-                                                            "btn", "cargo")):
-            bpy.data.objects.remove(o)
-    # 脚ごとに裾の近くの点を集める。脚の部品が無ければ飛ばす
-    for side in ("R", "L"):
-        legs = [o for o in C.pick(f, "leg_" + side)]
-        if not legs:
-            continue
-        low = min(v.co.z for o in legs for v in o.data.vertices)
-        near = [v.co for o in legs for v in o.data.vertices if v.co.z < low + 0.006]
-        c = sum(near, Vector()) / len(near)
-        # 裾の点を角度の順に並べて輪を作り、下向きのフリルと茶の帯を付ける
-        pts = sorted(near, key=lambda p: math.atan2(p.x - c.x, p.y - c.y))
-        outs = [Vector((p.x - c.x, p.y - c.y, 0)).normalized() for p in pts]
-        ring = [p + o * 0.002 + Vector((0, 0, 0.012)) for p, o in zip(pts, outs)]
-        f.frill("drawer_frill_" + side, ring, [o * 0.4 + Vector((0, 0, -1)) for o in outs], outs, 0.030,
-                f.mat(WHITE), side, pleats=18, part="leg_" + side)
-        f.tube("drawer_band_" + side, ring, 0.0038, f.mat(BROWN), side, closed=True, part="leg_" + side)
-
-
 # ===== ヘッドドレス =====
 # {
 #   "責務": {"headdress_arc": "髪の外に沿う頭の弧を求める"},
@@ -523,7 +489,7 @@ def footwear(f):
 # ===== 組み立て =====
 # {
 #   "責務": {"build": "クラシカルロリータ一式を組み立てる"},
-#   "処理": ["身頃", "角襟ぐりとフリル", "胸当て", "首元", "胸のリボン", "首の V 字リボン", "後ろの閉じ", "姫袖", "スカート", "裾のリボン", "帯", "ドロワーズ", "ヘッドドレス", "靴下と靴"],
+#   "処理": ["身頃", "角襟ぐりとフリル", "胸当て", "首元", "胸のリボン", "首の V 字リボン", "後ろの閉じ", "姫袖", "スカート", "裾のリボン", "帯", "ヘッドドレス", "靴下と靴"],
 #   "引数": {"f": "Fit"},
 #   "戻り値": []
 # }
@@ -542,10 +508,9 @@ def build(f):
     # 姫袖
     for s in (1, -1):
         hime_sleeve(f, s)
-    # スカート、腰、ドロワーズ、頭、足
+    # スカート、腰、頭、足 (ドロワーズは「重ね履き」の枠で足す)
     skirt_bows(f, skirt_layers(f))
     hem_bows(f)
     sash(f)
-    drawers(f)
     headdress(f)
     footwear(f)

@@ -408,7 +408,7 @@ def _test_switching(arm, p, outfits, hairs):
     # 一度すべて作ってから、切り替えを繰り返してもオブジェクトが増えないこと
     for k in outfits:
         p.outfit = k
-        check(all(du.pick(arm, s) == k for s in du.SLOTS), f"衣装 {k} に切り替わらない")
+        check(all(du.pick(arm, s) == k for s in du.SLOTS if s != "under"), f"衣装 {k} に切り替わらない")
         check_state(k)
     for h in hairs:
         p.hair = h

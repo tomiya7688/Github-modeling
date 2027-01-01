@@ -6,7 +6,7 @@ import outfit_templates as T
 import outfit_decor as D
 import grounding
 from outfit_state import OUTFITS, _BUILDERS
-from outfit_skirt_shape import _adjust_skirt, hide_drawers, is_fluffy
+from outfit_skirt_shape import _adjust_skirt, hide_drawers
 from outfit_context import _coll, _ctx, _plain, _restore, _track
 
 
@@ -78,9 +78,6 @@ def build_outfit(key, ctx, rebuild=False):
         # 型の関数を使わないスカートは、作った後で形を直す
         if opts:
             _adjust_skirt(f, opts)
-        # ふんわりしたスカートの衣装には、服としてドロワーズを重ねる (下着ではない)
-        if key != "drawers" and is_fluffy(coll):
-            _BUILDERS["drawers"](f)
         # 体に密着させる服は、外へ押し出すと形が変わるので後処理をしない
         if not getattr(_BUILDERS[key], "skin_tight", False):
             T.clear_under(f, list(coll.objects))

@@ -243,6 +243,8 @@ from mathutils.bvhtree import BVHTree
 ORIGINAL_HEAD = "original"     # 頭の一覧で「元の頭」を表すキー
 # 表示名・上下限などの表は dressup_config.json にあり、_apply_config() が同名の定数として読み込む
 CONFIG_FILE = "dressup_config.json"
+# 重ね履きの枠で最初に選んでおく衣装
+UNDER_DEFAULT = "drawers"
 CONFIG_KEYS = ("ADJUST", "INNER", "ROOT_COLL", "GIRTH", "COMMON_PARTS", "GROUPS", "SLOTS",
                "BOTTOM_PARTS", "INNER_SLOTS", "INNER_ITEMS", "HAIR_COLOR_NAMES", "HAIR_LABELS",
                "LIMITS", "DEFAULT_OUTFIT", "CHOICES", "SKIRT_SLIDERS", "NUMBERS", "COLORS",
@@ -586,8 +588,8 @@ def _setup_hair(arm):
 # }
 def _setup_wear(arm):
     # 全部の枠を既定の衣装にして、着た状態から始める
-    arm["du_pick"] = {s: DEFAULT_OUTFIT for s in SLOTS}
-    arm["du_on"] = {s: True for s in SLOTS}
+    arm["du_pick"] = {s: UNDER_DEFAULT if s == "under" else DEFAULT_OUTFIT for s in SLOTS}
+    arm["du_on"] = {s: s != "under" for s in SLOTS}
     arm["du_inner"] = {s: "default" for s in INNER_SLOTS}
     set_outfit(arm, DEFAULT_OUTFIT)
 
@@ -1129,7 +1131,8 @@ def slot_of(o):
 # }
 def pick(arm, slot):
     # 状態はアーマチュアのカスタムプロパティに保存される
-    return arm["du_pick"][slot]
+    # 重ね履きの枠が無い頃に保存した blend は、ドロワーズを選んだ状態として扱う
+    return dict(arm["du_pick"]).get(slot, UNDER_DEFAULT)
 
 
 # {
@@ -1140,7 +1143,7 @@ def pick(arm, slot):
 # }
 def worn(arm, slot):
     # 選んでいる衣装とは別に、着ているかどうかを持つ
-    return bool(arm["du_on"][slot])
+    return bool(dict(arm["du_on"]).get(slot, False))
 
 
 # {
@@ -1183,7 +1186,10 @@ def _show_outfit(arm, outfits, key):
     for o in coll.objects:
         slot = slot_of(o)
         # コレクションが表示中でも、部品ごとに選んだ枠と付け外しを確かめる
-        hide = not (worn(arm, slot) and pick(arm, slot) == key) or bool(o.get("du_off"))
+        show = worn(arm, slot) and pick(arm, slot) == key
+        # 重ね履きは、選んだ衣装の下の部分を「下」の服とは別に足して見せる
+        show |= slot == "bottom" and worn(arm, "under") and pick(arm, "under") == key
+        hide = not show or bool(o.get("du_off"))
         hide |= no_skirt and o.get("part") in ("skirt", "hem", "hemline", "lining")
         o.hide_viewport = o.hide_render = hide
 
@@ -1222,7 +1228,8 @@ def set_outfit(arm, key, slot=None):
     """slot の服を衣装 key のものにして着る。slot を省くと全部の枠を key にする。"""
     # 衣装を作ってから、枠の選択と着用をまとめて書き換える
     ensure_outfit(arm, key)
-    slots = [slot] if slot else list(SLOTS)
+    # まとめて着替える時は重ね履きを変えない (付け外しは本人が選ぶ)
+    slots = [slot] if slot else [s for s in SLOTS if s != "under"]
     arm["du_pick"] = {**dict(arm["du_pick"]), **{s: key for s in slots}}
     arm["du_on"] = {**dict(arm["du_on"]), **{s: True for s in slots}}
     apply_visibility(arm)
@@ -1237,6 +1244,9 @@ def set_outfit(arm, key, slot=None):
 # }
 def wear(arm, slot, on):
     # カスタムプロパティは辞書ごと入れ直して更新する
+    # まだ作っていない衣装を重ねる時は、先に作る
+    if on and slot == "under":
+        ensure_outfit(arm, pick(arm, slot))
     arm["du_on"] = {**dict(arm["du_on"]), slot: bool(on)}
     apply_visibility(arm)
 
