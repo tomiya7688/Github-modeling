@@ -59,7 +59,7 @@ from outfit_cover import (COVER, _cover_tree, update_cover, show)
 # 体型を変えた時の追従と、服の合わせ直し。
 from outfit_resize import (follow_underwear, set_size, _push_outside, fit_to_body)
 # 素体に下着と服を着せる。
-from outfit_base import (wear_base_inner, wear_base_outfit, hollow_under_inner, wear_base_set)
+from outfit_base import (wear_base_inner, wear_base_outfit,  wear_base_set)
 
 # 読み込んだ時点で templates を登録する
 refresh()
