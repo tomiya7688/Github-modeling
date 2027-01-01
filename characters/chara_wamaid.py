@@ -74,15 +74,9 @@ def mask_base_clothes(body):
 #   "戻り値": []
 # }
 def wear_inner(arm, body):
-    import bpy
+    import inner_wear
     import vr_maid as V
-    keep = []
-    for ob, bone in V.inner_wear_module().make_underwear(V, body):
-        if any(k in ob.name for k in CFG["hidden_underwear"]):
-            bpy.data.objects.remove(ob)
-        else:
-            keep.append((ob, bone))
-    V.wear_underwear(arm, body, keep)
+    inner_wear.wear(V, arm, body, hidden=CFG["hidden_underwear"])
 
 
 # {

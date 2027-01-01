@@ -1459,50 +1459,15 @@ def swap_bangs(arm, hair, head, material):
 
 
 # {
-#   "責務": {"inner_wear_module": "下着の型 (outfits/templates/_inner_wear.py) を読み込む"},
-#   "処理": ["templates を読み込み先に加える", "読み込んで返す"],
-#   "引数": {},
-#   "戻り値": {"module": "_inner_wear モジュール"}
-# }
-def inner_wear_module():
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "outfits", "templates")
-    if path not in sys.path:
-        sys.path.append(path)
-    import _inner_wear
-    return _inner_wear
-
-
-# {
-#   "責務": {"wear_underwear": "作った下着を着せる"},
-#   "処理": ["underwear コレクションを作る", "衣装共通の Fit.adopt で配置する", "骨の指定がある物は Fit.bind で追従させる"],
-#   "引数": {"arm": "アーマチュアオブジェクト", "body": "体のメッシュ", "pieces": "(オブジェクト, 骨名または None) の一覧"},
-#   "戻り値": {"coll": "underwear コレクション"}
-# }
-def wear_underwear(arm, body, pieces):
-    """作った下着を着せる。着脱できるようコレクション "underwear" にまとめ、骨に追従させる。
-    体型調整への登録は、他の服と同じく vr_body と outfits.follow_underwear が行う。"""
-    import outfit_templates
-    coll = bpy.data.collections.new("underwear")
-    bpy.context.scene.collection.children.link(coll)
-    f = outfit_templates.Fit(sys.modules[__name__], arm, body, coll, "underwear")
-    for ob, bone in pieces:
-        f.adopt(ob)
-        if bone:
-            f.bind(ob, lambda p: {bone: 1.0})
-    return coll
-
-
-# {
-#   "責務": {"add_underwear": "服の下の下着を作って着せる"},
-#   "処理": ["inner_wear で見た目を作る", "wear_underwear で着せる"],
+#   "責務": {"add_underwear": "服の下の下着を着せる"},
+#   "処理": ["着せる側 (inner_wear) を呼ぶ"],
 #   "引数": {"arm": "アーマチュアオブジェクト", "body": "体のメッシュ"},
 #   "戻り値": {"coll": "underwear コレクション"}
 # }
 def add_underwear(arm, body):
-    """服の下の下着を作って着せる。見た目は inner_wear.py が作る。"""
-    sys.path.insert(0, ROOT)
-    _inner_wear = inner_wear_module()
-    return wear_underwear(arm, body, _inner_wear.make_underwear(sys.modules[__name__], body))
+    """服の下の下着を着せる。型は outfits/inner_templates/ にある。"""
+    import inner_wear
+    return inner_wear.wear(sys.modules[__name__], arm, body)
 
 
 # {
