@@ -89,20 +89,6 @@ def full_skin(body):
 
 
 # {
-#   "責務": {"is_hollow": "下着の下の肌がもう抜けているかを返す"},
-#   "処理": ["抜く範囲に肌の面が残っているかを見る"],
-#   "引数": {"body": "体のオブジェクト", "key": "型のキー"},
-#   "戻り値": {"hollow": "抜けていれば True"}
-# }
-def is_hollow(body, key=DEFAULT):
-    bm = bmesh.new()
-    bm.from_mesh(body.data)
-    found = _covered_faces(body, bm, key)
-    bm.free()
-    return not found
-
-
-# {
 #   "責務": {"_covered_faces": "下着の下にあたる肌の面を選ぶ"},
 #   "処理": ["型の「肌を作らない範囲」を読む", "胸と腰の範囲にある肌の面を集める"],
 #   "引数": {"body": "体のオブジェクト", "bm": "体の BMesh", "key": "型のキー"},
