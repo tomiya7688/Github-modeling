@@ -13,8 +13,8 @@ import bpy, bmesh
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-# 寸法と色は kit/inner_wear.json で変える
-with open(_os.path.join(_REPO, "kit", "inner_wear.json"), encoding="utf-8") as _f:
+# 寸法と色は outfits/inner_wear.json で変える
+with open(_os.path.join(_REPO, "outfits", "inner_wear.json"), encoding="utf-8") as _f:
     CFG = json.load(_f)
 
 
