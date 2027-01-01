@@ -3603,7 +3603,7 @@ def register():
     bpy.types.Scene.dressup = bpy.props.PointerProperty(type=props)
     # 開き直した後でも登録解除できるように、クラスを覚えておく
     bpy.app.driver_namespace["dressup_classes"] = [props, DU_OT_setup, DU_OT_reset, DU_OT_edit, *_PANELS]
-    for name in ("outfit_editor_ui", "chara_ui", "underwear_shape_ui"):     # 衣装エディタとキャラのパネル
+    for name in ("outfit_editor_ui", "chara_ui", "underwear_shape_ui", "export_model"):     # 衣装エディタとキャラのパネル
         extra = kit_module(name)
         if extra:
             extra.register()
@@ -3617,7 +3617,7 @@ def register():
 # }
 def unregister():
     # register と同じ追加モジュールを先に外す
-    for name in ("outfit_editor_ui", "chara_ui", "underwear_shape_ui"):
+    for name in ("outfit_editor_ui", "chara_ui", "underwear_shape_ui", "export_model"):
         extra = sys.modules.get(name)
         if extra:
             extra.unregister()

@@ -22,7 +22,8 @@ Blender の場所が違う場合は、環境変数 `BLENDER` に blender.exe の
 
 ## 現状
 - `models/` の VRoid 系モデルには、ボーンと表情モーフがあります。
-- PMX の書き出しは未対応です。
+- FBX (Unity / VRChat 向け) は、着せ替えパネルの「書き出し」か `blender -b model.blend --python kit/export_model.py -- 出力.fbx` で作れます。トゥーンの影と輪郭線は入らないので、行き先のシェーダーで付けます。Unity での読み込みは未確認です。
+- VRM と PMX の書き出しは未対応です。
 - `.glb` には輪郭線とトゥーンの影が入りません。
 - 髪は、板状や直線的に見える角度が残っています。
 - 旧版 (`legacy/`) には、ボーンと表情モーフがありません。
