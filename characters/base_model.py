@@ -2,7 +2,7 @@
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
 _sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
-# ベースモデル (骨・表情・体型調整つきの着衣素体(素体は全裸で、下着の処理は服側にいどうしたい)) を作る。
+# ベースモデル (骨・表情・体型調整つきの着衣素体(素体は全裸で、下着の処理は服側に移動)) を作る。
 # 使い方: blender -b --python base_model.py -- 出力.blend
 import math
 import os
