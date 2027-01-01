@@ -16,6 +16,8 @@ from mathutils.bvhtree import BVHTree
 # 寸法と色は outfits/inner_wear.json で変える
 with open(_os.path.join(_REPO, "outfits", "inner_wear.json"), encoding="utf-8") as _f:
     CFG = json.load(_f)
+# 設定の日本語の部品名と、Blender のオブジェクト名の対応
+PARTS = {"ショーツ": "panties", "ドロワーズ": "drawers", "ブラ": "bra"}
 
 
 # {
@@ -28,10 +30,10 @@ def underwear_materials(V):
     made = {}
     for use, c in CFG["材質"].items():
         color = V.lin(tuple(c["色"]))
-        if use in ("inner", "outer"):           # 本体はトゥーン、飾りは単色
-            made[use] = V.toon(c["名前"], color=color, shadow=tuple(c["shadow"]))
+        if use in ("内側", "外側"):           # 本体はトゥーン、飾りは単色
+            made[use] = V.toon(c["名前"], color=color, shadow=tuple(c["影"]))
         else:
-            extra = {"shadow": tuple(c["shadow"])} if "shadow" in c else {}
+            extra = {"shadow": tuple(c["影"])} if "影" in c else {}
             made[use] = V.mat(c["名前"], tuple(c["色"]), **extra)
     return made
 
@@ -221,7 +223,7 @@ def bra_straps(V, tree, material, name, z, x, gap, w=CFG["肩ひも"]["半分の
 def drawers_hem(V, drawers, frill_m, lace):
     # ドロワーズの裾: 脚ごとのフリルと水色の縁
     trim, hem = CFG["レース"], CFG["裾"]
-    z = CFG["本体"]["drawers"]["下端"]
+    z = CFG["本体"]["ドロワーズ"]["下端"]
     made = []
     for side in (1, -1):
         ring = [v.co.copy() for v in drawers.data.vertices if abs(v.co.z - z) < trim["縁を拾う幅"] and v.co.x * side > 0]
@@ -246,7 +248,7 @@ def drawers_hem(V, drawers, frill_m, lace):
 # }
 def layer_from_config(body, name, m):
     c = CFG["本体"][name]
-    return underwear_layer(body, name, c["下端"], c["上端"], c["幅"], c["浮き"], m[c["材質"]], leg=c["脚ぐり"])
+    return underwear_layer(body, PARTS[name], c["下端"], c["上端"], c["幅"], c["浮き"], m[c["材質"]], leg=c["脚ぐり"])
 
 
 # {
@@ -256,7 +258,7 @@ def layer_from_config(body, name, m):
 #   "戻り値": {"ob": "ショーツ"}
 # }
 def make_panties(body, m):
-    return layer_from_config(body, "panties", m)
+    return layer_from_config(body, "ショーツ", m)
 
 
 # {
@@ -267,7 +269,7 @@ def make_panties(body, m):
 # }
 def make_drawers(body, m):
     # 体に沿う形。大きくふくらませるとスカートの腰まわりが太って見える
-    return layer_from_config(body, "drawers", m)
+    return layer_from_config(body, "ドロワーズ", m)
 
 
 # {
@@ -277,7 +279,7 @@ def make_drawers(body, m):
 #   "戻り値": {"ob": "ブラ"}
 # }
 def make_bra(body, m):
-    return layer_from_config(body, "bra", m)
+    return layer_from_config(body, "ブラ", m)
 
 
 # {
@@ -287,10 +289,10 @@ def make_bra(body, m):
 #   "戻り値": {"objs": "作ったオブジェクトの一覧"}
 # }
 def make_laces(V, drawers, bra, m):
-    layers = {"drawers": drawers, "bra": bra}
+    layers = {"ドロワーズ": drawers, "ブラ": bra}
     made = []
     for name, edge in CFG["レース"]["付ける縁"]:
-        made += underwear_trim(V, layers[name], CFG["本体"][name][edge], m["lace"])
+        made += underwear_trim(V, layers[name], CFG["本体"][name][edge], m["レース"])
     return made
 
 
@@ -314,10 +316,10 @@ def make_bra_straps(V, body, m):
 #   "戻り値": {"objs": "作ったオブジェクトの一覧"}
 # }
 def make_ribbons(V, panties, drawers, bra, m):
-    layers = {"bra": bra, "panties": panties, "drawers": drawers}
+    layers = {"ブラ": bra, "ショーツ": panties, "ドロワーズ": drawers}
     made = []
     for name, c in CFG["リボン"]["順番"].items():
-        made += underwear_ribbon(V, name + "_bow", layers[name], c["高さ"], c["大きさ"], m[CFG["リボン"]["材質"]])
+        made += underwear_ribbon(V, PARTS[name] + "_bow", layers[name], c["高さ"], c["大きさ"], m[CFG["リボン"]["材質"]])
     return made
 
 
