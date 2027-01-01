@@ -105,6 +105,9 @@ def refresh_parts():
     sys.dont_write_bytecode = old
     # 別設定は元の部品が全部そろってから足す
     for path in sorted(glob.glob(os.path.join(PART_DIR, "*.json"))):
+        # "_" で始まる json は、部品の .py が自分で読む設定なので別設定として扱わない
+        if os.path.basename(path).startswith("_"):
+            continue
         try:
             with open(path, encoding="utf-8") as fh:
                 for data in json.load(fh):

@@ -1,4 +1,8 @@
 # 身に付ける小物: 靴下、靴、ブーツ、下駄、手袋、帽子、髪飾り、王冠、猫耳、フード、かばん、マフラー。
+# 小物の名前・分類・色・調整の範囲は、隣の _accessories.json で変える。ここには作る処理だけを書く。
+import json
+import os
+
 from mathutils.bvhtree import BVHTree
 
 import outfit_templates as T
@@ -9,8 +13,6 @@ import maid
 import preset_cat_hoodie as CAT
 import preset_dress_tiered as TIER
 from _oe_common import *
-
-WHITE, BLACK = (250, 248, 253), (52, 46, 60)
 
 
 # {
@@ -102,26 +104,122 @@ def muffler(c):
     DA.muffler(c.f, BVHTree.FromPolygons([v.co for v in ob.data.vertices], [list(p.vertices) for p in ob.data.polygons]))
 
 
-PARTS = [
-    part("socks", "靴下・タイツ", "靴下", socks, params={"top": ("はき口の高さ m", 0.30, 0.18, 0.71)}, color=WHITE, color2=WHITE),
-    part("shoes_loafer", "ローファー", "靴", lambda c: shoes(c, "loafer"), color=(104, 66, 70)),
-    part("shoes_strap", "ストラップ靴", "靴", lambda c: shoes(c, "strap"), color=(72, 56, 70)),
-    part("shoes_sneaker", "スニーカー", "靴", lambda c: shoes(c, "sneaker"), color=(250, 250, 252)),
-    part("boots", "ブーツ", "靴", boots, params={"top": ("筒の高さ m", 0.34, 0.18, 0.55), "laces": ("編み上げ (0/1)", 1, 0, 1)},
-         color=(104, 66, 70), color2=(236, 214, 150)),
-    part("geta", "下駄", "靴", lambda c: T.geta(c.f, c.color, c.color2), color=(196, 150, 104), color2=(206, 70, 96)),
-    part("gloves", "手袋", "小物", gloves, params={"start": ("手首側の端 (基準 m)", 0.50, 0.30, 0.56)}, color=WHITE),
-    part("wrist_frill", "手首フリル", "小物", wrist, color=WHITE, color2=BLACK),
-    part("hat_beret", "ベレー帽", "帽子", lambda c: T.hat(c.f, "beret", c.color, c.color2), color=(52, 60, 96),
-         color2=(222, 190, 110)),
-    part("hat_straw", "麦わら帽子", "帽子", lambda c: T.hat(c.f, "straw", c.color, c.color2), color=(226, 196, 130),
-         color2=(206, 70, 96)),
-    part("headdress_maid", "メイドの頭飾り", "髪飾り", lambda c: maid._headdress(c.f)),
-    part("headdress_frill", "フリルのカチューシャ (リボン付き)", "髪飾り",
-         lambda c: PP.headdress(c.f, ("cotton", c.color, c.color), c.color2, c.color2), color=WHITE, color2=BLACK),
-    part("crown", "王冠", "髪飾り", lambda c: TIER.crown(c.f)),
-    part("cat_ears", "猫耳", "髪飾り", cat_ears, color=(70, 56, 64), color2=(248, 196, 214)),
-    part("hood_up", "猫耳フード (かぶる)", "ケープ・フード", lambda c: CAT.hood(c.f)),
-    part("bag", "肩かけかばん", "かばん", bag, params={"side": ("左右 (0=右 1=左)", 1, 0, 1)}, color=(120, 80, 62)),
-    part("muffler", "マフラー", "小物", muffler),
-]
+# {
+#   "責務": {"geta": "下駄を作る"},
+#   "処理": ["型の下駄を呼ぶ"],
+#   "引数": {"c": "部品の情報"},
+#   "戻り値": []
+# }
+def geta(c):
+    T.geta(c.f, c.color, c.color2)
+
+
+# {
+#   "責務": {"beret": "ベレー帽を作る"},
+#   "処理": ["型の帽子をベレーの形で呼ぶ"],
+#   "引数": {"c": "部品の情報"},
+#   "戻り値": []
+# }
+def beret(c):
+    T.hat(c.f, "beret", c.color, c.color2)
+
+
+# {
+#   "責務": {"straw_hat": "麦わら帽子を作る"},
+#   "処理": ["型の帽子を麦わらの形で呼ぶ"],
+#   "引数": {"c": "部品の情報"},
+#   "戻り値": []
+# }
+def straw_hat(c):
+    T.hat(c.f, "straw", c.color, c.color2)
+
+
+# {
+#   "責務": {"maid_headdress": "メイドの頭飾りを作る"},
+#   "処理": ["メイド服の型の頭飾りを呼ぶ"],
+#   "引数": {"c": "部品の情報"},
+#   "戻り値": []
+# }
+def maid_headdress(c):
+    maid._headdress(c.f)
+
+
+# {
+#   "責務": {"frill_headdress": "リボン付きのフリルのカチューシャを作る"},
+#   "処理": ["共通の頭飾りを、綿の布と指定の2色で呼ぶ"],
+#   "引数": {"c": "部品の情報"},
+#   "戻り値": []
+# }
+def frill_headdress(c):
+    cloth = ("cotton", c.color, c.color)
+    PP.headdress(c.f, cloth, c.color2, c.color2)
+
+
+# {
+#   "責務": {"crown": "王冠を作る"},
+#   "処理": ["段フリルドレスの型の王冠を呼ぶ"],
+#   "引数": {"c": "部品の情報"},
+#   "戻り値": []
+# }
+def crown(c):
+    TIER.crown(c.f)
+
+
+# {
+#   "責務": {"cat_hood": "かぶった状態の猫耳フードを作る"},
+#   "処理": ["猫耳パーカーの型のフードを呼ぶ"],
+#   "引数": {"c": "部品の情報"},
+#   "戻り値": []
+# }
+def cat_hood(c):
+    CAT.hood(c.f)
+
+
+# 設定の「作り」→ (部品を区別するキー, 作る処理)。キーは保存した衣装が参照するので変えない
+BUILDERS = {
+    "靴下": ("socks", socks),
+    "ローファー": ("shoes_loafer", lambda c: shoes(c, "loafer")),
+    "ストラップ靴": ("shoes_strap", lambda c: shoes(c, "strap")),
+    "スニーカー": ("shoes_sneaker", lambda c: shoes(c, "sneaker")),
+    "ブーツ": ("boots", boots),
+    "下駄": ("geta", geta),
+    "手袋": ("gloves", gloves),
+    "手首フリル": ("wrist_frill", wrist),
+    "ベレー帽": ("hat_beret", beret),
+    "麦わら帽子": ("hat_straw", straw_hat),
+    "メイドの頭飾り": ("headdress_maid", maid_headdress),
+    "フリルのカチューシャ": ("headdress_frill", frill_headdress),
+    "王冠": ("crown", crown),
+    "猫耳": ("cat_ears", cat_ears),
+    "猫耳フード": ("hood_up", cat_hood),
+    "肩かけかばん": ("bag", bag),
+    "マフラー": ("muffler", muffler),
+}
+# 設定の調整の名前 → 作る処理が c.p で読む名前
+PARAM_KEYS = {"はき口の高さ": "top", "筒の高さ": "top", "編み上げ": "laces", "手首側の端": "start", "左右": "side"}
+
+
+# {
+#   "責務": {"load_parts": "設定ファイルから小物の一覧を作る"},
+#   "処理": ["設定を読む", "項目ごとに作る処理を選び、色と調整の範囲を付けて部品にする"],
+#   "引数": {},
+#   "戻り値": {"parts": "部品の一覧 (設定に書いた順)"}
+# }
+def load_parts():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_accessories.json")
+    with open(path, encoding="utf-8") as fh:
+        settings = json.load(fh)
+    parts = []
+    for name, item in settings.items():
+        # "_" で始まる項目は説明なので部品にしない
+        if name.startswith("_"):
+            continue
+        key, build = BUILDERS[item["作り"]]
+        params = {PARAM_KEYS[label]: tuple(values) for label, values in item.get("調整", {}).items()}
+        # 色の指定がない部品は、型が持つ色のままにする
+        colors = {arg: tuple(item[label]) for label, arg in (("色", "color"), ("色2", "color2")) if label in item}
+        parts.append(part(key, name, item["分類"], build, params=params, **colors))
+    return parts
+
+
+PARTS = load_parts()
