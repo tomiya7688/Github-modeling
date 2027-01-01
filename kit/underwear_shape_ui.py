@@ -105,7 +105,6 @@ def rebuild(arm):
         bpy.data.collections.remove(made)
         context._track(arm, objs)
         # 素体と同じように、下着の下の肌は持たない (範囲は型の json)
-        wear.hollow_skin(body)
     finally:
         context._restore(arm, saved)
     ui.apply_visibility(arm)
