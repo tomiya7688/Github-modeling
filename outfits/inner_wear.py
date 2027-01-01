@@ -87,6 +87,7 @@ def underwear_layer(body, name, z0, z1, xmax, thick, material, leg=0.0):
             ob.modifiers.remove(m)
     bm = bmesh.new()
     bm.from_mesh(ob.data)
+    cut_underwear_shape(bm, skin, z0, z1, xmax, leg)
     bm.normal_update()
     for v, n in [(v, v.normal.copy()) for v in bm.verts]:
         v.co += n * thick
