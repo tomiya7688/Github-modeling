@@ -5,15 +5,21 @@
 #
 # ===== このファイルの地図 =====
 # export_fbx: 全体の流れ (対象を選ぶ → 写す → 整える → 書き出す → 片付ける)
-#   targets → prepare_mesh (隠れた肌と輪郭線を除く) → convert_material (画像の材質にする)
+#   targets → prepare_mesh (隠れた肌と輪郭線を除く) → export_atlas (画像を1枚に) → export_shapes (表情の名前)
 # DU_OT_export / DU_PT_export: 画面のボタンと欄
-import colorsys
+import importlib
+import json
 import os
 import sys
 
 import bmesh
 import bpy
-import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import export_atlas
+import export_shapes
 
 # 画像を置くフォルダ (FBX の隣に作る)
 TEXTURE_DIR = "textures"
@@ -74,129 +80,6 @@ def prepare_mesh(ob):
     me.update()
 
 
-# ===== 材質を画像の材質にする =====
-# {
-#   "責務": {"base_color": "トゥーン材質の元の色を取り出す"},
-#   "処理": ["影の混ぜ合わせを探し、明るい側につながる色を取る"],
-#   "引数": {"mat": "材質"},
-#   "戻り値": {"found": "(画像か None, 線形の色)。トゥーン材質でなければ None"}
-# }
-def base_color(mat):
-    if not mat.use_nodes:
-        return None
-
-    # {
-    #   "責務": {"source": "入力につながる元のソケットを返す"},
-    #   "処理": ["リンクの出力側を返す"],
-    #   "引数": {"socket": "入力"},
-    #   "戻り値": {"out": "出力ソケットか None"}
-    # }
-    def source(socket):
-        return socket.links[0].from_socket if socket.links else None
-
-    for n in mat.node_tree.nodes:
-        if n.type != "MIX" or n.data_type != "RGBA" or n.blend_type != "MIX":
-            continue
-        # 影の混ぜ合わせは「A = 元の色 × 影の色」「B = 元の色」の形になっている
-        a, b = source(n.inputs[6]), source(n.inputs[7])
-        if not a or not b or a.node.type != "MIX" or a.node.blend_type != "MULTIPLY" or source(a.node.inputs[6]) != b:
-            continue
-        tint = (1.0, 1.0, 1.0)
-        # 色を掛けてある画像は、掛ける色も取る
-        if b.node.type == "MIX" and b.node.blend_type == "MULTIPLY":
-            tint = tuple(b.node.inputs[7].default_value)[:3]
-            b = source(b.node.inputs[6])
-        if b.node.type == "TEX_IMAGE":
-            return b.node.image, tint
-        if b.node.type == "RGB":
-            return None, tuple(b.default_value)[:3]
-    return None
-
-
-# {
-#   "責務": {"recolor": "画面で付けた色相・彩度・明るさを色に反映する"},
-#   "処理": ["du_hsv ノードがあれば、同じ計算をする"],
-#   "引数": {"mat": "材質", "rgb": "(N, 3) の線形の色"},
-#   "戻り値": {"rgb": "変えた色"}
-# }
-def recolor(mat, rgb):
-    node = mat.node_tree.nodes.get("du_hsv")
-    if not node:
-        return rgb
-    hue = node.inputs["Hue"].default_value - 0.5
-    sat, val = node.inputs["Saturation"].default_value, node.inputs["Value"].default_value
-    # 同じ色が多いので、色の種類ごとに一度だけ計算する
-    colors, inverse = np.unique(np.round(rgb, 3), axis=0, return_inverse=True)
-    out = []
-    for c in colors:
-        h, s, v = colorsys.rgb_to_hsv(*c)
-        out.append(colorsys.hsv_to_rgb((h + hue) % 1.0, min(max(s * sat, 0.0), 1.0), v * val))
-    return np.array(out)[inverse.ravel()]
-
-
-# {
-#   "責務": {"to_srgb": "線形の色を画像の色にする"}, "処理": ["sRGB の式"],
-#   "引数": {"c": "線形の値"}, "戻り値": {"c": "sRGB の値"}
-# }
-def to_srgb(c):
-    c = np.clip(c, 0.0, 1.0)
-    return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1 / 2.4) - 0.055)
-
-
-# {
-#   "責務": {"save_image": "色を掛けた画像を PNG にする"},
-#   "処理": ["画素を読んで色を掛ける", "保存して読み込み直せる画像を返す"],
-#   "引数": {"mat": "材質", "image": "元の画像", "tint": "掛ける色", "path": "保存先"},
-#   "戻り値": {"out": "新しい画像"}
-# }
-def save_image(mat, image, tint, path):
-    w, h = image.size
-    pixels = np.empty(w * h * 4, dtype=np.float32)
-    image.pixels.foreach_get(pixels)
-    pixels = pixels.reshape(-1, 4)
-    # 色を掛ける必要がある時だけ、線形の色に直して計算する
-    if tuple(round(t, 4) for t in tint) != (1.0, 1.0, 1.0) or mat.node_tree.nodes.get("du_hsv"):
-        c = pixels[:, :3]
-        linear = np.where(c <= 0.04045, c / 12.92, np.power((c + 0.055) / 1.055, 2.4))
-        pixels[:, :3] = to_srgb(recolor(mat, linear * np.array(tint)))
-    out = bpy.data.images.new(os.path.basename(path), w, h, alpha=True)
-    out.pixels.foreach_set(pixels.astype(np.float32).ravel())
-    out.filepath_raw, out.file_format = path, "PNG"
-    out.save()
-    return out
-
-
-# {
-#   "責務": {"convert_material": "FBX に色が入る材質を作る"},
-#   "処理": ["元の色を取り出す", "Principled BSDF の材質にして色か画像をつなぐ"],
-#   "引数": {"mat": "元の材質", "name": "新しい材質名", "folder": "画像の保存先"},
-#   "戻り値": {"new": "材質と、作った画像 (無ければ None)"}
-# }
-def convert_material(mat, name, folder):
-    found = base_color(mat)
-    new = bpy.data.materials.new(name)
-    new.use_nodes = True
-    nt = new.node_tree
-    bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
-    bsdf.inputs["Roughness"].default_value = 1.0
-    if not found:
-        # トゥーンでない材質は、表示色だけ引き継ぐ
-        bsdf.inputs["Base Color"].default_value = mat.diffuse_color
-        return new, None
-    image, color = found
-    if image is None:
-        rgb = recolor(mat, np.array([color]))[0]
-        bsdf.inputs["Base Color"].default_value = (*rgb, 1.0)
-        new.diffuse_color = (*rgb, 1.0)
-        return new, None
-    out = save_image(mat, image, color, os.path.join(folder, name + ".png"))
-    tex = nt.nodes.new("ShaderNodeTexImage")
-    tex.image = out
-    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
-    nt.links.new(tex.outputs["Alpha"], bsdf.inputs["Alpha"])
-    return new, out
-
-
 # {
 #   "責務": {"join_meshes": "顔以外のメッシュを1つにまとめる"},
 #   "処理": ["表情キーがいちばん多いメッシュ (顔) を除いて結合する"],
@@ -232,9 +115,14 @@ def export_fbx(path):
     os.makedirs(folder, exist_ok=True)
     arm = next(o for o in bpy.context.view_layer.objects if o.type == "ARMATURE")
     sources = targets(arm)
+    # 開いたままの Blender でも、直した内容が使われるように読み直す
+    importlib.reload(export_atlas)
+    importlib.reload(export_shapes)
+    with open(os.path.join(HERE, "export_model.json"), encoding="utf-8") as f:
+        cfg = json.load(f)
     coll = bpy.data.collections.new("du_export")
     bpy.context.scene.collection.children.link(coll)
-    copies, materials, images, renamed = [], {}, [], []
+    copies, materials, images, renamed = [], [], [], []
     before = set(bpy.data.meshes)
     try:
         for src in sources:
@@ -248,15 +136,15 @@ def export_fbx(path):
             coll.objects.link(ob)
             copies.append(ob)
             prepare_mesh(ob)
-            # 同じ材質は1回だけ変換する
-            for i, mat in enumerate(ob.data.materials):
-                if mat not in materials:
-                    new, image = convert_material(mat, "mat_%02d" % len(materials), folder)
-                    materials[mat] = new
-                    images += [image] if image else []
-                ob.data.materials[i] = materials[mat]
-        # 結合すると写しの数が減るので、片付けの対象も入れ替える
+        # 画像は結合の前にまとめる (UV の名前がメッシュごとに違うため)
+        materials, images, count = export_atlas.build(copies, cfg, os.path.join(folder, "atlas.png"))
         copies = join_meshes(copies)
+        # 表情キーを持つ顔に名前を付けて、表情と口の形を足す
+        shapes = 0
+        for o in copies:
+            if o.data.shape_keys and any(k.name.startswith("target_") for k in o.data.shape_keys.key_blocks):
+                export_shapes.name_keys(o)
+                shapes += export_shapes.add_mixed(o, {**cfg["表情の名前"], **cfg["口の形"]})
         bpy.ops.object.select_all(action="DESELECT")
         for o in copies + [arm]:
             o.select_set(True)
@@ -266,7 +154,7 @@ def export_fbx(path):
                                  use_mesh_modifiers=False, add_leaf_bones=False, bake_anim=False,
                                  mesh_smooth_type="FACE", apply_scale_options="FBX_SCALE_ALL",
                                  path_mode="RELATIVE")
-        report = {"meshes": len(copies), "materials": len(materials),
+        report = {"meshes": len(copies), "materials": count, "shapes": shapes,
                   "faces": sum(len(o.data.polygons) for o in copies)}
     finally:
         # 途中で失敗しても、元のシーンに戻す
@@ -274,7 +162,7 @@ def export_fbx(path):
             bpy.data.objects.remove(o)
         for mesh in [m for m in bpy.data.meshes if m not in before]:
             bpy.data.meshes.remove(mesh)
-        for m in materials.values():
+        for m in materials:
             bpy.data.materials.remove(m)
         for i in images:
             bpy.data.images.remove(i)

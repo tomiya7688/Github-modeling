@@ -22,7 +22,7 @@ Blender の場所が違う場合は、環境変数 `BLENDER` に blender.exe の
 
 ## 現状
 - `models/` の VRoid 系モデルには、ボーンと表情モーフがあります。
-- FBX (Unity / VRChat 向け) は、着せ替えパネルの「書き出し」か `blender -b model.blend --python kit/export_model.py -- 出力.fbx` で作れます。トゥーンの影と輪郭線は入らないので、行き先のシェーダーで付けます。Unity での読み込みは未確認です。
+- FBX (Unity / VRChat 向け) は、着せ替えパネルの「書き出し」か `blender -b model.blend --python kit/export_model.py -- 出力.fbx` で作れます。画像は1枚、材質は不透明と透過の2つにまとまります。表情キーには A/I/U/E/O、Blink、Joy などと、VRChat の口の形 (vrc.v_*) の名前が付きます (割合と画像の大きさは `kit/export_model.json`)。トゥーンの影と輪郭線は入らないので、行き先のシェーダーで付けます。網やひし形模様の柄は地の色になります。Unity での読み込みは未確認です。
 - VRM と PMX の書き出しは未対応です。
 - `.glb` には輪郭線とトゥーンの影が入りません。
 - 髪は、板状や直線的に見える角度が残っています。

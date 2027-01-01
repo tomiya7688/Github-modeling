@@ -1,0 +1,43 @@
+{
+  "_説明": "書き出しの設定。画像の大きさは1辺の画素数。口の形と表情の名前は、元の表情キー (expressions.json の targets) を足し合わせる割合。",
+
+  "画像の大きさ": 2048,
+  "単色の大きさ": 8,
+  "模様の最大の大きさ": 1024,
+  "余白": 4,
+  "透過とみなす不透明度": 0.99,
+
+  "表情の名前": {
+    "A": {"MTH_A": 1.0},
+    "I": {"MTH_I": 1.0},
+    "U": {"MTH_U": 1.0},
+    "E": {"MTH_E": 1.0},
+    "O": {"MTH_O": 1.0},
+    "Blink": {"EYE_Close": 1.0},
+    "Blink_L": {"EYE_Close_L": 1.0},
+    "Blink_R": {"EYE_Close_R": 1.0},
+    "Joy": {"ALL_Joy": 1.0},
+    "Angry": {"ALL_Angry": 1.0},
+    "Fun": {"ALL_Fun": 1.0},
+    "Sorrow": {"ALL_Sorrow": 1.0},
+    "Surprised": {"ALL_Surprised": 1.0}
+  },
+
+  "口の形": {
+    "vrc.v_sil": {},
+    "vrc.v_pp": {"MTH_U": 0.1},
+    "vrc.v_ff": {"MTH_I": 0.3, "MTH_U": 0.2},
+    "vrc.v_th": {"MTH_A": 0.3, "MTH_I": 0.3},
+    "vrc.v_dd": {"MTH_A": 0.2, "MTH_I": 0.5},
+    "vrc.v_kk": {"MTH_E": 0.6},
+    "vrc.v_ch": {"MTH_I": 0.8, "MTH_U": 0.2},
+    "vrc.v_ss": {"MTH_I": 0.7},
+    "vrc.v_nn": {"MTH_I": 0.3, "MTH_E": 0.2},
+    "vrc.v_rr": {"MTH_U": 0.4, "MTH_E": 0.3},
+    "vrc.v_aa": {"MTH_A": 1.0},
+    "vrc.v_e": {"MTH_E": 1.0},
+    "vrc.v_ih": {"MTH_I": 1.0},
+    "vrc.v_oh": {"MTH_O": 1.0},
+    "vrc.v_ou": {"MTH_U": 1.0}
+  }
+}
