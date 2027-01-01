@@ -6,11 +6,16 @@
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
 _sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+import json
 import math
 
 import bpy, bmesh
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
+
+# 寸法と色は kit/inner_wear.json で変える
+with open(_os.path.join(_REPO, "kit", "inner_wear.json"), encoding="utf-8") as _f:
+    CFG = json.load(_f)
 
 
 # {
@@ -20,11 +25,15 @@ from mathutils.bvhtree import BVHTree
 #   "戻り値": {"m": "用途名 → 材質"}
 # }
 def underwear_materials(V):
-    return {"inner": V.toon("underwear_inner", color=V.lin((244, 232, 240)), shadow=(0.72, 0.64, 0.82)),
-            "outer": V.toon("underwear_outer", color=V.lin((250, 248, 253)), shadow=(0.70, 0.66, 0.84)),
-            "lace": V.mat("underwear_lace", (158, 217, 242)),
-            "ribbon": V.mat("underwear_ribbon", (250, 134, 176)),
-            "frill": V.mat("underwear_frill", (244, 236, 250), shadow=(0.62, 0.50, 0.82))}
+    made = {}
+    for use, c in CFG["材質"].items():
+        color = V.lin(tuple(c["色"]))
+        if use in ("inner", "outer"):           # 本体はトゥーン、飾りは単色
+            made[use] = V.toon(c["名前"], color=color, shadow=tuple(c["shadow"]))
+        else:
+            extra = {"shadow": tuple(c["shadow"])} if "shadow" in c else {}
+            made[use] = V.mat(c["名前"], tuple(c["色"]), **extra)
+    return made
 
 
 # {
@@ -51,7 +60,7 @@ def cut_underwear_shape(bm, skin, z0, z1, xmax, leg):
     bisect(bm, (0, 0, z1), (0, 0, 1))
     if leg:
         for sx in (1, -1):
-            bisect(bm, (sx * 0.02, 0, z0), (-sx * leg, 0, 1),
+            bisect(bm, (sx * CFG["脚ぐりの開始幅"], 0, z0), (-sx * leg, 0, 1),
                    [f for f in bm.faces if f.calc_center_median().x * sx > 0])
 
     # {
@@ -62,7 +71,7 @@ def cut_underwear_shape(bm, skin, z0, z1, xmax, leg):
     # }
     def outside(f):
         c = f.calc_center_median()
-        low = z0 + leg * max(abs(c.x) - 0.02, 0.0)
+        low = z0 + leg * max(abs(c.x) - CFG["脚ぐりの開始幅"], 0.0)
         return not (low <= c.z <= z1) or abs(c.x) > xmax
 
     bmesh.ops.delete(bm, context="FACES", geom=[f for f in bm.faces if outside(f)])
@@ -77,7 +86,7 @@ def cut_underwear_shape(bm, skin, z0, z1, xmax, leg):
 # }
 def underwear_layer(body, name, z0, z1, xmax, thick, material, leg=0.0):
     """肌のうち z0..z1 の帯を浮かせる。leg: 脚ぐりの切り上がり (中央から外へ上がる傾き)。"""
-    skin = {i for i, m in enumerate(body.data.materials) if "Body_00_SKIN" in m.name}
+    skin = {i for i, m in enumerate(body.data.materials) if CFG["肌の材質名"] in m.name}
     ob = body.copy()
     ob.data = body.data.copy()
     ob.name = name
@@ -119,13 +128,14 @@ def created_since(before):
 #   "戻り値": {"objs": "作ったオブジェクトの一覧"}
 # }
 def underwear_trim(V, ob, z, material, side=0):
-    ring = [v.co for v in ob.data.vertices if abs(v.co.z - z) < 0.004 and (not side or v.co.x * side > 0)]
-    if len(ring) < 8:
+    c_ = CFG["レース"]
+    ring = [v.co for v in ob.data.vertices if abs(v.co.z - z) < c_["縁を拾う幅"] and (not side or v.co.x * side > 0)]
+    if len(ring) < c_["最少点数"]:
         return []
     c = sum(ring, Vector()) / len(ring)
     ring = sorted(ring, key=lambda p: math.atan2(p.x - c.x, p.y - c.y))
     before = set(bpy.data.objects)
-    V.tube(ob.name + "_lace", [p.copy() for p in ring] + [ring[0].copy()], 0.0008, material, seg=6, cap=False, line=0)
+    V.tube(ob.name + "_lace", [p.copy() for p in ring] + [ring[0].copy()], c_["太さ"], material, seg=c_["分割"], cap=False, line=0)
     return created_since(before)
 
 
@@ -144,10 +154,10 @@ def lay_on(objs, ob):
         pts = [o.matrix_world @ v.co for v in o.data.vertices]
         back = min(p.y for p in pts)
         for v, p in zip(o.data.vertices, pts):
-            hit = tree.ray_cast(Vector((p.x, p.y + 0.08, p.z)), Vector((0, -1, 0)), 0.2)[0]
+            hit = tree.ray_cast(Vector((p.x, p.y + CFG["飾りの沿わせ方"]["光線の開始"], p.z)), Vector((0, -1, 0)), CFG["飾りの沿わせ方"]["光線の長さ"])[0]
             if hit is not None:
                 # 立体感は元の奥行きの 1 割だけ残す
-                v.co = inv @ Vector((p.x, hit.y + 0.0001 + (p.y - back) * 0.1, p.z))
+                v.co = inv @ Vector((p.x, hit.y + CFG["飾りの沿わせ方"]["浮き"] + (p.y - back) * CFG["飾りの沿わせ方"]["残す奥行き"], p.z))
     return objs
 
 
@@ -158,12 +168,14 @@ def lay_on(objs, ob):
 #   "戻り値": {"objs": "作ったオブジェクトの一覧"}
 # }
 def underwear_ribbon(V, name, ob, z, size, material):
-    near = [v.co for v in ob.data.vertices if abs(v.co.x) < 0.012 and abs(v.co.z - z) < 0.012]
+    c = CFG["リボン"]
+    w = c["中央を拾う幅"]
+    near = [v.co for v in ob.data.vertices if abs(v.co.x) < w and abs(v.co.z - z) < w]
     if not near:
         return []
-    y = max(c.y for c in near)
+    y = max(co.y for co in near)
     before = set(bpy.data.objects)
-    V.bow(name, Vector((0, y + 0.004, z)), Vector((0, 1, 0.1)), size, material, tail=0.8)
+    V.bow(name, Vector((0, y + c["浮き"], z)), Vector(c["向き"]), size, material, tail=c["垂れの長さ"])
     bpy.context.view_layer.update()
     return lay_on(created_since(before), ob)
 
@@ -174,8 +186,9 @@ def underwear_ribbon(V, name, ob, z, size, material):
 #   "引数": {"V": "vr_maid モジュール", "tree": "肌の判定", "material": "材質", "name": "名前の接頭辞", "z": "身頃の上端の高さ", "x": "左右の位置", "gap": "肌からの浮き", "w": "半分の幅"},
 #   "戻り値": {"straps": "肩ひもの一覧"}
 # }
-def bra_straps(V, tree, material, name, z, x, gap, w=0.006):
+def bra_straps(V, tree, material, name, z, x, gap, w=CFG["肩ひも"]["半分の幅"]):
     """前身頃の上端 → 肩 → 後ろ身頃の上端。肌に光線を当てて沿わせる。"""
+    c = CFG["肩ひも"]
     # {
     #   "責務": {"hit": "肌の手前の点を返す"},
     #   "処理": ["光線を当てて当たった点を浮かせる"],
@@ -185,13 +198,14 @@ def bra_straps(V, tree, material, name, z, x, gap, w=0.006):
     def hit(origin, d):
         h = tree.ray_cast(origin, d)
         # 体を外れた光線が脚や足に当たると肩ひもが下まで伸びるので、身頃より下の点は捨てる
-        return None if h[0] is None or h[0].z < z - 0.05 else h[0] - d * gap
+        return None if h[0] is None or h[0].z < z - c["下側の許容"] else h[0] - d * gap
 
     straps = []
+    n, top_z, reach = c["分割数"], c["肩の高さ"], c["前後の光線の距離"]
     for sx in (1, -1):
-        front = [hit(Vector((sx * x, 0.6, z + (1.385 - z) * t / 8)), Vector((0, -1, 0))) for t in range(9)]
-        top = [hit(Vector((sx * x, y, 1.40)), Vector((0, 0, -1))) for y in (0.02, 0.0, -0.02)]   # 頭に当てない高さから
-        back = [hit(Vector((sx * x, -0.6, z + (1.385 - z) * t / 8)), Vector((0, 1, 0))) for t in range(8, -1, -1)]
+        front = [hit(Vector((sx * x, reach, z + (top_z - z) * t / n)), Vector((0, -1, 0))) for t in range(n + 1)]
+        top = [hit(Vector((sx * x, y, c["上の光線の高さ"])), Vector((0, 0, -1))) for y in c["肩の上の奥行き"]]   # 頭に当てない高さから
+        back = [hit(Vector((sx * x, -reach, z + (top_z - z) * t / n)), Vector((0, 1, 0))) for t in range(n, -1, -1)]
         pts = [p for p in front + top + back if p is not None]
         verts = [p + Vector((dx, 0, 0)) for p in pts for dx in (-w, w)]
         straps.append(V.mesh_obj(name + "_strap", verts, V.grid_faces(len(pts), 2), material, line=0))
@@ -206,20 +220,33 @@ def bra_straps(V, tree, material, name, z, x, gap, w=0.006):
 # }
 def drawers_hem(V, drawers, frill_m, lace):
     # ドロワーズの裾: 脚ごとのフリルと水色の縁
+    trim, hem = CFG["レース"], CFG["裾"]
+    z = CFG["本体"]["drawers"]["下端"]
     made = []
     for side in (1, -1):
-        ring = [v.co.copy() for v in drawers.data.vertices if abs(v.co.z - 0.755) < 0.004 and v.co.x * side > 0]
-        if len(ring) < 8:
+        ring = [v.co.copy() for v in drawers.data.vertices if abs(v.co.z - z) < trim["縁を拾う幅"] and v.co.x * side > 0]
+        if len(ring) < trim["最少点数"]:
             continue
         c = sum(ring, Vector()) / len(ring)
         ring.sort(key=lambda p: math.atan2(p.x - c.x, p.y - c.y))
         ring.append(ring[0].copy())
         out = [Vector((p.x - c.x, p.y - c.y, 0)).normalized() for p in ring]
         before = set(bpy.data.objects)
-        V.frill("drawers_frill", ring, [Vector((0, 0, -1))] * len(ring), out, 0.024, 16, 0.005, frill_m)
-        V.tube("drawers_hem", ring, 0.0028, lace, seg=6, cap=False, line=0)
+        V.frill("drawers_frill", ring, [Vector((0, 0, -1))] * len(ring), out, hem["フリルの幅"], hem["ひだの数"], hem["波の高さ"], frill_m)
+        V.tube("drawers_hem", ring, hem["縁の太さ"], lace, seg=hem["分割"], cap=False, line=0)
         made += created_since(before)
     return made
+
+
+# {
+#   "責務": {"layer_from_config": "設定の寸法で下着の本体を1枚作る"},
+#   "処理": ["設定を読んで帯を作る"],
+#   "引数": {"body": "体", "name": "設定の本体の名前", "m": "材質の辞書"},
+#   "戻り値": {"ob": "下着の本体"}
+# }
+def layer_from_config(body, name, m):
+    c = CFG["本体"][name]
+    return underwear_layer(body, name, c["下端"], c["上端"], c["幅"], c["浮き"], m[c["材質"]], leg=c["脚ぐり"])
 
 
 # {
@@ -229,7 +256,7 @@ def drawers_hem(V, drawers, frill_m, lace):
 #   "戻り値": {"ob": "ショーツ"}
 # }
 def make_panties(body, m):
-    return underwear_layer(body, "panties", 0.825, 0.945, 0.20, 0.0001, m["inner"], leg=0.55)
+    return layer_from_config(body, "panties", m)
 
 
 # {
@@ -240,7 +267,7 @@ def make_panties(body, m):
 # }
 def make_drawers(body, m):
     # 体に沿う形。大きくふくらませるとスカートの腰まわりが太って見える
-    return underwear_layer(body, "drawers", 0.755, 0.995, 0.22, 0.0006, m["outer"])
+    return layer_from_config(body, "drawers", m)
 
 
 # {
@@ -250,7 +277,7 @@ def make_drawers(body, m):
 #   "戻り値": {"ob": "ブラ"}
 # }
 def make_bra(body, m):
-    return underwear_layer(body, "bra", 1.195, 1.305, 0.135, 0.0001, m["inner"])
+    return layer_from_config(body, "bra", m)
 
 
 # {
@@ -260,9 +287,10 @@ def make_bra(body, m):
 #   "戻り値": {"objs": "作ったオブジェクトの一覧"}
 # }
 def make_laces(V, drawers, bra, m):
-    made = underwear_trim(V, drawers, 0.995, m["lace"])
-    made += underwear_trim(V, bra, 1.195, m["lace"])
-    made += underwear_trim(V, bra, 1.305, m["lace"])
+    layers = {"drawers": drawers, "bra": bra}
+    made = []
+    for name, edge in CFG["レース"]["付ける縁"]:
+        made += underwear_trim(V, layers[name], CFG["本体"][name][edge], m["lace"])
     return made
 
 
@@ -273,9 +301,10 @@ def make_laces(V, drawers, bra, m):
 #   "戻り値": {"straps": "肩ひもの一覧"}
 # }
 def make_bra_straps(V, body, m):
-    skin = {i for i, mm in enumerate(body.data.materials) if "Body_00_SKIN" in mm.name}
-    tree = V.bvh_of(body, pred=lambda c: abs(c.x) < 0.2, mats=skin)
-    return bra_straps(V, tree, m["outer"], "bra", 1.29, 0.062, 0.003)
+    c = CFG["肩ひも"]
+    skin = {i for i, mm in enumerate(body.data.materials) if CFG["肌の材質名"] in mm.name}
+    tree = V.bvh_of(body, pred=lambda p: abs(p.x) < c["肌を探す幅"], mats=skin)
+    return bra_straps(V, tree, m[c["材質"]], "bra", c["身頃の上端"], c["左右の位置"], c["浮き"], c["半分の幅"])
 
 
 # {
@@ -285,9 +314,10 @@ def make_bra_straps(V, body, m):
 #   "戻り値": {"objs": "作ったオブジェクトの一覧"}
 # }
 def make_ribbons(V, panties, drawers, bra, m):
-    made = underwear_ribbon(V, "bra_bow", bra, 1.262, 0.017, m["ribbon"])
-    made += underwear_ribbon(V, "panties_bow", panties, 0.938, 0.010, m["ribbon"])
-    made += underwear_ribbon(V, "drawers_bow", drawers, 0.985, 0.022, m["ribbon"])
+    layers = {"bra": bra, "panties": panties, "drawers": drawers}
+    made = []
+    for name, c in CFG["リボン"]["順番"].items():
+        made += underwear_ribbon(V, name + "_bow", layers[name], c["高さ"], c["大きさ"], m[CFG["リボン"]["材質"]])
     return made
 
 
