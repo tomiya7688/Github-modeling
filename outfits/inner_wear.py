@@ -116,37 +116,4 @@ def _covered_faces(body, bm, key):
     return [f for f in bm.faces if f.material_index in skin and covered(f)]
 
 
-# {
-#   "責務": {"is_hollow": "下着の下の肌がもう抜けているかを返す"},
-#   "処理": ["抜く範囲に肌の面が残っているかを見る"],
-#   "引数": {"body": "体のオブジェクト", "key": "型のキー"},
-#   "戻り値": {"hollow": "抜けていれば True"}
-# }
-def is_hollow(body, key=DEFAULT):
-    bm = bmesh.new()
-    bm.from_mesh(body.data)
-    found = _covered_faces(body, bm, key)
-    bm.free()
-    return not found
 
-
-# {
-#   "責務": {"hollow_skin": "下着の下にあたる肌の面をなくす"},
-#   "処理": ["抜く前の形を控える", "範囲の面を消す"],
-#   "引数": {"body": "体のオブジェクト", "key": "型のキー"},
-#   "戻り値": []
-# }
-def hollow_skin(body, key=DEFAULT):
-    # 服や下着を作り直せるように、最初に抜く前の形を控える (体と一緒に保存される)
-    if FULL_KEY not in body:
-        full = body.data.copy()
-        full.name = "Body_full"
-        body[FULL_KEY] = full
-    bm = bmesh.new()
-    bm.from_mesh(body.data)
-    drop = _covered_faces(body, bm, key)
-    print("HOLLOW", len(drop), "faces")
-    # 頂点は残して面だけ消す。頂点の番号が変わると表情や体型調整がずれる
-    bmesh.ops.delete(bm, context="FACES_ONLY", geom=drop)
-    bm.to_mesh(body.data)
-    bm.free()
