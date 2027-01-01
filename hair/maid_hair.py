@@ -26,6 +26,7 @@ import bpy, bmesh, colorsys, math, os, random, sys
 from mathutils import Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hair_parts
 import hair_style
 from hair_style import HEAD_BONE
 
@@ -92,51 +93,12 @@ CROWN = {"radial": [(az, -32 if abs(az - 180) < 70 else -12 if abs(az - 180) < 1
          "twist": 7, "w": 0.047, "top": (-36, -13, 11, 35)}
 
 # 前髪: (名前, 根元 x, [(x, z) ...], 幅, 浮き)。中央は交差させ、目の上は隙間を空ける
-BANGS = [
-        # 中央: 眉間へ落ちる束と、それを斜めに横切る束
-        ("b_mid", 0.022, [(0.012, 0.165), (0.004, 0.122), (-0.004, 0.084), (-0.009, 0.050)], 0.022, 0.0075),
-        ("b_cross", -0.020, [(-0.014, 0.168), (-0.004, 0.130), (0.009, 0.102), (0.019, 0.078)], 0.020,
-         0.0100),
-        ("b_mid2", -0.004, [(-0.012, 0.160), (-0.018, 0.122), (-0.017, 0.094), (-0.011, 0.074)], 0.016,
-         0.0045),
-        # +x 側: 外へ流れる束
-        ("b_r1", 0.012, [(0.026, 0.166), (0.034, 0.128), (0.033, 0.104), (0.023, 0.083)], 0.028, 0.0050),
-        ("b_r2", 0.028, [(0.047, 0.164), (0.058, 0.128), (0.058, 0.106), (0.049, 0.087)], 0.026, 0.0035),
-        ("b_rw", 0.018, [(0.030, 0.155), (0.038, 0.118), (0.045, 0.098), (0.040, 0.083)], 0.006, 0.0095),
-        ("b_r3", 0.044, [(0.068, 0.152), (0.079, 0.114), (0.080, 0.082), (0.070, 0.048)], 0.024, 0.0060),
-        # 下に敷く束 (すき間を少しだけ埋める)
-        ("b_u1", 0.022, [(0.024, 0.165), (0.027, 0.130), (0.024, 0.106), (0.012, 0.086)], 0.022, 0.0015),
-        ("b_u2", -0.026, [(-0.026, 0.165), (-0.030, 0.130), (-0.026, 0.108), (-0.015, 0.090)], 0.022, 0.0015),
-        ("b_u3", 0.040, [(0.055, 0.155), (0.069, 0.118), (0.068, 0.095), (0.060, 0.080)], 0.022, 0.0012),
-        ("b_u4", -0.044, [(-0.058, 0.155), (-0.070, 0.116), (-0.070, 0.095), (-0.063, 0.078)], 0.022, 0.0012),
-        # -x 側
-        ("b_l1", -0.016, [(-0.030, 0.166), (-0.038, 0.128), (-0.037, 0.103), (-0.027, 0.084)], 0.029, 0.0050),
-        ("b_l2", -0.034, [(-0.050, 0.163), (-0.061, 0.127), (-0.060, 0.102), (-0.053, 0.086)], 0.025, 0.0035),
-        ("b_lw", -0.010, [(-0.026, 0.152), (-0.041, 0.116), (-0.048, 0.098), (-0.058, 0.078)], 0.006, 0.0095),
-        ("b_l3", -0.048, [(-0.070, 0.150), (-0.080, 0.110), (-0.079, 0.078), (-0.069, 0.050)], 0.024, 0.0060),
-]
+BANGS = hair_parts.BANGS
 
 # もみあげと横 (右側を書いて左右に写す)。("clear", x, y, z) は胸より手前へ
 # ===== 顔まわり =====
-FRAME = [
-    {"name": "frame", "w": 0.028, "th": 0.009, "face": "head", "prof": (0.55, 0.4, 1.7),
-     "pts": [(0.040, 0.066, 0.200), (0.083, 0.078, 0.140), (0.101, 0.066, 0.065), (0.101, 0.062, -0.002),
-             (0.091, 0.068, -0.052), (0.068, 0.078, -0.082)]},
-    {"name": "frame2", "w": 0.034, "th": 0.009, "face": "head", "prof": (0.55, 0.45, 1.5),
-     "pts": [(0.060, 0.050, 0.195), (0.100, 0.052, 0.125), (0.110, 0.055, 0.045), (0.108, 0.056, -0.040),
-             (0.122, 0.058, -0.100), (0.118, 0.062, -0.140)]},
-]
-SIDES = [
-    {"name": "side", "w": 0.024, "th": 0.008, "prof": (0.6, 0.35, 1.3),
-     "pts": [(0.075, 0.035, 0.175), (0.109, 0.040, 0.070), (0.112, 0.048, -0.020),
-             ("clear", 0.106, 0.050, -0.095),
-             ("clear", 0.130, 0.050, -0.170), ("clear", 0.122, 0.050, -0.240),
-             ("clear", 0.140, 0.045, -0.290)]},
-    {"name": "sidew", "w": 0.007, "th": 0.0035, "gap": 0.008, "prof": (0.6, 0.3, 1.5),
-     "pts": [(0.085, 0.030, 0.150), (0.116, 0.035, 0.040), (0.106, 0.045, -0.060),
-             ("clear", 0.140, 0.040, -0.125),
-             ("clear", 0.160, 0.035, -0.200), ("clear", 0.150, 0.030, -0.265)]},
-]
+FRAME = hair_parts.FRAME
+SIDES = hair_parts.SIDES
 
 # ツインテールの毛先の大束 3 つ: (カール角。+ で外へ)
 # ===== ツインテールの房 =====
@@ -275,11 +237,12 @@ def ponytail_definition():
 #   "引数": {"key": "髪型の名前"},
 #   "戻り値": {"definition": "区分名 → 定義の辞書"}
 # }
-def definition(key):
+def definition(key, front=None, side=None):
     """髪型 key の区分ごとの定義。"""
     builders = {"twintail": twintail_definition, "long": long_definition, "bob": bob_definition,
                 "ponytail": ponytail_definition}
-    return builders[key]()
+    # 前髪と横髪は、指定があれば差し替える
+    return hair_parts.choose(builders[key](), front, side, (BANGS, FRAME, SIDES))
 
 
 # {
@@ -288,8 +251,8 @@ def definition(key):
 #   "引数": {"key": "髪型の名前", "color": "色の指定"},
 #   "戻り値": {"style": "Builder に渡す定義"}
 # }
-def style_of(key, color=None):
-    return dict(definition(key), palette=palette(color))
+def style_of(key, color=None, front=None, side=None):
+    return dict(definition(key, front, side), palette=palette(color))
 
 
 # ===== 生成と取り付け =====
@@ -312,10 +275,10 @@ def clamp(name, v):
 #   "戻り値": {"headhair": "頭の髪", "back_hair": "長い髪 (無い髪型は空)"}
 # }
 def meshes(V, arm, face, body, head, key, length=1.0, volume=1.0, spread=1.0, bang_length=1.0, color=None,
-           prefix=""):
+           prefix="", front=None, side=None):
     """(頭の髪, 長い髪) のオブジェクトを作る (基本姿勢の座標)。長い髪が無い髪型は空のメッシュ。"""
     # 定義と倍率で房を組み立て、2つのメッシュにする
-    b = hair_style.Builder(V, head, face, body, style_of(key, color), clamp("length", length),
+    b = hair_style.Builder(V, head, face, body, style_of(key, color, front, side), clamp("length", length),
                            clamp("volume", volume), clamp("spread", spread),
                            clamp("bang_length", bang_length))
     A, B = b.build()
@@ -448,8 +411,11 @@ def remove_pins():
 #   "引数": {"bvh": "髪の判定", "head": "頭の骨の位置", "x": "左右の位置", "z": "高さ"},
 #   "戻り値": {"y": "前後の位置"}
 # }
-def hair_surface_y(bvh, head, x, z):
+def hair_surface_y(bvh, head, x, z, skin=None):
     hit = bvh.ray_cast(Vector((x, 0.6, z)), Vector((0, -1, 0)))
+    # 髪の無い場所では顔の表面を使い、飾りが手前に浮かないようにする
+    if not hit[0] and skin:
+        hit = skin.ray_cast(Vector((x, 0.6, z)), Vector((0, -1, 0)))
     return hit[0].y if hit[0] else head.y + 0.09
 
 
@@ -460,12 +426,12 @@ def hair_surface_y(bvh, head, x, z):
 #   "引数": {"V": "vr_maid モジュール", "arm": "アーマチュアオブジェクト", "bvh": "髪の判定", "head": "頭の骨の位置", "q": "中心", "bar": "材質"},
 #   "戻り値": []
 # }
-def add_cross_pin(V, arm, bvh, head, q, bar):
+def add_cross_pin(V, arm, bvh, head, q, bar, skin=None):
     # ×の形の2本の棒
     for i, ang in enumerate((0.5, -0.5)):
         d = Vector((math.cos(ang), 0, math.sin(ang))) * 0.023
         pts = [q + d * t for t in (-1, -0.5, 0, 0.5, 1)]
-        ys = [hair_surface_y(bvh, head, pt.x, pt.z) for pt in pts]
+        ys = [hair_surface_y(bvh, head, pt.x, pt.z, skin) for pt in pts]
         # 房の段差に沈まないよう、直線のまま全体を手前へ出す
         slope = (ys[-1] - ys[0]) / 4
         mid = max(y - slope * (j - 2) for j, y in enumerate(ys)) + 0.0055 + 0.002 * i
@@ -486,6 +452,7 @@ def place_pins(V, arm, hair):
     head = mw @ arm.data.bones[HEAD_BONE].head_local
     remove_pins()
     bvh = V.bvh_of(hair)
+    skin = V.bvh_of(find_mesh("Face_00_SKIN"))
     V.MATS.setdefault("hotpink", V.mat("hotpink", (246, 110, 158), gloss=0.9))
     lilac, hot = V.mat("lilac", (214, 180, 246), gloss=0.9), V.MATS["hotpink"]
     bar_a = V.mat("pin", (246, 130, 184), gloss=0.9)
@@ -494,11 +461,11 @@ def place_pins(V, arm, hair):
     for x, z, sz, m_, bar, roll in ((0.069, 0.154, 0.021, lilac, bar_a, 0.3),
                                     (-0.073, 0.136, 0.022, hot, bar_b, -0.25)):
         z += head.z
-        ymax = max(hair_surface_y(bvh, head, x + dx, z + dz)
+        ymax = max(hair_surface_y(bvh, head, x + dx, z + dz, skin)
                    for dx in (-0.012, 0, 0.012) for dz in (-0.012, 0, 0.012))
         p = Vector((x, ymax + 0.008, z))
         V.heart("pin_heart", p, Vector((x * 4, 1, 0.25)), sz, m_, roll=roll, group=HEAD_BONE, arm=arm)
-        add_cross_pin(V, arm, bvh, head, Vector((x * 1.04, 0, z - 0.029)), bar)
+        add_cross_pin(V, arm, bvh, head, Vector((x * 1.04, 0, z - 0.029)), bar, skin)
 
 
 # ===== 頭の房と猫耳の分離 =====
@@ -629,7 +596,8 @@ def add_pony_ribbon(V, arm, head, c):
 #   "引数": {"V": "vr_maid モジュール", "arm": "アーマチュアオブジェクト", "key": "髪型の名前", "length": "長さの倍率", "volume": "ボリュームの倍率", "spread": "広がりの倍率", "bang_length": "前髪の長さの倍率", "color": "色の名前か (r, g, b)。None は藤色"},
 #   "戻り値": {"c": "髪型のコレクション"}
 # }
-def make(V, arm, key=DEFAULT_STYLE, length=1.0, volume=1.0, spread=1.0, bang_length=1.0, color=None):
+def make(V, arm, key=DEFAULT_STYLE, length=1.0, volume=1.0, spread=1.0, bang_length=1.0, color=None,
+         front=None, side=None):
     """髪型 key を作り直してコレクション "hair_<key>" に入れ、そのコレクションを返す。表示の切り替えはしない。"""
     if key not in STYLES:
         raise KeyError(key)
@@ -638,7 +606,8 @@ def make(V, arm, key=DEFAULT_STYLE, length=1.0, volume=1.0, spread=1.0, bang_len
     remove_objects(c)
     head = arm.matrix_world @ arm.data.bones[HEAD_BONE].head_local
     objs = list(meshes(V, arm, find_mesh("Face_00_SKIN"), find_mesh("Body_00_SKIN"), head, key,
-                       length, volume, spread, bang_length, color, prefix=key + "_"))
+                       length, volume, spread, bang_length, color, prefix=key + "_",
+                       front=front, side=side))
     # 骨に付けて輪郭線を付け、なじませてからコレクションに入れる
     for o in objs:
         attach(arm, o)
@@ -658,9 +627,10 @@ def make(V, arm, key=DEFAULT_STYLE, length=1.0, volume=1.0, spread=1.0, bang_len
 #   "引数": {"V": "vr_maid モジュール", "arm": "アーマチュアオブジェクト", "key": "髪型の名前", "length": "長さの倍率", "volume": "ボリュームの倍率", "spread": "広がりの倍率", "bang_length": "前髪の長さの倍率", "color": "色の名前か (r, g, b)。None は藤色"},
 #   "戻り値": {"c": "髪型のコレクション"}
 # }
-def set_style(V, arm, key=DEFAULT_STYLE, length=1.0, volume=1.0, spread=1.0, bang_length=1.0, color=None):
+def set_style(V, arm, key=DEFAULT_STYLE, length=1.0, volume=1.0, spread=1.0, bang_length=1.0, color=None,
+              front=None, side=None):
     """髪型を作り直して表示し、他の髪型を隠す。髪飾りと結び目のリボンも合わせる。"""
-    c = make(V, arm, key, length, volume, spread, bang_length, color)
+    c = make(V, arm, key, length, volume, spread, bang_length, color, front, side)
     # 他の髪型のコレクションを隠す
     for other in STYLES:
         col = bpy.data.collections.get("hair_" + other)

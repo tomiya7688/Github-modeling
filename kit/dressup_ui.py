@@ -503,6 +503,9 @@ def setup(context=None):
     arm = find_arm(context)
     # 二度目以降は初期化しない (利用者の選択を上書きしないため)
     if arm and arm.get("du_ready"):
+        # 前の版で準備して保存した素体は、ここで元の髪を分ける
+        if kit_module("hair_original", True).adopt(arm):
+            vb()._cache.clear()
         kit_module("mouth").refresh(arm)
         return arm
     # 頭の骨と Body が無ければキットの素体ではないとみなす
@@ -512,6 +515,8 @@ def setup(context=None):
     _classify_accessories(scene)
     scene.view_settings.view_transform = "Standard"      # トゥーンの色がそのまま出る表示
     # 体 → 髪 → 服の順。服を着せる前に体の元の形を記録しておく必要がある
+    # 元の髪を髪型の1つに分ける。体型調整が元の形を覚える前に行う
+    kit_module("hair_original", True).separate()
     _setup_body(arm)
     _setup_hair(arm)
     _setup_wear(arm)
@@ -573,13 +578,15 @@ def _setup_body(arm):
 #   "戻り値": []
 # }
 def _setup_hair(arm):
+    original = bool(bpy.data.collections.get("hair_original"))
     # 作成済みの髪が表示されていればその型を引き継ぐ。調整値の 1.0 は標準の倍率
-    arm["du_hair"] = {"key": current("hair_") or "twintail", "color": "lilac",
+    arm["du_hair"] = {"key": "original" if original else current("hair_") or "twintail", "color": "lilac",
                       **{k: 1.0 for k in HAIR_LABELS}}
     keys = _built("hair_")
     if keys:
         # 複数の髪型が重なって表示されないようにする
-        _show_only("hair_", current("hair_") or ("twintail" if "twintail" in keys else keys[0]))
+        _show_only("hair_", "original" if original else
+                   current("hair_") or ("twintail" if "twintail" in keys else keys[0]))
 
 
 # {
@@ -1008,8 +1015,8 @@ def catalog(kind):
     # 定義の辞書を書き換えないように写しを作る
     out = dict(getattr(mod, "OUTFITS" if kind == "outfit_" else "STYLES", {}))
     for k in _built(kind):
-        # 定義が無く blend にだけある物は、キーをそのまま表示名にする
-        out.setdefault(k, k)
+        # 定義が無く blend にだけある物は、キーをそのまま表示名にする (元の髪は名前を付ける)
+        out.setdefault(k, "元の髪" if kind == "hair_" and k == "original" else k)
     return out
 
 
@@ -2103,6 +2110,19 @@ def set_hair(arm, **changes):
     mh = hair_module()
     h = dict(arm["du_hair"])
     h.update(changes)
+    if h["key"] == "original":
+        # 元の髪は作り直せない。前髪か横髪を選んだ時は、形が近いツインテールに切り替える
+        if changes.keys() & {"front", "side"}:
+            h["key"] = "twintail"
+        else:
+            with at_default_size(arm):
+                _remove_hair_ornaments()
+            _show_only("hair_", "original")
+            arm["du_hair"] = h
+            return
+    # 別の髪型を出す時は、元の髪を隠す
+    if "original" in _built("hair_"):
+        _set_hidden(bpy.data.collections["hair_original"], True)
     # 画面の外から呼ばれても、範囲内の値にする
     for n in HAIR_LABELS:
         h[n] = mh.clamp(n, h[n])
@@ -2140,7 +2160,8 @@ def _build_hair(arm, h):
     mh, V = hair_module(), maker()
     color = None if h["color"] == "lilac" else h["color"]          # 藤色は元の色
     V.MATS.clear()                       # 消えた材質を使い回さない
-    mh.set_style(V, arm, h["key"], h["length"], h["volume"], h["spread"], h["bang_length"], color)
+    mh.set_style(V, arm, h["key"], h["length"], h["volume"], h["spread"], h["bang_length"], color,
+                 h.get("front"), h.get("side"))
 
 
 # ---------------------------------------------------------------- 色と靴下
@@ -2310,6 +2331,17 @@ def _size_prop(name, label):
     # step は 1/100 単位。身長は cm、他は倍率なので刻みを変える
     return bpy.props.FloatProperty(name=label, min=lo, max=hi, step=50 if name == "height" else 1,
                                    precision=1 if name == "height" else 2, get=get, set=set_)
+
+
+# {
+#   "責務": {"_part_names": "前髪か横髪の型の一覧を作る"},
+#   "処理": ["おまかせ と parts.json の型の名前を並べる"],
+#   "引数": {"kind": "前髪 か 横髪"},
+#   "戻り値": {"names": "キー → 表示名"}
+# }
+def _part_names(kind):
+    parts = kit_module("hair_parts", True)
+    return {n: n for n in (parts.AUTO, *parts.CFG[kind])}
 
 
 # {
@@ -2705,6 +2737,12 @@ def _hair_select_props():
     return {
         "hair": _enum("髪型", "hair", lambda: catalog("hair_"), lambda: current("hair_"),
                       lambda arm, k: set_hair(arm, key=k)),
+        "h_front": _enum("前髪", "h_front", lambda: _part_names("前髪"),
+                         lambda: _ready()["du_hair"].get("front", "おまかせ") if _ready() else "おまかせ",
+                         lambda arm, k: set_hair(arm, front=k)),
+        "h_side": _enum("横髪", "h_side", lambda: _part_names("横髪"),
+                        lambda: _ready()["du_hair"].get("side", "おまかせ") if _ready() else "おまかせ",
+                        lambda arm, k: set_hair(arm, side=k)),
         "hair_color": _enum("髪の色", "hair_color", lambda: {k: HAIR_COLOR_NAMES.get(k, k) for k in mh.COLORS},
                             lambda: _ready()["du_hair"]["color"] if _ready() else "lilac",
                             lambda arm, k: set_hair(arm, color=k)),
@@ -3506,6 +3544,9 @@ class DU_PT_hair(_Panel, bpy.types.Panel):
         col, p = self.layout.column(align=True), context.scene.dressup
         col.enabled = bool(_ready(context))
         col.prop(p, "hair")
+        col.label(text="下の2つは「髪型」(後ろ髪) と自由に組み合わせられます")
+        col.prop(p, "h_front")
+        col.prop(p, "h_side")
         col.prop(p, "hair_color")
         for n in HAIR_LABELS:
             col.prop(p, "h_" + n, slider=True)
