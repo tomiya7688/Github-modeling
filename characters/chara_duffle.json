@@ -2,7 +2,7 @@
  "reference": "refs/presets/duffle_coat.jpg",
  "outfit": "preset_duffle_coat",
  "remove": ["flower_"],
- "hide_underwear": ["drawers"],
+ "hide_underwear": [],
  "hair": [232, 194, 128],
  "hair_tip": [250, 240, 222],
  "streak": [112, 82, 68],

@@ -5,7 +5,7 @@
  "reference": "refs/next/wamaid_purple.png",
  "output": "output/wamaid",
  "hidden_materials": ["Tops", "Shoes"],
- "hidden_underwear": ["drawers", "strap"],
+ "hidden_underwear": ["strap"],
  "skin": {"shadow": [0.86, 0.66, 0.68], "lit_range": [-0.2, 0.3]},
  "pose": {
   "arms": {"R": {"wrist": [0.33, 0.04, 0.95], "pole": [0.4, -1, 0], "aim": [0.25, 0.1, -1], "palm": [-1, 0.1, -0.1]},

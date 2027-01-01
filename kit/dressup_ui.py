@@ -1207,14 +1207,10 @@ def _show_inner(arm, inner):
         chosen |= set(objs)
     for o in inner.objects:
         o.hide_viewport = o.hide_render = o not in chosen
-    # ドロワーズはふわっとしたスカートの時だけ重ね、他はショーツだけにする
-    outfits = kit_module("outfits")
-    dressed = "du_on" in arm and "bottom" in SLOTS and worn(arm, "bottom")   # 骨の無い素体は服の枠が無い
-    key = pick(arm, "bottom") if dressed else None
-    if outfits and not (key and outfits.is_fluffy(bpy.data.collections.get("outfit_" + key))):
-        for o in inner.objects:
-            if o.name.startswith("drawers"):
-                o.hide_viewport = o.hide_render = True
+    # 以前の作りで保存した素体は下着にドロワーズがある。今は服の側で作るので隠す
+    for o in inner.objects:
+        if o.name.startswith("drawers"):
+            o.hide_viewport = o.hide_render = True
 
 # {
 #   "責務": {"set_outfit": "枠の服を指定の衣装にして着る"},
@@ -1257,8 +1253,8 @@ def inner_objects(slot, item):
     if not inner:
         return []
     if item == "default":
-        # default は素体に元からある下着。下はショーツとドロワーズの 2 つで 1 組
-        heads = ("bra",) if slot == "upper" else ("panties", "drawers")
+        # default は素体に元からある下着。上はブラ、下はショーツ
+        heads = ("bra",) if slot == "upper" else ("panties",)
     else:
         # 差し替え品は add_inner や _create_inner が付けた接頭辞で見分ける
         heads = (f"inner_{slot}_{item}_",)

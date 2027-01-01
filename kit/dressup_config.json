@@ -18,7 +18,7 @@
     "upper": {"default": ["ブラジャー", null, null],
               "tank": ["タンクトップ", "top", {"sleeve": 0.0, "hem_z": 1.02}],
               "tshirt": ["Tシャツ", "top", {"sleeve": 0.35, "hem_z": 1.0}]},
-    "lower": {"default": ["ショーツとドロワーズ", null, null],
+    "lower": {"default": ["ショーツ", null, null],
               "short_thigh": ["太もも丈の短パン", "pants", {"ankle_z": 0.70}],
               "short_knee": ["膝丈の短パン", "pants", {"ankle_z": 0.56}]}
   },

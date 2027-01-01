@@ -6,12 +6,12 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 # 設定の日本語の部品名と、Blender のオブジェクト名の対応
-PARTS = {"ショーツ": "panties", "ドロワーズ": "drawers", "ブラ": "bra"}
+PARTS = {"ショーツ": "panties", "ブラ": "bra"}
 
 
 # {
 #   "責務": {"underwear_materials": "下着の材質を用意する"},
-#   "処理": ["内側・外側・レース・リボン・フリルを作る"],
+#   "処理": ["内側・外側・レース・リボンを作る"],
 #   "引数": {"cfg": "下着の定義の設定", "V": "vr_maid モジュール"},
 #   "戻り値": {"m": "用途名 → 材質"}
 # }
@@ -239,37 +239,6 @@ def bra_straps(cfg, V, tree, material, name, z, x, gap, w=None):
 
 
 # {
-#   "責務": {"drawers_hem": "ドロワーズの裾のフリルと縁を作る"},
-#   "処理": ["脚ごとに裾を一周させて付ける"],
-#   "引数": {"cfg": "下着の定義の設定", "V": "vr_maid モジュール", "drawers": "ドロワーズ", "frill_m": "フリルの材質", "lace": "縁の材質"},
-#   "戻り値": {"objs": "作ったオブジェクトの一覧"}
-# }
-def drawers_hem(cfg, V, drawers, frill_m, lace):
-    # ドロワーズの裾: 脚ごとのフリルと水色の縁
-    trim, hem = cfg["レース"], cfg["裾"]
-    z = cfg["本体"]["ドロワーズ"]["下端"]
-    made = []
-    # 左右の脚を別々に処理する (side は x の符号)
-    for side in (1, -1):
-        # 裾の高さにある、その脚の側の頂点を集める
-        ring = [v.co.copy() for v in drawers.data.vertices if abs(v.co.z - z) < trim["縁を拾う幅"] and v.co.x * side > 0]
-        if len(ring) < trim["最少点数"]:
-            continue
-        # 脚の中心から見た角度の順に並べ、始点を足して輪を閉じる
-        c = sum(ring, Vector()) / len(ring)
-        ring.sort(key=lambda p: math.atan2(p.x - c.x, p.y - c.y))
-        ring.append(ring[0].copy())
-        # フリルが広がる向きは、脚の中心から外への水平方向
-        out = [Vector((p.x - c.x, p.y - c.y, 0)).normalized() for p in ring]
-        # 作った部品は前後の差分で拾う
-        before = set(bpy.data.objects)
-        V.frill("drawers_frill", ring, [Vector((0, 0, -1))] * len(ring), out, hem["フリルの幅"], hem["ひだの数"], hem["波の高さ"], frill_m)
-        V.tube("drawers_hem", ring, hem["縁の太さ"], lace, seg=hem["分割"], cap=False, line=0)
-        made += created_since(before)
-    return made
-
-
-# {
 #   "責務": {"layer_from_config": "設定の寸法で下着の本体を1枚作る"},
 #   "処理": ["設定を読んで帯を作る"],
 #   "引数": {"cfg": "下着の定義の設定", "body": "体", "name": "設定の本体の名前", "m": "材質の辞書"},
@@ -292,17 +261,6 @@ def make_panties(cfg, body, m):
 
 
 # {
-#   "責務": {"make_drawers": "ドロワーズの本体を作る"},
-#   "処理": ["肌から大きく浮かせた帯を作る"],
-#   "引数": {"cfg": "下着の定義の設定", "body": "体", "m": "材質の辞書"},
-#   "戻り値": {"ob": "ドロワーズ"}
-# }
-def make_drawers(cfg, body, m):
-    # 体に沿う形。大きくふくらませるとスカートの腰まわりが太って見える
-    return layer_from_config(cfg, body, "ドロワーズ", m)
-
-
-# {
 #   "責務": {"make_bra": "ブラの本体を作る"},
 #   "処理": ["胸の高さの帯を作る"],
 #   "引数": {"cfg": "下着の定義の設定", "body": "体", "m": "材質の辞書"},
@@ -314,13 +272,13 @@ def make_bra(cfg, body, m):
 
 # {
 #   "責務": {"make_laces": "下着の縁のレースを作る"},
-#   "処理": ["ドロワーズの上端とブラの上下に付ける"],
-#   "引数": {"cfg": "下着の定義の設定", "V": "vr_maid モジュール", "drawers": "ドロワーズ", "bra": "ブラ", "m": "材質の辞書"},
+#   "処理": ["ブラの上下に付ける"],
+#   "引数": {"cfg": "下着の定義の設定", "V": "vr_maid モジュール", "bra": "ブラ", "m": "材質の辞書"},
 #   "戻り値": {"objs": "作ったオブジェクトの一覧"}
 # }
-def make_laces(cfg, V, drawers, bra, m):
+def make_laces(cfg, V, bra, m):
     # どの部品のどの縁に付けるかは設定の「付ける縁」で決める
-    layers = {"ドロワーズ": drawers, "ブラ": bra}
+    layers = {"ブラ": bra}
     made = []
     for name, edge in cfg["レース"]["付ける縁"]:
         made += underwear_trim(cfg, V, layers[name], cfg["本体"][name][edge], m["レース"])
@@ -342,14 +300,14 @@ def make_bra_straps(cfg, V, body, m):
 
 
 # {
-#   "責務": {"make_ribbons": "3枚の下着のリボンを作る"},
-#   "処理": ["ブラ・ショーツ・ドロワーズの順に作る"],
-#   "引数": {"cfg": "下着の定義の設定", "V": "vr_maid モジュール", "panties": "ショーツ", "drawers": "ドロワーズ", "bra": "ブラ", "m": "材質の辞書"},
+#   "責務": {"make_ribbons": "下着のリボンを作る"},
+#   "処理": ["ブラ・ショーツの順に作る"],
+#   "引数": {"cfg": "下着の定義の設定", "V": "vr_maid モジュール", "panties": "ショーツ", "bra": "ブラ", "m": "材質の辞書"},
 #   "戻り値": {"objs": "作ったオブジェクトの一覧"}
 # }
-def make_ribbons(cfg, V, panties, drawers, bra, m):
+def make_ribbons(cfg, V, panties, bra, m):
     # 設定の順番で作る。順番が変わるとオブジェクト名の連番が変わる
-    layers = {"ブラ": bra, "ショーツ": panties, "ドロワーズ": drawers}
+    layers = {"ブラ": bra, "ショーツ": panties}
     made = []
     for name, c in cfg["リボン"]["順番"].items():
         made += underwear_ribbon(cfg, V, PARTS[name] + "_bow", layers[name], c["高さ"], c["大きさ"], m[cfg["リボン"]["材質"]])

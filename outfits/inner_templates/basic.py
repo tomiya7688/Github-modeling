@@ -1,24 +1,24 @@
-# 下着の型: 飾りのないショーツ・ドロワーズ・ブラ。inner_wear.py が読み込んで build(f) を呼ぶ。
+# 下着の型: 飾りのないショーツとブラ。inner_wear.py が読み込んで build(f) を呼ぶ。
 # 寸法と色は、隣の basic.json で変える。
 import json
 import os
 
 import inner_parts as P
 
-NAME = "無地の下着 (ショーツ・ドロワーズ・ブラ)"
+NAME = "無地の下着 (ショーツ・ブラ)"
 with open(os.path.splitext(os.path.abspath(__file__))[0] + ".json", encoding="utf-8") as _f:
     CFG = json.load(_f)
 
 
 # {
-#   "責務": {"build_layers": "下着の本体3枚を作る"},
-#   "処理": ["ショーツ・ドロワーズ・ブラを順に作って衣装に入れる"],
+#   "責務": {"build_layers": "下着の本体2枚を作る"},
+#   "処理": ["ショーツ・ブラを順に作って衣装に入れる"],
 #   "引数": {"f": "衣装の採寸と部品置き場 (outfit_templates.Fit)", "m": "材質の辞書"},
 #   "戻り値": []
 # }
 def build_layers(f, m):
-    # 本体の3枚は体の複製なので、骨のウェイトをそのまま持つ (骨の付け直しはしない)
-    layers = [P.make_panties(CFG, f.body, m), P.make_drawers(CFG, f.body, m), P.make_bra(CFG, f.body, m)]
+    # 本体の2枚は体の複製なので、骨のウェイトをそのまま持つ (骨の付け直しはしない)
+    layers = [P.make_panties(CFG, f.body, m), P.make_bra(CFG, f.body, m)]
     for ob in layers:
         f.adopt(ob)
 

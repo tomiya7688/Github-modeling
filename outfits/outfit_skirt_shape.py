@@ -32,8 +32,9 @@ def is_fluffy(coll, limit=0.19):
 #   "戻り値": []
 # }
 def hide_drawers(hide):
-    # 名前が drawers で始まる下着が対象
-    for o in bpy.data.objects:
+    # 以前の作りの下着 (underwear の中の drawers) だけが対象。服のドロワーズは隠さない
+    under = bpy.data.collections.get("underwear")
+    for o in (under.objects if under else []):
         if o.type == "MESH" and o.name.startswith("drawers"):
             o.hide_viewport = o.hide_render = hide
 

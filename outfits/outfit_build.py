@@ -78,6 +78,9 @@ def build_outfit(key, ctx, rebuild=False):
         # 型の関数を使わないスカートは、作った後で形を直す
         if opts:
             _adjust_skirt(f, opts)
+        # ふんわりしたスカートの衣装には、服としてドロワーズを重ねる (下着ではない)
+        if key != "drawers" and is_fluffy(coll):
+            _BUILDERS["drawers"](f)
         # 体に密着させる服は、外へ押し出すと形が変わるので後処理をしない
         if not getattr(_BUILDERS[key], "skin_tight", False):
             T.clear_under(f, list(coll.objects))
@@ -86,8 +89,8 @@ def build_outfit(key, ctx, rebuild=False):
                            f.z(1.32), f.cy)
             T.sit_keys(f, list(coll.objects))
         _apply_parts_decor(f, coll)
-        # ふんわりしたスカートでなければドロワーズは隠す
-        hide_drawers(not is_fluffy(coll))
+        # 以前の作りで保存した素体は下着にドロワーズがあるので、二重にならないよう隠す
+        hide_drawers(True)
         _track(ctx.arm, coll.objects)
     finally:
         _restore(ctx.arm, saved)
