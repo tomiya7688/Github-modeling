@@ -1,3 +1,17 @@
+# ===== このファイルの地図 =====
+# 作る物: 白ブラウス (半袖)、青灰スカート、靴下、ローファー、しわと縫い目、ボタン、腰帯とベルト通し、細い紺のタイ
+# 呼ばれる順:
+#   build → build_outfit
+#     make_base_clothes → paint_clothes → shape_sleeves → shape_bodice (→ bodice_fold)
+#     → shape_skirt (→ skirt_fold) → trim_tools → add_bodice_seams → add_buttons
+#     → add_waistband → add_belt_loops → add_skirt_seams → add_necktie (→ add_tie_tails, adopt_tie)
+# 関数の役割:
+#   strip / shaded / subdivide / crease / paint_folds / bvh … 共通の道具
+#   make_base_clothes / paint_clothes … 型で服を作って色を塗る
+#   shape_* / *_fold … しわとひだ
+#   add_* … 縫い目や小物
+# V は build で f.V を入れる補助モジュール。maid_hair からは頭の骨の名前だけを使う
+
 # 衣装の型: 白ブラウスと青灰スカート。outfits.py が読み込んで build(f) を呼ぶ。
 """白ブラウスと青灰スカート、紺のタイ。"""
 import math
@@ -11,6 +25,7 @@ import outfit_templates as T
 import outfit_decor as D
 import maid_hair as mh
 
+# ===== 色と共通の値 =====
 V = None                                          # build で f.V (vr_maid) を入れる
 NAME = "白ブラウスと青灰スカート"
 ORDER = 5                                        # 一覧に並べる順
@@ -23,6 +38,7 @@ NAVY = (40, 46, 78)
 NAVY_EDGE = (128, 170, 208)
 
 
+# ===== 共通の道具 =====
 # {
 #   "責務": {"strip": "通過点に沿う平たいリボンの帯を作る"},
 #   "処理": ["曲線を作る", "幅と波打ちを付けて面を張る", "末端に切り込みを入れる"],
@@ -31,9 +47,11 @@ NAVY_EDGE = (128, 170, 208)
 # }
 def strip(name, pts, widths, m, normal, arm, group=HEAD, line=0.0006, fold=0.0022):
     """平たいリボンの帯。pts を通り、normal の側を表にする。"""
+    # 通過点をなめらかな曲線にする
     path = V.bez([Vector(p) for p in pts], 10)
     n = len(path)
     verts = []
+    # 点ごとに、進む向き d、幅の向き side、表の向き front を決める
     for i, p in enumerate(path):
         t = i / (n - 1)
         d = (path[min(i + 1, n - 1)] - path[max(i - 1, 0)]).normalized()
@@ -41,11 +59,14 @@ def strip(name, pts, widths, m, normal, arm, group=HEAD, line=0.0006, fold=0.002
         front = side.cross(d).normalized()
         if front.dot(Vector(normal)) < 0:
             front = -front
+        # widths を線の長さに沿って補間した幅にする
         w = float(np.interp(t, np.linspace(0, 1, len(widths)), widths))
+        # 幅方向に 5 点。最後の段は中央を引っ込めて先を V に切り、帯は少し波打たせる
         for j in range(5):
             q = j / 4 * 2 - 1
             notch = d * (-w * 0.45 * (1 - abs(q))) if i == n - 1 else Vector()
-            verts.append(p + side * (q * w / 2) + front * (fold * math.cos(q * math.pi) * math.sin(t * 9 + 1)) + notch)
+            verts.append(p + side * (q * w / 2) + front * (fold * math.cos(q * math.pi) * math.sin(t * 9 + 1))
+                         + notch)
     return V.mesh_obj(name, verts, V.grid_faces(n, 5), m, group=group, arm=arm, line=line)
 
 
@@ -58,10 +79,12 @@ def strip(name, pts, widths, m, normal, arm, group=HEAD, line=0.0006, fold=0.002
 # }
 def shaded(ob):
     """型が塗った材質の複製に、頂点の属性 fold (0..1) の所を影色にする段を足す。"""
+    # 今の材質の色を作っている接続元 src を調べる
     m = ob.data.materials[0].copy()
     nt = m.node_tree
     em = next(x for x in nt.nodes if x.type == "EMISSION")
     src = em.inputs["Color"].links[0].from_socket
+    # 属性 fold を読み、その強さの分だけ影色を掛け合わせて、元の色の代わりにつなぐ
     at = nt.nodes.new("ShaderNodeAttribute")
     at.attribute_name = "fold"
     mul = nt.nodes.new("ShaderNodeMix")
@@ -80,6 +103,7 @@ def shaded(ob):
 #   "戻り値": []
 # }
 def subdivide(ob):
+    # 骨の重みの層を保ったまま、辺を 1 回分割する
     bm = bmesh.new()
     bm.from_mesh(ob.data)
     bm.verts.layers.deform.verify()
@@ -96,10 +120,12 @@ def subdivide(ob):
 # }
 def crease(a, b, p0, p1, width):
     """(a, b) 平面の線分 p0-p1 に沿う、両端が消える細い谷。a, b は同じ長さの単位。"""
+    # t は線分に沿う位置 (0〜1)。線分の外は 0
     ax, ay = p1[0] - p0[0], p1[1] - p0[1]
     t = ((a - p0[0]) * ax + (b - p0[1]) * ay) / (ax * ax + ay * ay)
     if not 0 < t < 1:
         return 0.0
+    # 線からの距離 d が width 以内ほど深く、両端へ行くほど消える
     d = abs((a - p0[0]) * ay - (b - p0[1]) * ax) / math.hypot(ax, ay)
     return math.sin(t * math.pi) ** 0.7 * max(0.0, 1 - (d / width) ** 2)
 
@@ -113,6 +139,7 @@ def crease(a, b, p0, p1, width):
 def paint_folds(ob, fn):
     """fn(頂点座標) -> (影の濃さ 0..1, 移動ベクトル)"""
     me = ob.data
+    # 全頂点の結果を先に計算してから動かし、影の濃さは属性 fold に書く
     res = [fn(v.co.copy()) for v in me.vertices]
     for v, (_, d) in zip(me.vertices, res):
         v.co += d
@@ -129,6 +156,7 @@ def paint_folds(ob, fn):
 # }
 def bvh(obs):
     vs, ps = [], []
+    # 複数の頂点と面を、番号をずらしながら 1 つにまとめる
     for o in obs:
         b = len(vs)
         vs += [v.co.copy() for v in o.data.vertices]
@@ -136,6 +164,7 @@ def bvh(obs):
     return BVHTree.FromPolygons(vs, ps)
 
 
+# ===== 型で服を作る =====
 # {
 #   "責務": {"make_base_clothes": "型から上衣・スカート・靴下・靴を作る"},
 #   "処理": ["各型を呼ぶ", "作った部品を取り出す"],
@@ -148,12 +177,14 @@ def make_base_clothes(f):
     T.skirt(f, BLUEGRAY, length=0.505, waist_z=1.075, ease=0.017, flare=0.068)
     T.socks(f, (248, 249, 253), top_z=0.27, band=(214, 222, 240))
     T.shoes(f, color=(58, 48, 66), sole_color=(38, 32, 46), style="loafer", accent=(84, 72, 94), gloss=0.7)
+    # 作った部品を名前の後ろの部分で引けるようにする
     obs = {o.name.split("white_", 1)[-1]: o for o in f.coll.objects}
     body, skirt, tier = obs["top_body"], obs["skirt"], obs["skirt_tier"]
     sleeves = [o for o in f.coll.objects if o.get("part", "").startswith("sleeve")]
     return body, skirt, tier, sleeves
 
 
+# ===== 色を塗る =====
 # {
 #   "責務": {"paint_clothes": "身頃・袖・スカートに布の材質を塗る"},
 #   "処理": ["縫い線や帯の描き込みを指定して塗る"],
@@ -172,6 +203,7 @@ def paint_clothes(f, body, skirt, tier, sleeves):
 
     # 布の描き込み
     st = T.shade_of(WHITE, 1.3)
+    # st は縫い目の色、soft は下から上への薄い影
     soft = ("grad", 0.55, 0.0, T.shade_of(WHITE), 0.28)
     paint_cloth(body, WHITE, [soft, ("vline", 0.25, 0.0016, st, True), ("vline", 0.75, 0.0016, st, True)])
     for o in sleeves:
@@ -181,6 +213,7 @@ def paint_clothes(f, body, skirt, tier, sleeves):
         paint_cloth(o, BLUEGRAY, extra)
 
 
+# ===== 半袖の形 =====
 # {
 #   "責務": {"shape_sleeves": "半袖を袖口へ広がる形にしてしわを付ける"},
 #   "処理": ["細分化して断面を広げる", "影の段を足してしわを適用する"],
@@ -188,10 +221,12 @@ def paint_clothes(f, body, skirt, tier, sleeves):
 #   "戻り値": []
 # }
 def shape_sleeves(f, sleeves):
+    # x0 はふくらみ始め、x1 は袖の先。ax_z は腕の軸の高さ
     x0, x1 = f.x(0.14), max(v.co.x for o in sleeves for v in o.data.vertices)
     ax_z = f.z(1.378) - 0.006
     for o in sleeves:
         subdivide(o)
+        # 先ほど太くし、少し下げる
         for v in o.data.vertices:
             t = min(max((abs(v.co.x) - x0) / (x1 - x0), 0), 1)
             k = 1 + 0.30 * t ** 1.4
@@ -208,14 +243,17 @@ def shape_sleeves(f, sleeves):
         def sfold(p, s=1 if o.get("part").endswith("R") else -1):
             a = math.atan2(p.z - ax_z, p.y - f.arm_y)
             x, u = abs(p.x), a * 0.04
+            # 4 本の斜めの線分に沿うしわを足し、その深さだけ内へ凹ませる
             d = sum(crease(u, x, (a0 * 0.04, x0 - 0.02), (a1 * 0.04, x1 - 0.02), w)
-                    for a0, a1, w in ((1.3, 0.4, 0.008), (2.2, 2.8, 0.007), (-0.3, -1.3, 0.008), (-2.0, -2.5, 0.006)))
+                    for a0, a1, w in ((1.3, 0.4, 0.008), (2.2, 2.8, 0.007), (-0.3, -1.3, 0.008),
+                                      (-2.0, -2.5, 0.006)))
             rad = Vector((0, p.y - f.arm_y, p.z - ax_z)).normalized()
             return d, rad * (-0.003 * d)
 
         paint_folds(o, sfold)
 
 
+# ===== 身頃のしわ =====
 # {
 #   "責務": {"bodice_fold": "身頃のしわとウエストのたるみを計算する"},
 #   "処理": ["しわの線を評価する", "ウエスト上をふくらませる"],
@@ -232,6 +270,7 @@ def bodice_fold(f, p, cy, zw):
         (-0.235, 1.085, -0.250, 1.16), (0.305, 1.10, 0.270, 1.18), (-0.300, 1.095, -0.268, 1.19),
         )
     d = sum(crease(u, p.z, (a, f.z(b)), (c, f.z(e)), 0.0065) for a, b, c, e in lines)
+    # d はしわの深さ、puff はウエストのすぐ上のたるみ
     puff = math.exp(-((p.z - zw - 0.022) / 0.018) ** 2) * (0.004 + 0.002 * math.sin(th * 13))
     rad = Vector((p.x, p.y - cy, 0)).normalized()
     return d * 0.9, rad * (puff - 0.0028 * d) if p.z < f.z(1.3) else Vector()
@@ -261,6 +300,7 @@ def shape_bodice(f, body):
     return cy, zw
 
 
+# ===== スカートのひだ =====
 # {
 #   "責務": {"skirt_fold": "スカートのひだと寄せじわを計算する"},
 #   "処理": ["各ひだの波と影を足し合わせる", "ウエスト際に寄せじわを足す"],
@@ -271,6 +311,7 @@ def skirt_fold(p, folds, top_z, bot, cy):
     t = min(max((top_z - p.z) / (top_z - bot), 0), 1)
     th = math.atan2(p.x, p.y - cy)
     wave, shade = 0.0, 0.0
+    # (中心の角度, 強さ, 始まる位置) ごとに、山と谷の組を作る
     for c, k, start in folds:
         d = (th - c + math.pi) % (2 * math.pi) - math.pi
         grow = min(max((t - start) * 1.8, 0), 1)
@@ -279,6 +320,7 @@ def skirt_fold(p, folds, top_z, bot, cy):
             shade = max(shade, k * grow)
         if t < 0.2:                               # ウエストの寄せじわ
             shade = max(shade, max(0, 1 - ((d - 0.2) / 0.035) ** 2) * (0.2 - t) * 4 * (t > 0.06))
+    # 角度の波を、下の段ほど大きく外へ動かす
     rad = Vector((p.x, p.y - cy, 0)).normalized()
     return shade * 0.95, rad * (wave * (0.004 + 0.011 * t))
 
@@ -290,6 +332,7 @@ def skirt_fold(p, folds, top_z, bot, cy):
 #   "戻り値": {"bot": "裾の高さ"}
 # }
 def shape_skirt(f, skirt, tier, cy):
+    # 乱数の種を固定して、15 本のふぞろいなひだを決める
     rnd = random.Random(8)
     folds = [(-math.pi + 2 * math.pi * (i + rnd.uniform(-0.2, 0.2)) / 15, rnd.uniform(0.55, 1.0),
               rnd.uniform(0.0, 0.22)) for i in range(15)]
@@ -311,6 +354,7 @@ def shape_skirt(f, skirt, tier, cy):
     return bot
 
 
+# ===== 縫い目と帯の道具 =====
 # {
 #   "責務": {"trim_tools": "縫い目などを服の表面に沿わせる関数の組を作る"},
 #   "処理": ["点取り・管作り・1周の関数を定義する"],
@@ -355,6 +399,7 @@ def trim_tools(f, cy):
     return cast, line, ring
 
 
+# ===== 縫い目とボタン =====
 # {
 #   "責務": {"add_bodice_seams": "身頃の縫い目を作る"},
 #   "処理": ["脇・肩・袖付けの線を引く"],
@@ -363,10 +408,12 @@ def trim_tools(f, cy):
 # }
 def add_bodice_seams(f, tb, ts, seam, zw, cy, cast, line):
     for s in (1, -1):
+        # 左右の脇の縫い目と肩の縫い目
         line("sideseam", [cast(tb, Vector((s * 0.4, cy - 0.005, z)), Vector((-s, 0, 0)), 0.001)
                           for z in np.linspace(zw + 0.02, f.z(1.25), 16)], 0.0009, seam)
         line("shoulderseam", [cast(tb, Vector((s * x, cy - 0.008, 1.8)), Vector((0, 0, -1)), 0.001)
                               for x in np.linspace(f.x(0.055), f.x(0.115), 10)], 0.0009, seam)
+        # 袖付け: 付け根の点のまわりから内へ光線を当てて、一周の点を取る
         m0 = Vector((s * (f.x(0.135)), cy, f.z(1.345)))   # 袖付け
         pts = []
         for i in range(24):
@@ -383,6 +430,7 @@ def add_bodice_seams(f, tb, ts, seam, zw, cy, cast, line):
 #   "戻り値": []
 # }
 def add_buttons(f, tb, zw, cast):
+    # 前の中央に 5 個。それぞれに穴を 2 つ
     for k in range(5):
         h = cast(tb, Vector((0, 0.6, zw + 0.035 + k * (f.z(1.245) - zw - 0.035) / 4)), Vector((0, -1, 0)), 0.0026)
         if h is not None:
@@ -391,6 +439,7 @@ def add_buttons(f, tb, zw, cast):
                 D._disc(f, "hole", h + Vector((dx, 0.0033, 0)), Vector((0, 1, 0)), 0.0009, f.mat((110, 118, 156)))
 
 
+# ===== 腰帯とベルト通し =====
 # {
 #   "責務": {"add_waistband": "腰帯とステッチを作る"},
 #   "処理": ["帯の面を張る", "上下に縫い線を引く"],
@@ -399,10 +448,12 @@ def add_buttons(f, tb, zw, cast):
 # }
 def add_waistband(f, skirt, body, ring, line):
     bm_ = f.mat((96, 120, 144))
+    # (高さ, 浮き) の 3 段で帯を張る
     zt, zb = f.z(1.092), f.z(1.045)
     tree = bvh([skirt, body])
     rows = [[p for p in ring(tree, z, g)] for z, g in ((zt, 0.0045), ((zt + zb) / 2, 0.0055), (zb, 0.0055))]
     f.grid("waistband", rows, bm_, "torso", 0.0007, part="sash")
+    # できた帯の表面に、上下のステッチを沿わせる
     tw = bvh([f.coll.objects[f.prefix + "_waistband"]])
     for z in (zt - 0.006, zb + 0.006):
         line("waiststitch", ring(tw, z, 0.0008), 0.0008, f.mat((158, 182, 204)), closed=True, part="sash")
@@ -417,6 +468,7 @@ def add_waistband(f, skirt, body, ring, line):
 # }
 def add_belt_loops(f, tw, zt, zb, cy, cast):
     for th in (-2.6, -1.5, -0.55, 0.55, 1.5, 2.6):   # ベルト通し
+        # 6 段 x 3 点の短い帯にする
         rows = []
         for z in np.linspace(zt + 0.006, zb - 0.006, 6):
             row = []
@@ -428,6 +480,7 @@ def add_belt_loops(f, tw, zt, zb, cy, cast):
         f.grid("loop", rows, f.mat((88, 112, 136)), "torso", 0.0007, loop=False, part="sash")
 
 
+# ===== スカートの縫い目 =====
 # {
 #   "責務": {"add_skirt_seams": "スカートの脇と後ろの縫い目を作る"},
 #   "処理": ["3方向の縦線を引く"],
@@ -438,10 +491,12 @@ def add_skirt_seams(f, tk, kseam, zb, bot, cy, cast, line):
     w = lambda p: f.skirt_weights(p)
     for th in (-math.pi / 2, math.pi / 2, math.pi):  # 脇と後ろの縫い目
         d = Vector((math.sin(th), math.cos(th), 0))
-        line("skirtseam", [cast(tk, Vector((0, cy, z)) + d * 0.6, -d, 0.0009) for z in np.linspace(zb - 0.004, bot + 0.004, 40)],
+        line("skirtseam", [cast(tk, Vector((0, cy, z)) + d * 0.6, -d, 0.0009)
+                           for z in np.linspace(zb - 0.004, bot + 0.004, 40)],
              0.0011, kseam, w, hang=True)
 
 
+# ===== タイ =====
 # {
 #   "責務": {"add_tie_tails": "タイの左右の垂れと縁を作る"},
 #   "処理": ["服の前面に沿う点列で帯を作る"],
@@ -450,11 +505,13 @@ def add_skirt_seams(f, tk, kseam, zb, bot, cy, cast, line):
 # }
 def add_tie_tails(f, on, zk, navy, edge):
     for s, ln, out in ((1, 0.205, 0.040), (-1, 0.170, 0.030)):
+        # 垂れの道の前後位置を先に測り、急に奥へ引っ込まないように制限する
         ys = [on(s * out * t, zk - ln * t, 0.0085).y for t in (0, 0.25, 0.5, 0.75, 1)]
         for j in range(1, 5):
             ys[j] = max(ys[j], ys[j - 1] - 0.012)
         pts = [Vector((s * (0.004 + out * t), ys[j] + 0.001 * j, zk - ln * t))
                for j, t in enumerate((0, 0.25, 0.5, 0.75, 1))]
+        # 紺の帯と、その外側の明るい縁
         strip("tie_tail", pts, [0.007, 0.010, 0.012, 0.013], navy, (0, 1, 0), f.arm, "J_Bip_C_Chest", fold=0.0008)
         strip("tie_edge", [p + Vector((s * 0.0056 + s * 0.001 * j, 0.0016, 0)) for j, p in enumerate(pts)],
               [0.0032, 0.0042], edge, (0, 1, 0), f.arm, "J_Bip_C_Chest", line=0, fold=0.0008)
@@ -467,6 +524,7 @@ def add_tie_tails(f, on, zk, navy, edge):
 #   "戻り値": []
 # }
 def adopt_tie(f, before):
+    # 衣装に入れて、アーマチュアと胴の重みを付ける
     for o in set(bpy.data.objects) - before:
         f.adopt(o)
         o["part"] = "other"
@@ -488,6 +546,7 @@ def adopt_tie(f, before):
 def add_necktie(f, cast):
     navy = f.mat(NAVY, gloss=0.3, shadow=(0.55, 0.55, 0.75))
     edge = f.mat(NAVY_EDGE, gloss=0.3)
+    # 身頃と襟の前面に光線を当てる当たり判定を作る
     tfront = bvh([o for o in f.coll.objects if o.get("part") in ("body", "collar")])
 
     # {
@@ -502,12 +561,14 @@ def add_necktie(f, cast):
 
     zk = f.z(1.335)
     k = on(0, zk, 0.009)
+    # 結び目は V.bow で作り、垂れを足してから、まとめて衣装に取り込む
     before = set(bpy.data.objects)
     V.bow("tie", k, Vector((0, 1, 0.25)).normalized(), 0.033, navy, tail=0.0)
     add_tie_tails(f, on, zk, navy, edge)
     adopt_tie(f, before)
 
 
+# ===== 組み立て =====
 # {
 #   "責務": {"build_outfit": "制服一式を作る"},
 #   "処理": ["基本の服を作って塗る", "袖・身頃・スカートの形を整える", "縫い目・ボタン・腰帯・タイを足す"],
@@ -532,7 +593,8 @@ def build_outfit(f):
     seam = f.mat((178, 186, 214))
     kseam = f.mat(BLUEGRAY_DARK)
     # 縫い目を沿わせる表面の探索木 (身頃, スカート, 左右の袖)
-    tb, tk, ts = bvh([body]), bvh([skirt, tier]), {s: bvh([o for o in sleeves if (o.data.vertices[0].co.x > 0) == (s > 0)])
+    tb, tk, ts = bvh([body]), bvh([skirt, tier]), {s: bvh([o for o in sleeves
+                                                           if (o.data.vertices[0].co.x > 0) == (s > 0)])
                                                   for s in (1, -1)}
 
     cast, line, ring = trim_tools(f, cy)

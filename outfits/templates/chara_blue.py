@@ -1,5 +1,17 @@
 # 衣装の型: 黒ワンピースとエプロン。outfits.py が読み込んで build(f) を呼ぶ。
 """黒ワンピースとフリルのエプロン。"""
+#
+# 【このファイルの地図】黒ワンピースとエプロン (outfits.py が build を呼ぶ)
+#   build → build_dress が全体の順番。build_dress が呼ぶ順は次のとおり。
+#     1. mats, T.dress   … 材質と土台のワンピース
+#     2. wrinkle         … しわ (wrinkle_body_skirt、wrinkle_sleeve)
+#     3. puffs           … パフ袖 (puff_sleeve) とカフス (cuff)
+#     4. stand_collar    … 詰め襟 (stand_collar_column)
+#     5. apron           … エプロン一式 (中で apron_skirt、bib、shoulder_strap、sash、back_bow、chest_front、back_placket、tail_pompon)
+#     6. collar          … 白い丸襟 (round_collar_rows、collar_ray)
+#     7. hem_trim        … 裾のフリルと線
+#     8. legwear         … しま靴下 (stripe_socks) と靴
+#   部品は、材質 → 表面を探る道具 (Surf) → しわ → 袖 → 襟 → 前掛け → 裾と足もと の順に並ぶ。
 import math
 import bpy
 import bmesh
@@ -14,6 +26,8 @@ BLACK = (58, 52, 76)
 WHITE = (250, 248, 253)
 PINK = (244, 142, 178)
 
+
+# ===== 材質 =====
 
 # {
 #   "責務": {"cloth": "布のマテリアルを作る"},
@@ -60,6 +74,7 @@ class Surf:
     #   "戻り値": []
     # }
     def __init__(self, objs):
+        # 全部の服の頂点と面を 1 つにまとめる
         vs, ps = [], []
         for o in objs:
             b = len(vs)
@@ -74,6 +89,7 @@ class Surf:
     #   "戻り値": {"p": "点 (当たらなければ None)"}
     # }
     def at(self, x, z, side=1, gap=0.004):
+        # 前 (side=1) か後ろ (side=-1) から真っすぐ当てる
         h = self.t.ray_cast(Vector((x, 0.8 * side, z)), Vector((0, -side, 0)))
         return None if h[0] is None else h[0] + Vector((0, gap * side, 0))
 
@@ -84,6 +100,7 @@ class Surf:
     #   "戻り値": {"p": "点 (当たらなければ半径 0.1 の点)"}
     # }
     def around(self, z, th, cy, gap=0.004):
+        # 角度 th の外から胴の軸へ向けて当てる。外れたら軸から 0.1 の点
         d = Vector((math.sin(th), math.cos(th), 0))
         h = self.t.ray_cast(Vector((0, cy, z)) + d * 0.7, -d)
         return (Vector((0, cy, z)) + d * 0.1) if h[0] is None else h[0] + d * gap
@@ -98,20 +115,24 @@ class Surf:
 # }
 def wrinkle_body_skirt(f, me, part, zw, ze):
     for v in me.vertices:
+        # 胴の軸から外向きの方向と、その角度を使う
         c = v.co
         r = Vector((c.x, c.y - f.cy, 0))
         if r.length < 1e-5:
             continue
         th = math.atan2(r.x, r.y)
+        # 身頃は腰のすぐ上にだけ細かいしわ
         if part == "body":
             k = math.exp(-((c.z - zw - 0.035) / 0.045) ** 2)
             d = 0.0030 * k * math.sin(th * 26 + 3 * math.sin(th * 5)) * math.sin((c.z - zw) * 60 + 1)
             d = max(d, -0.0006)
+        # スカートは裾へ行くほど深いひだ。t は腰 0、裾 1
         else:
             t = min(max((zw - c.z) / (zw - ze), 0.0), 1.0)
             wave = math.sin(th * 14 + 1.3 * math.sin(th * 3)) + 0.3 * math.sin(th * 33 + 2)
             d = (0.002 + 0.019 * t ** 1.1) * wave * min(1.0, t * 5 + 0.25)
             d = max(d, -0.009 * t)
+        # 外向きに d だけ動かす
         v.co += r.normalized() * d
 
 
@@ -123,6 +144,7 @@ def wrinkle_body_skirt(f, me, part, zw, ze):
 # }
 def wrinkle_sleeve(f, me):
     elbow = f.x(0.33)
+    # 肘と手首寄りの位置で強くなる波を、腕の軸から外向きに足す
     for v in me.vertices:
         c = v.co
         radial = Vector((0, c.y - f.arm_y, c.z - (f.z(1.378) - 0.006)))
@@ -141,10 +163,12 @@ def wrinkle_sleeve(f, me):
 #   "戻り値": []
 # }
 def wrinkle(f, coll):
+    # 腰と裾の高さ
     zw, ze = f.z(1.05), f.z(0.53)
     for o in coll.objects:
         part = o.get("part", "")
         me = o.data
+        # 部品の種類で彫り方を変える
         if part in ("skirt", "hem", "body"):
             wrinkle_body_skirt(f, me, part, zw, ze)
         elif part.startswith("sleeve"):
@@ -172,11 +196,14 @@ def arm_axis(f, s, x):
 # }
 def arm_radius(f, s, x):
     o = arm_axis(f, s, x)
+    # 腕の軸の回り 16 方向を測り、真ん中の値 (中央値) を使う
     rr = [f._ray(f.arms[s], o, Vector((0, math.cos(i * math.pi / 8), math.sin(i * math.pi / 8))), 0.08)
           for i in range(16)]
     rr = sorted(r for r in rr if r)
     return rr[len(rr) // 2] if rr else 0.03
 
+
+# ===== 袖 (パフ袖とカフス) =====
 
 # {
 #   "責務": {"puff_sleeve": "長袖の上に重ねるパフスリーブと縁の帯を作る"},
@@ -185,10 +212,12 @@ def arm_radius(f, s, x):
 #   "戻り値": []
 # }
 def puff_sleeve(f, m, s, side):
+    # 肩寄りの区間と、両端の太さ
     n, k = 64, 16
     xa, xb = f.x(0.118), f.x(0.225)
     r0, r1 = arm_radius(f, s, f.x(0.16)) + 0.012, arm_radius(f, s, xb) + 0.012
     rows = []
+    # 16 段の輪。中ほどを膨らませ、両端寄りに細かいひだを付ける
     for j in range(k):
         t = j / (k - 1)
         bulge = max(0.0, math.sin(math.pi * (0.08 + 0.92 * t))) ** 0.8
@@ -200,6 +229,7 @@ def puff_sleeve(f, m, s, side):
             row.append(arm_axis(f, s, xa + (xb - xa) * t) + Vector((0, math.cos(a), math.sin(a))) * r)
         rows.append(row)
     f.grid("puff_" + side, rows, m["black"], "arm", part="puff")
+    # 下の端に白い帯
     ring = [p.copy() for p in rows[-1]]
     f.tube("puff_band_" + side, [arm_axis(f, s, xb) + (p - arm_axis(f, s, xb)) * 0.99 for p in ring], 0.0045,
            m["white"], "arm", closed=True, part="trim")
@@ -212,12 +242,14 @@ def puff_sleeve(f, m, s, side):
 #   "戻り値": []
 # }
 def cuff(f, m, s, side):
+    # 手首寄りに 3 段の白いカフス
     x0, x1 = f.x(0.468), f.x(0.515)
     rows = []
     for x, g in ((x0, 0.012), ((x0 + x1) / 2, 0.0125), (x1, 0.012)):
         rows.append([arm_axis(f, s, x) + Vector((0, math.cos(a), math.sin(a) * 0.85)) * (arm_radius(f, s, x) + g)
                      for a in (2 * math.pi * i / 40 for i in range(40))])
     f.grid("cuff_" + side, rows, m["white"], "arm", part="cuff")
+    # カフスの先にフリル
     radial = [(p - arm_axis(f, s, x1)).normalized() for p in rows[-1]]
     f.frill("cuff_frill_" + side, [p.copy() for p in rows[-1]],
             [d * 0.55 + Vector((s, 0, 0)) * 0.8 for d in radial], radial, 0.022, m["frill"], "arm", pleats=14)
@@ -235,6 +267,8 @@ def puffs(f, m):
         cuff(f, m, s, side)
 
 
+# ===== ボタンとリボン =====
+
 # {
 #   "責務": {"button": "丸ボタンの形を作る"},
 #   "処理": ["2段の円と中央の頂点で面を張る"],
@@ -242,11 +276,13 @@ def puffs(f, m):
 #   "戻り値": {"mesh": "(名前, 頂点, 面)"}
 # }
 def button(name, c, n, r):
+    # 面の向き n に合わせた円を 2 段と中心の頂点で作る
     a, u, n = V.frame_of(n)
     N = 16
     verts = [c + (a * math.cos(t) + u * math.sin(t)) * (r * k) + n * h
              for k, h in ((1.0, 0.0), (0.8, r * 0.55)) for t in (2 * math.pi * i / N for i in range(N))]
     verts.append(c + n * r * 0.7)
+    # 側面の四角と、上面の三角
     faces = [(i, (i + 1) % N, N + (i + 1) % N, N + i) for i in range(N)]
     faces += [(N + i, N + (i + 1) % N, 2 * N) for i in range(N)]
     return name, verts, faces
@@ -259,6 +295,7 @@ def button(name, c, n, r):
 #   "戻り値": []
 # }
 def fbow(f, name, c, normal, w, m, weights, tail=1.0, roll=0.0, hang=False):
+    # vr_maid のリボンを作り、新しく増えた物を衣装の部品にして骨を付ける
     before = set(bpy.data.objects)
     V.bow(name, c, normal, w, m, tail=tail, roll=roll)
     for o in set(bpy.data.objects) - before:
@@ -268,6 +305,8 @@ def fbow(f, name, c, normal, w, m, weights, tail=1.0, roll=0.0, hang=False):
         o.modifiers.move(o.modifiers.find("arm"), 0)
 
 
+# ===== 襟 (丸襟と詰め襟) =====
+
 # ---- 襟
 # {
 #   "責務": {"collar_ray": "胸の中の一点から光線を当て服の面の点を返す"},
@@ -276,6 +315,7 @@ def fbow(f, name, c, normal, w, m, weights, tail=1.0, roll=0.0, hang=False):
 #   "戻り値": {"p": "点 (当たらなければ None)"}
 # }
 def collar_ray(s, c, th, phi, gap):
+    # 中心 c から角度 (th, phi) の向きの外から内へ当てる
     d = Vector((math.sin(th) * math.cos(phi), math.cos(th) * math.cos(phi), math.sin(phi)))
     h = s.t.ray_cast(c + d * 0.5, -d)
     return None if h[0] is None else h[0] + d * gap
@@ -293,6 +333,7 @@ def round_collar_rows(f, s, c, sx, r0):
         u = a / 32                                   # 0 = 前の中心, 1 = 後ろの中心
         th = sx * (0.02 + u * (math.pi - 0.02))
         lo, hi = math.radians(5), math.radians(89)
+        # 首の半径に近くなる角度を、2 分探索で求める
         for _ in range(20):                          # 首まわりの半径になる角度
             mid = (lo + hi) / 2
             p = collar_ray(s, c, th, mid, 0)
@@ -300,9 +341,11 @@ def round_collar_rows(f, s, c, sx, r0):
                 lo = mid
             else:
                 hi = mid
+        # 付け根の点と、そこから下がる幅 (前の中心は細い)
         start = collar_ray(s, c, th, lo, 0.004)
         width = 0.040 * (0.35 + 0.65 * T.smooth01(u / 0.2) ** 0.5)
         span = width / max((start - c).length, 0.05)
+        # 付け根から先へ 5 段
         for k, row in enumerate(rows):
             t = k / 4
             row.append(collar_ray(s, c, th, lo - span * t, 0.012 + 0.003 * math.sin(t * math.pi)) or start)
@@ -316,10 +359,12 @@ def round_collar_rows(f, s, c, sx, r0):
 #   "戻り値": []
 # }
 def collar(f, coll, m):
+    # 服の表面を探る道具と、首の半径を用意する
     s = Surf([o for o in coll.objects if o.get("part") in ("body", "apron", "strap")])
     c = Vector((0, f.neck_y, f.z(1.27)))
     r0 = max(math.hypot(v.co.x, v.co.y - f.neck_y) for o in coll.objects if o.name.endswith("stand_collar")
              for v in o.data.vertices if abs(v.co.x) < 0.006 and v.co.y > f.neck_y and v.co.z < f.z(1.43))
+    # 左右の襟を張り、外周にレースを通す
     for sx in (1, -1):
         rows = round_collar_rows(f, s, c, sx, r0)
         f.grid("round_collar", rows, m["white"], "torso", 0.0008, loop=False, part="collar")
@@ -335,12 +380,14 @@ def collar(f, coll, m):
 # }
 def stand_collar_column(f, s, c, th, k, zt):
     d = Vector((math.sin(th), math.cos(th), 0))
+    # 首の太さを測り、上の縁の点を決める
     neck = max(f._ray(f.torso, Vector((0, f.neck_y, z)), d, 0.07) or 0.028 for z in (f.z(1.43), zt))
     neck = min(neck, 0.040)
     top = Vector((0, f.neck_y, zt - 0.006 * max(0.0, math.cos(th)))) + d * (neck + 0.0048)
     v1 = (top - c).normalized()
     v0 = Vector((d.x * math.cos(1.0), d.y * math.cos(1.0), math.sin(1.0)))
     lo, hi = math.radians(5), math.radians(89)
+    # 身頃の上で首の回りになる角度を 2 分探索で求める
     for _ in range(20):                                  # 身頃の上で首まわりになる向き
         mid = (lo + hi) / 2
         v = Vector((d.x * math.cos(mid), d.y * math.cos(mid), math.sin(mid)))
@@ -350,6 +397,7 @@ def stand_collar_column(f, s, c, th, k, zt):
         else:
             hi = mid
     col = []
+    # 身頃の点から上の縁まで、向きを少しずつ変えてつなぐ
     for j in range(k - 1):
         v = v0.slerp(v1, j / (k - 1))
         hits = [t.ray_cast(c + v * 0.5, -v) for t in (s.t, f.torso)]
@@ -365,6 +413,7 @@ def stand_collar_column(f, s, c, th, k, zt):
 #   "戻り値": []
 # }
 def stand_collar(f, coll, m):
+    # 土台の型が作った襟は消す
     for o in [o for o in coll.objects if "_collar" in o.name and not o.name.endswith("round_collar")
               and "round_collar" not in o.name]:
         bpy.data.objects.remove(o)
@@ -372,11 +421,14 @@ def stand_collar(f, coll, m):
     c = Vector((0, f.neck_y, f.z(1.27)))
     n, k = 72, 7
     zt = f.z(1.447)
+    # 一周 72 本の縦の列を作って張り、上の縁に白い線
     rows = [stand_collar_column(f, s, c, 2 * math.pi * i / n, k, zt) for i in range(n)]
     top = [r[-1] for r in rows]
     f.grid("stand_collar", [[r[j] for r in rows] for j in range(k)], m["black"], "torso", 0.0007, part="collar")
     f.tube("stand_edge", top, 0.0018, m["white"], "torso", closed=True, part="trim")
 
+
+# ===== 前掛け (エプロン) =====
 
 # ---- 前掛け
 # {
@@ -386,7 +438,9 @@ def stand_collar(f, coll, m):
 #   "戻り値": {"pos": "(x, z)"}
 # }
 def apron_point(q, t, zw, zb):
-    half = (0.078 + 0.060 * T.smooth01(t * 1.5)) * (1 if t < 0.72 else math.sqrt(max(0.05, 1 - ((t - 0.72) / 0.36) ** 2)))
+    # 半幅は下へ広がり、下の方は丸くすぼまる
+    half = (0.078 + 0.060 * T.smooth01(t * 1.5)) * (1 if t < 0.72 else
+                                                    math.sqrt(max(0.05, 1 - ((t - 0.72) / 0.36) ** 2)))
     x = q * half
     z = zw - 0.012 + (zb - zw) * t + 0.010 * q * q * t
     return x, z
@@ -399,6 +453,7 @@ def apron_point(q, t, zw, zb):
 #   "戻り値": {"grid": "列ごとの点"}
 # }
 def apron_grid(s, nu, nv, zw, zb):
+    # 布の表面の点を格子状に取る
     grid = []
     for i in range(nu):
         q = i / (nu - 1) * 2 - 1
@@ -414,6 +469,7 @@ def apron_grid(s, nu, nv, zw, zb):
             ys = [grid[i][j].y for i in range(nu)]
             for i in range(1, nu - 1):
                 grid[i][j].y = max(ys[i], (ys[i - 1] + ys[i + 1]) / 2)
+    # 表面より少し浮かせ、下ほど波を付ける
     for i in range(nu):
         q = i / (nu - 1) * 2 - 1
         for j in range(nv):
@@ -430,11 +486,13 @@ def apron_grid(s, nu, nv, zw, zb):
 # }
 def apron_border(f, m, grid, sw, zw):
     nu, nv = len(grid), len(grid[0])
+    # 左の辺 → 下の辺 → 右の辺 の順の縁
     border = [grid[0][j] for j in range(1, nv)] + [grid[i][-1] for i in range(1, nu)] + \
              [grid[-1][j] for j in range(nv - 2, 0, -1)]
     cen = Vector((0, 0, zw - 0.07))
     outs = [Vector((p.x, 0, p.z - cen.z)).normalized() for p in border]
     front = [Vector((0, 1, 0))] * len(border)
+    # 縁にフリルとレース
     f.frill("apron_frill", [p + Vector((0, 0.001, 0)) for p in border], outs, front, 0.030, m["frill"], sw,
             closed=False, pleats=34, hang=True)
     f.tube("apron_lace", [p + Vector((0, 0.003, 0)) for p in border], 0.0022, m["lace"], sw, part="trim", hang=True)
@@ -448,6 +506,7 @@ def apron_border(f, m, grid, sw, zw):
 # }
 def pocket(f, m, grid, sw, sx, zw, zb):
     nu, nv = len(grid), len(grid[0])
+    # 5 段 9 点。下ほど丸くすぼめる
     rows = []
     for j in range(5):
         t = j / 4
@@ -456,12 +515,14 @@ def pocket(f, m, grid, sw, sx, zw, zb):
             u = i / 8 * 2 - 1
             x = sx * 0.062 + u * 0.028 * (1 - 0.25 * t * t * u * u)
             z = zw - 0.095 - 0.050 * t * (1 - 0.18 * u * u)
+            # その位置の前掛けの布より手前に置く
             i_ = (x / 0.138 + 1) / 2 * (nu - 1)
             j_ = (z - zw + 0.012) / (zb - zw) * (nv - 1)
             y = max(grid[min(max(int(i_) + a, 0), nu - 1)][min(max(int(j_) + b, 0), nv - 1)].y
                     for a in (0, 1) for b in (0, 1))
             row.append(Vector((x, y + 0.006, z)))
         rows.append(row)
+    # 布を張り、口の縁とリボン
     f.grid("pocket", rows, m["white"], sw, 0.0008, loop=False, part="apron", hang=True)
     f.tube("pocket_top", [p + Vector((0, 0.002, 0)) for p in rows[0]], 0.0026, m["pink"], sw, part="trim", hang=True)
     fbow(f, "pocket_bow", rows[0][4] + Vector((0, 0.006, -0.002)), Vector((0, 1, 0)), 0.018, m["pink"], sw,
@@ -475,6 +536,7 @@ def pocket(f, m, grid, sw, sx, zw, zb):
 #   "戻り値": []
 # }
 def apron_skirt(f, m, s, sw, zw):
+    # 腰から膝寄り (0.70) まで、本体、縁、左右のポケット
     nu, nv = 49, 26
     zb = f.z(0.70)
     grid = apron_grid(s, nu, nv, zw, zb)
@@ -492,13 +554,16 @@ def apron_skirt(f, m, s, sw, zw):
 # }
 def bib(f, m, s, z0):
     z1 = f.z(1.215)
+    # 上へ行くほど少し広い 9 段の布
     rows = []
     for j in range(9):
         t = j / 8
         half = 0.052 + 0.016 * t
         z = z0 + (z1 - z0) * t
-        rows.append([s.at(half * (i / 6 - 1), z, gap=0.011) or Vector((half * (i / 6 - 1), 0.1, z)) for i in range(13)])
+        rows.append([s.at(half * (i / 6 - 1), z, gap=0.011) or Vector((half * (i / 6 - 1), 0.1, z))
+                     for i in range(13)])
     f.grid("bib", rows, m["white"], "torso", 0.0008, loop=False, part="apron")
+    # 上端にレースとフリル
     f.tube("bib_top", [p + Vector((0, 0.002, 0)) for p in rows[-1]], 0.0028, m["lace"], "torso", part="trim")
     f.frill("bib_frill", [p.copy() for p in rows[-1]], [Vector((0, 0.1, 1))] * 13, [Vector((0, 1, 0))] * 13,
             0.016, m["frill"], "torso", closed=False, pleats=10)
@@ -512,6 +577,7 @@ def bib(f, m, s, z0):
 # }
 def strap_points(s, sx, side, z0, zw, top_z):
     pts = []
+    # 前は腰帯の上から、後ろは腰から肩の高さまで。前後で左右の開き方を変える
     for k in range(13):
         t = k / 12
         z = (z0 if side > 0 else zw) + (top_z - (z0 if side > 0 else zw)) * t
@@ -530,13 +596,17 @@ def strap_points(s, sx, side, z0, zw, top_z):
 # }
 def shoulder_strap(f, m, s, sx, z0, zw):
     top_z = f.z(1.36)
+    # 前と後ろの点列を、肩の上の 1 点でつなぐ
     fr, bk = strap_points(s, sx, 1, z0, zw, top_z), strap_points(s, sx, -1, z0, zw, top_z)
     h = s.t.ray_cast(Vector((sx * 0.072, f.neck_y, f.z(1.45))), Vector((0, 0, -1)))
     over = [h[0] + Vector((0, 0, 0.012))] if h[0] is not None else []
     path = fr + over + bk[::-1]
+    # ならす
     for _ in range(2):
         path = [path[0]] + [(path[i - 1] + path[i] * 2 + path[i + 1]) / 4 for i in range(1, len(path) - 1)] + [path[-1]]
+    # 各点の面の向き
     nrm = [Vector((0, p.y - f.cy, max(0.0, p.z - f.z(1.3)) * 2)).normalized() for p in path]
+    # 帯を張り、外側にフリル。フリルは肩の上ほど張り出す
     f.grid("strap", [[p + Vector((dx, 0, 0)) + n * (0.0015 if dx == 0 else 0) for dx in (-0.009, 0, 0.009)]
                      for p, n in zip(path, nrm)], m["white"], "torso", 0.0007, loop=False, part="strap")
     outs = [(Vector((sx, 0, 0)) + n * 0.55) * (0.25 + 0.75 * max(0.0, math.sin(math.pi * i / (len(path) - 1))) ** 0.5)
@@ -552,11 +622,14 @@ def shoulder_strap(f, m, s, sx, z0, zw):
 #   "戻り値": []
 # }
 def sash(f, m, s, zw):
+    # 腰の高さに 5 段の帯を一周させる。前側は gap の分だけ浮かせる
     for z, mm, gap, nm in ((zw - 0.004, "white", 0.009, "waist"),):
-        rows = [[s.around(z + dz, 2 * math.pi * i / 72, f.cy, 0.0075 + g + gap * max(0.0, math.cos(2 * math.pi * i / 72)) ** 2)
+        rows = [[s.around(z + dz, 2 * math.pi * i / 72, f.cy,
+                          0.0075 + g + gap * max(0.0, math.cos(2 * math.pi * i / 72)) ** 2)
                  for i in range(72)]
                 for dz, g in ((-0.028, 0.0), (-0.011, 0.002), (0.0, -0.001), (0.011, 0.002), (0.028, 0.0))]
         f.grid(nm, rows, m[mm], "torso", 0.0008, part="sash")
+        # 上下にレース
         for k in (0, -1):
             f.tube(nm + "_edge", rows[k], 0.0022, m["lace"], "torso", closed=True, part="trim")
 
@@ -568,8 +641,10 @@ def sash(f, m, s, zw):
 #   "戻り値": []
 # }
 def back_bow(f, m, s, sw, zw):
+    # 中央の大きい結び目
     back = s.around(zw, math.pi, f.cy, 0.016)
     fbow(f, "back_bow", back, Vector((0, -1, 0)), 0.105, m["white"], "torso", tail=0.0)
+    # 左右の垂れを 15 段で作る。下ほど外へ広がり、幅も太くなる
     for sx in (1, -1):
         rows = []
         for k in range(15):
@@ -578,7 +653,8 @@ def back_bow(f, m, s, sw, zw):
             x = sx * (0.012 + 0.070 * t ** 1.3 + 0.008 * math.sin(t * 7))
             p = s.at(x, z, -1, 0.014 + 0.012 * t) or back
             w = 0.010 + 0.014 * t
-            rows.append([p + Vector((dx * w, -0.004 * math.cos(dx * 4) * math.sin(t * 9), 0.006 * abs(dx) if k == 14 else 0))
+            rows.append([p + Vector((dx * w, -0.004 * math.cos(dx * 4) * math.sin(t * 9),
+                                     0.006 * abs(dx) if k == 14 else 0))
                          for dx in (-1, -0.5, 0, 0.5, 1)])
         f.grid("tie", rows, m["white"], sw, 0.0008, loop=False, part="trim", hang=True)
 
@@ -590,9 +666,11 @@ def back_bow(f, m, s, sw, zw):
 #   "戻り値": []
 # }
 def chest_front(f, m, s):
+    # 襟もとのリボン
     p = s.at(0, f.z(1.318), gap=0.023)
     if p:
         fbow(f, "neck_bow", p, Vector((0, 1, 0.2)), 0.040, m["pink"], "torso", tail=1.6)
+    # 胸に縦 3 個のボタン
     for z in (1.275, 1.248, 1.221):
         q = s.at(0, f.z(z), gap=0.003)
         if q:
@@ -606,6 +684,7 @@ def chest_front(f, m, s):
 #   "戻り値": []
 # }
 def back_placket(f, m, s):
+    # 中心の線と 4 個のボタン
     line = [s.at(0, f.z(1.07 + 0.30 * k / 12), -1, 0.0015) for k in range(13)]
     f.tube("back_placket", [p for p in line if p], 0.0024, m["fold"], "torso", part="trim")
     for z in (1.12, 1.18, 1.24, 1.30):
@@ -622,8 +701,10 @@ def back_placket(f, m, s):
 # }
 def tail_pompon(f, m, s, sw):
     zt = f.z(0.945)
+    # 背中の表面の少し後ろを中心にする
     base = s.at(0, zt, -1, 0.0) or Vector((0, -0.12, zt))
     c = base + Vector((0, -0.046, -0.012))
+    # 球を細かく分割し、表面を不規則に出してふわふわにする
     bm = bmesh.new()
     bmesh.ops.create_icosphere(bm, subdivisions=4, radius=1.0)
     bm.verts.ensure_lookup_table()
@@ -644,9 +725,11 @@ def tail_pompon(f, m, s, sw):
 #   "戻り値": []
 # }
 def apron(f, coll, m):
+    # 服の表面を探る道具、スカートの重み、腰の高さ
     s = Surf([o for o in coll.objects if o.get("part") in ("body", "skirt", "hem")])
     sw = lambda p: f.skirt_weights(p)
     zw = f.z(1.05)
+    # 下の前掛け → 胸当て → 肩ひも → 腰帯 → 背中のリボン → 胸の飾り → 背中の合わせ → しっぽ
     apron_skirt(f, m, s, sw, zw)
     z0 = zw + 0.012
     bib(f, m, s, z0)
@@ -659,6 +742,8 @@ def apron(f, coll, m):
     tail_pompon(f, m, s, sw)
 
 
+# ===== 裾・靴下・靴 =====
+
 # ---- 裾・靴下・靴
 # {
 #   "責務": {"hem_trim": "スカートの裾に白フリルと2本の線を付ける"},
@@ -668,13 +753,16 @@ def apron(f, coll, m):
 # }
 def hem_trim(f, coll, m):
     skirt_ob = next(o for o in coll.objects if o.name.endswith("_skirt_tier"))
+    # スカートの一番下の輪を角度順に取り出す
     zmin = min(v.co.z for v in skirt_ob.data.vertices)
     ring = sorted((v.co.copy() for v in skirt_ob.data.vertices if v.co.z < zmin + 1e-3),
                   key=lambda p: math.atan2(p.x, p.y - f.cy))
     out = [Vector((p.x, p.y - f.cy, 0)).normalized() for p in ring]
     w = lambda p: f.skirt_weights(p)
+    # 白いフリル
     f.frill("hem_frill", [p - o * 0.003 + Vector((0, 0, 0.004)) for p, o in zip(ring, out)],
             [o * 0.25 + Vector((0, 0, -1)) for o in out], out, 0.026, m["frill"], w, pleats=60, hang=True)
+    # その上に太さの違う 2 本の線
     for dz, r, mm in ((0.030, 0.0030, "white"), (0.046, 0.0018, "lace")):
         pts = [Surf([skirt_ob]).around(zmin + dz, 2 * math.pi * i / 144, f.cy, 0.0022) for i in range(144)]
         f.tube("hem_line", pts, r, m[mm], w, closed=True, part="hemline", hang=True)
@@ -699,14 +787,18 @@ def legwear(f, coll):
 #   "戻り値": []
 # }
 def build_dress(f):
+    # 材質と、元の f.mat の控え
     m = mats()
     mat0 = f.mat                                             # 型の派生色が小数でも材質名を作れるように
     f.mat = lambda rgb, *a, **k: mat0(tuple(int(round(c)) for c in rgb), *a, **k)
+    # 土台のワンピースを作る
     T.dress(f, BLACK, length=0.50, sleeve=1.0, ease=0.009, flare=0.085, collar="stand", collar_color=BLACK,
             neck=0.033, frill=False, sash_color=BLACK)
     coll = f.coll
+    # しわを彫り、隠れる部分を整える
     wrinkle(f, coll)
     T.clear_under(f, list(coll.objects))
+    # 袖 → 詰め襟 → エプロン → 丸襟 → 裾 → 足もと
     puffs(f, m)
     stand_collar(f, coll, m)
     apron(f, coll, m)
@@ -724,14 +816,17 @@ def build_dress(f):
 def stripe_socks(f, coll, dark):
     top, h = f.z(0.70) - 0.022, 0.036
     for o in [o for o in coll.objects if o.get("part", "").startswith("socks")]:
+        # 元の材質の後ろに濃い色を足す
         o.data.materials.append(dark)                        # 2: 輪郭線の後ろに足す
         idx = len(o.data.materials) - 1
         bm = bmesh.new()
         bm.from_mesh(o.data)
+        # 3.6cm 刻みで面を切る
         for k in range(20):
             z = top - h * k
             bmesh.ops.bisect_plane(bm, geom=list(bm.faces) + list(bm.edges) + list(bm.verts),
                                    plane_co=(0, 0, z), plane_no=(0, 0, 1))
+        # 1 段おきに濃い色を割り当てる (足先は除く)
         for x in bm.faces:
             z = x.calc_center_median().z
             if z < top and int((top - z) / h) % 2 == 0 and z > f.z(0.12):

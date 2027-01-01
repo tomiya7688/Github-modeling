@@ -1,5 +1,13 @@
 # 追加プリセット3着 (cardigan_shirt / rain_gothic / frill_jumper) で使う部品。
 # 腕に沿う筒、下の服を包む胴の布、透ける布、表面の帯、尖り襟、肩ひも。ファイル名が _ で始まるので一覧には出ない。
+#
+# 【このファイルの地図】追加プリセット3着の部品
+#   腕まわり … arm_rows (筒)、arm_frill、arm_bow
+#   胴の布   … wrap_rows (中で wrap_radii、smooth_down)、push_rows
+#   表面の線と透ける布 … surface_line、sheer_mat
+#   襟       … collar_point (尖り襟)、collar_stand (立ち襟)
+#   肩ひも   … cover_strap (面の点は outer_hit)
+#   P は _preset_parts.py、A は _presetA_parts.py、F は _five_parts.py。
 import math
 import os
 import sys
@@ -15,6 +23,8 @@ import _presetA_parts as A
 import _five_parts as F
 
 
+# ===== 腕まわり =====
+
 # {
 #   "責務": {"arm_rows": "腕を包む筒の格子を、下の服より外に作る"},
 #   "処理": ["位置ごとに腕の軸から下の服と肌まで測る", "指定の浮きを足す"],
@@ -22,18 +32,23 @@ import _five_parts as F
 #   "戻り値": {"rows": "肩側から手先側への輪の列", "outs": "最後に測った外向きの列"}
 # }
 def arm_rows(f, s, xs, gap, under=None, n=48):
+    # 腕の軸の回りを n 方向に分ける
     radial = [Vector((0, math.cos(a), math.sin(a))) for a in (2 * math.pi * i / n for i in range(n))]
+    # 腕と、指定があれば下の服も当たり判定にする
     trees = [f.arms[s]] + ([under] if under else [])
     rows, prev = [], [0.030] * n
+    # 腕に沿って輪を 1 つずつ作る
     for k, x in enumerate(xs):
         axis = A.arm_axis(f, s, f.x(x))
         t = k / max(len(xs) - 1, 1)
+        # 方向ごとに一番外の面までの距離を測る
         radii = []
         for i, d in enumerate(radial):
             hit = max((f._ray(tree, axis, d, 0.085) or 0.0) for tree in trees)
             # 指の間などで測れない所は、手前の輪の太さを引き継ぐ
             radii.append(hit if hit > 0.008 else prev[i])
         prev = radii
+        # 測った太さに gap を足して輪にする
         rows.append([axis + d * (r + gap(t, 2 * math.pi * i / n)) for i, (d, r) in enumerate(zip(radial, radii))])
     return rows, radial
 
@@ -45,8 +60,10 @@ def arm_rows(f, s, xs, gap, under=None, n=48):
 #   "戻り値": []
 # }
 def arm_frill(f, name, s, ring, radial, width, look, flare=0.55, back=False, part=None):
+    # d は開く向き (back なら逆向き)
     d = -s if back else s
     side = "R" if s > 0 else "L"
+    # 輪を少し外へ出し、手先側へ開くフリルにする
     P.ruffle(f, name + "_" + side, [p + o * 0.0008 for p, o in zip(ring, radial)],
              [o * flare + Vector((d, 0, 0)) for o in radial], radial, width, 11, look, "arm", depth=0.15,
              closed=True, part=part or "cuff_" + side, lobe=0.08)
@@ -59,17 +76,21 @@ def arm_frill(f, name, s, ring, radial, width, look, flare=0.55, back=False, par
 #   "戻り値": []
 # }
 def arm_bow(f, name, s, c, size, m, tail=0.0):
+    # 腕に合わせた座標系を作る (up が肩の方向)
     up = Vector((-s, 0, 0))
     front = Vector((0, 0.45, 1)).normalized()
     right = up.cross(front).normalized()
     put = lambda x, y, z: c + right * x + up * y + front * z
     part = "cuff_" + ("R" if s > 0 else "L")
+    # 左右の輪と垂れ、最後に結び目
     for side in (1, -1):
         P.bow_loop(f, name + "_loop", put, side, size, m, "arm", part, False)
         if tail:
             P.bow_tail(f, name + "_tail", put, side, size, tail, m, "arm", None, part, False)
     P.bow_knot(f, name, put, size, m, "arm", part, False)
 
+
+# ===== 胴を包む布 =====
 
 # {
 #   "責務": {"wrap_rows": "胴と下の服を包み、角度ごとに上端の高さが違う布の格子を作る"},
@@ -78,12 +99,15 @@ def arm_bow(f, name, s, c, size, m, tail=0.0):
 #   "戻り値": {"rows": "上から下への輪の列"}
 # }
 def wrap_rows(f, trees, top, hem, gap, fold=0.0, n=180, k=36):
+    # 角度ごとの向きと上端の高さ、そこから裾までの各段の高さを用意する
     angles = [2 * math.pi * i / n for i in range(n)]
     dirs = [Vector((math.sin(a), math.cos(a), 0)) for a in angles]
     tops = [f.z(top(a)) for a in angles]
     zs = [[z + (f.z(hem) - z) * j / k for z in tops] for j in range(k + 1)]
+    # 下の服より外になる半径を測り、くびれをならす
     radii = smooth_down(wrap_radii(f, trees, dirs, zs))
     rows = []
+    # 半径に gap とひだを足して点にする
     for j, (row_z, row_r) in enumerate(zip(zs, radii)):
         # 裾へ向かって深くなる、不ぞろいな縦ひだ
         waves = [fold * (j / k) ** 1.4 * (1 + math.sin(11 * a + 1.7 * math.sin(3 * a))) for a in angles]
@@ -98,12 +122,15 @@ def wrap_rows(f, trees, top, hem, gap, fold=0.0, n=180, k=36):
 #   "戻り値": {"rows": "段ごとの半径の列"}
 # }
 def wrap_radii(f, trees, dirs, zs):
+    # 上の段から順に測る
     rows, prev = [], [0.0] * len(dirs)
     for row_z in zs:
         radii = []
         for d, z, p in zip(dirs, row_z, prev):
             hit = max((f._ray(tree, Vector((0, f.cy, z)), d, 0.45) or 0.0) for tree in trees)
+            # 上の段より急に細くならないようにする
             radii.append(max(hit, p - 0.0022))
+        # 周方向にもならす (継ぎ目が出ないように両端を足してから切り落とす)
         radii = P.level_radii(radii[-8:] + radii + radii[:8], 4)[8:-8]
         prev = radii
         rows.append(radii)
@@ -117,6 +144,7 @@ def wrap_radii(f, trees, dirs, zs):
 #   "戻り値": {"rows": "ならした半径の列"}
 # }
 def smooth_down(rows, times=16):
+    # 上下の段の平均より内側の点だけ、平均まで出す。これを繰り返す
     for _ in range(times):
         mid = [[max(r, (a + b) / 2) for a, r, b in zip(rows[j - 1], rows[j], rows[j + 1])]
                for j in range(1, len(rows) - 1)]
@@ -132,6 +160,7 @@ def smooth_down(rows, times=16):
 # }
 def push_rows(f, rows, lift, ribs=0, depth=0.0):
     out = []
+    # 点ごとに軸から外向きへ lift だけ出し、指定があれば縦の畝を足す
     for row in rows:
         new = []
         for i, p in enumerate(row):
@@ -142,6 +171,8 @@ def push_rows(f, rows, lift, ribs=0, depth=0.0):
     return out
 
 
+# ===== 表面の線と透ける布 =====
+
 # {
 #   "責務": {"surface_line": "服の表面に沿う平らな帯を前か後ろに重ねる"},
 #   "処理": ["指定の道を表面の外へ載せる", "帯を通す"],
@@ -149,8 +180,10 @@ def push_rows(f, rows, lift, ribs=0, depth=0.0):
 #   "戻り値": {"pts": "帯の中心の点列"}
 # }
 def surface_line(f, obs, name, path, half, rgb, gap=0.0012, back=False, part="trim", weights="torso"):
+    # 表面に沿わせる関数と、道すじを 24 点にならしたものを用意する
     lay = T.layer(f, obs)
     dense = f.V.resample([Vector((x, 0, f.z(z))) for x, z in path], 24)
+    # 前か後ろから表面に当てて、帯にする
     pts = [lay(Vector((p.x, -0.3 if back else 0.3, p.z)), gap) for p in dense]
     P.trim(f, name, pts, half, rgb, weights, part=part)
     return pts
@@ -163,14 +196,17 @@ def surface_line(f, obs, name, path, half, rgb, gap=0.0012, back=False, part="tr
 #   "戻り値": {"m": "材質"}
 # }
 def sheer_mat(f, name, rgb, alpha):
+    # 新しい材質を作り、標準の部品を全部消す
     m = bpy.data.materials.new("%s_%s" % (f.prefix, name))
     m.use_nodes = True
     nt = m.node_tree
     nt.nodes.clear()
+    # 色を発光で出すノードと、透明のノード
     color = nt.nodes.new("ShaderNodeRGB")
     color.outputs[0].default_value = (*f.V.lin(rgb)[:3], 1.0)
     emit = nt.nodes.new("ShaderNodeEmission")
     clear = nt.nodes.new("ShaderNodeBsdfTransparent")
+    # 2 つを alpha の割合で混ぜて出力へつなぐ
     mix = nt.nodes.new("ShaderNodeMixShader")
     mix.inputs[0].default_value = alpha
     out = nt.nodes.new("ShaderNodeOutputMaterial")
@@ -178,10 +214,13 @@ def sheer_mat(f, name, rgb, alpha):
     nt.links.new(clear.outputs[0], mix.inputs[1])
     nt.links.new(emit.outputs[0], mix.inputs[2])
     nt.links.new(mix.outputs[0], out.inputs[0])
+    # 透けて表示される設定
     m.blend_method = "BLEND"
     m.diffuse_color = (*f.V.lin(rgb)[:3], alpha)
     return m
 
+
+# ===== 襟 =====
 
 # {
 #   "責務": {"collar_point": "胸に寝かせる尖った襟の片側を作る"},
@@ -191,19 +230,23 @@ def sheer_mat(f, name, rgb, alpha):
 # }
 def collar_point(f, name, obs, s, rgb, edge):
     lay = T.layer(f, obs)
+    # 内側の線と外側の線 (x, z)
     inner = [(0.004, 1.362), (0.018, 1.366), (0.032, 1.378), (0.042, 1.398)]
     outer = [(0.040, 1.305), (0.056, 1.327), (0.071, 1.348), (0.070, 1.386)]
     cols = []
+    # 13 列。線の 3 区間を直線でつないで点を取る
     for k in range(13):
         u = k / 12 * 3
         i, t = min(int(u), 2), u - min(int(u), 2)
         a = Vector((s * inner[i][0], 0, inner[i][1])).lerp(Vector((s * inner[i + 1][0], 0, inner[i + 1][1])), t)
         b = Vector((s * outer[i][0], 0, outer[i][1])).lerp(Vector((s * outer[i + 1][0], 0, outer[i + 1][1])), t)
         col = []
+        # 内から外へ 8 点。外ほど少し浮かせる
         for j in range(8):
             q = a.lerp(b, j / 7)
             col.append(lay(Vector((q.x, 0.3, f.z(q.z))), 0.0022 + 0.0024 * j / 7))
         cols.append(col)
+    # 布を張って縁取る
     f.grid(name, cols, P.cloth(f, "cotton", rgb), "torso", 0.0006, loop=False, part="collar")
     rim = cols[0] + [c[-1] for c in cols[1:]]
     P.trim(f, name + "_edge", [p + Vector((0, 0.0006, 0)) for p in rim], 0.0019, edge, "torso", part="collar")
@@ -216,15 +259,19 @@ def collar_point(f, name, obs, s, rgb, edge):
 #   "戻り値": []
 # }
 def collar_stand(f, name, rgb, edge):
+    # 首の回りの下の輪と上の輪を張って立ち上がりにする
     low, _ = A.neck_ring(f, 1.392, 0.0034, n=48)
     high, _ = A.neck_ring(f, 1.409, 0.0022, n=48)
     f.grid(name, [low, high], P.cloth(f, "cotton", rgb), "torso", 0.0006, part="collar")
+    # 後ろ側だけ、外へ折り返した部分を作る
     back = range(10, 39)
     fold, _ = A.neck_ring(f, 1.380, 0.015, n=48)
     f.grid(name + "_fold", [[high[i] for i in back], [fold[i] for i in back]], P.cloth(f, "cotton", rgb), "torso",
            0.0006, loop=False, part="collar")
     P.trim(f, name + "_edge", [fold[i] for i in back], 0.0012, edge, "torso", part="collar")
 
+
+# ===== 肩ひも =====
 
 # {
 #   "責務": {"cover_strap": "下着の肩ひもの真上を通る肩ひもを作り、下着が見えないようにする"},
@@ -233,11 +280,14 @@ def collar_stand(f, name, rgb, edge):
 #   "戻り値": []
 # }
 def cover_strap(f, name, s, width, rgb, look=None, frill=0.012, z0=1.295, over=()):
+    # 下着の肩ひもなどがあれば当たり判定に加え、その外を通るようにする
     under = [o for o in bpy.data.objects if o.name.startswith("bra_strap")] + list(over)
     trees = [f.torso] + ([P.W.surface_tree(under)] if under else [])
     put = lambda p, gap: outer_hit(f, trees, p, gap)
+    # 肩を越える道すじを作って帯にする
     pts = F.shoulder_path(f, put, s, 0.062, 0.062, z0, 0.0036)
     rows = F.ribbon_strap(f, name, P.W.smooth_points(pts, 2), width, rgb)
+    # 指定があればフリルを付ける
     if look:
         F.strap_frill(f, name + "_frill", rows, s, frill, look)
 
@@ -249,9 +299,11 @@ def cover_strap(f, name, s, width, rgb, look=None, frill=0.012, z0=1.295, over=(
 #   "戻り値": {"q": "載せた点"}
 # }
 def outer_hit(f, trees, p, gap):
+    # 前か後ろかを決め、肩より上は真上からも当てる
     front = 1 if p.y > f.neck_y else -1
     side = (Vector((p.x, 0.7 * front, p.z)), Vector((0, -front, 0)))
     casts = [(Vector((p.x, p.y, f.z(1.55))), Vector((0, 0, -1))), side] if p.z > f.z(1.335) else [side]
+    # 先に当たった方法の、一番手前の面を使う
     for start, ray in casts:
         hits = [tree.ray_cast(start, ray)[0] for tree in trees]
         hits = [h for h in hits if h is not None]

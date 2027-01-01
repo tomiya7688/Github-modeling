@@ -1,3 +1,16 @@
+# ===== このファイルの地図 =====
+# 作る物: 桃色の和風上着 (衿合わせ、広い袖)、黒の 2 段スカートと白フリル、白いフリルエプロン (前掛け、胸当て、肩ひも、腰帯、背中のリボン)、白ニーハイ、靴
+# 呼ばれる順:
+#   build → config
+#     upper_wear → kimono_body → (衿などは _wamaid_kimono) → wide_sleeve (左右)
+#     black_skirt → skirt_profile → skirt_tier (→ tier_rows)
+#     skirt_tiers → skirt_ruffle
+#     apron → apron_skirt → apron_bib (→ bib_rows, bib_frill) → apron_straps (→ shoulder_frame, shoulder_ruffles)
+#           → layer_apron → apron_waist (→ sash_ring) → back_bow (→ bow_loop, bow_tail)
+#     legwear → (接している所の影を焼き込む)
+# 関数の役割: 上から順に、設定、上着と袖、スカート、エプロン、背中のリボン、足元、組み立て
+# C は _wamaid_cloth、D は _wamaid_folds、K は _wamaid_kimono (同じフォルダの共通部品)。数値と色は wamaid_pink.json
+
 # 衣装の型: 桃色の和風上着と白いフリルエプロン、黒と白の段フリルスカート、白ニーハイ。
 """桃色の和風メイド服。衿合わせ・広い袖・フリルエプロン・段フリルスカート。設定値は wamaid_pink.json。"""
 import json
@@ -18,6 +31,7 @@ NAME = "桃色の和風メイド"
 ORDER = 209
 
 
+# ===== 共通の道具 =====
 # {
 #   "責務": {"config": "この衣装の設定を読む"},
 #   "処理": ["同じ名前の json を読み、色はタプルにする"],
@@ -25,6 +39,7 @@ ORDER = 209
 #   "戻り値": {"config": "設定の辞書"}
 # }
 def config():
+    # このファイルと同じ名前の .json を読む。配列は色などに使えるように tuple にする
     with open(os.path.splitext(os.path.abspath(__file__))[0] + ".json", encoding="utf-8") as fh:
         data = json.load(fh)
     return {k: tuple(v) if isinstance(v, list) else v for k, v in data.items()}
@@ -60,6 +75,7 @@ def white_look(cfg):
     return ("cotton", cfg["white"], cfg["white_edge"])
 
 
+# ===== 上着の身頃 =====
 # {
 #   "責務": {"kimono_body": "桃色の上着の身頃を作る"},
 #   "処理": ["袖の無い身頃を作る", "型が付けるリブの襟を外す"],
@@ -76,6 +92,7 @@ def kimono_body(f, cfg):
     return body
 
 
+# ===== 広い袖 =====
 # {
 #   "責務": {"sleeve_weights": "袖のウェイトを腕の左右位置で上腕と前腕に分ける関数を返す"},
 #   "処理": ["ひじの前後でなめらかに混ぜる"],
@@ -90,6 +107,7 @@ def sleeve_weights(side, elbow, blend):
     #   "戻り値": {"weights": "骨名と重み"}
     # }
     def weights(p):
+        # 左右位置が肘より手先なら前腕、肩側なら上腕。blend の幅でなめらかに切り替える
         t = T.smooth01((abs(p.x) - elbow + blend) / (2 * blend))
         return {"J_Bip_%s_UpperArm" % side: 1 - t, "J_Bip_%s_LowerArm" % side: t}
 
@@ -103,6 +121,7 @@ def sleeve_weights(side, elbow, blend):
 #   "戻り値": {"ring": "点の一覧"}
 # }
 def sleeve_ring(f, s, x, t, spec, z):
+    # t は付け根 (0) から袖口 (1)。横の半径 ry と上の高さ up を先ほど広げる
     r0 = spec["root_r"] * (0.88 + 0.12 * T.smooth01(t / 0.16))
     k = t ** 1.3
     ry = r0 + (spec["end_ry"] - r0) * k
@@ -111,6 +130,7 @@ def sleeve_ring(f, s, x, t, spec, z):
     down = r0 + (spec["end_down"] - r0) * T.smooth01((t - 0.24) / 0.70)
     down *= 1 - 0.09 * max(t - 0.82, 0) ** 2 / 0.18 ** 2
     ring = []
+    # 128 点の輪。下半分の指数を変えて、角張った袋の形にする
     for i in range(128):
         a = 2 * math.pi * i / 128
         sa, cz = math.sin(a), math.cos(a)
@@ -140,6 +160,7 @@ def hanging_weights(side, elbow, blend, z):
     def weights(p):
         upper, lower = "J_Bip_%s_UpperArm" % side, "J_Bip_%s_LowerArm" % side
         w = base(p)
+        # 袖の下の方に垂れた点ほど、前腕の重みを上腕へ移す
         moved = w[lower] * 0.7 * T.smooth01((z - p.z - 0.04) / 0.16)
         w[lower] -= moved
         w[upper] += moved
@@ -155,6 +176,7 @@ def hanging_weights(side, elbow, blend, z):
 #   "戻り値": {"outer": "材質"}
 # }
 def sleeve_cloth(f, cfg):
+    # 縫い目の線を入れた布を作り、裏の色を変える (two_tone)
     stitch = (("hline", 0.20, 0.003, cfg["pink_dark"], 0), ("hline", 0.945, 0.0025, cfg["pink_dark"], 0),
               ("hline", 0.992, 0.016, cfg["pink_dark"], 0))
     outer = C.fabric(f, "kimono", cfg["pink"], stitch, size=(1024, 1024))
@@ -169,19 +191,23 @@ def sleeve_cloth(f, cfg):
 # }
 def wide_sleeve(f, s, cfg):
     spec, side = cfg["sleeve"], "R" if s > 0 else "L"
+    # 腕の骨の位置から、袖の付け根 x0 と先 x1、腕の高さ z を決める
     shoulder, elbow, hand = f.arm_x[1], f.arm_x[2], f.arm_x[3]
     z = f.arm.data.bones["J_Bip_%s_UpperArm" % side].head_local.z
     f.arm_z = z
     w = hanging_weights(side, elbow, spec["elbow_blend"], z)
     x0 = shoulder + spec["start"]
     x1 = elbow + (hand - elbow) * spec["end"]
+    # 111 段の輪を作り、折りじわを付ける
     rows = [sleeve_ring(f, s, x0 + (x1 - x0) * i / 110, i / 110, spec, z) for i in range(111)]
     rows = D.fold_rows(rows, D.sleeve_creases(), True, lambda p: p - Vector((p.x, f.arm_y, z)))
     outer = sleeve_cloth(f, cfg)
+    # 袖の筒を張り、袖口の端を仕上げる
     f.grid("sleeve_" + side, rows, outer, w, 0.0009, part="sleeve_" + side)
     K.tamoto_end(f, rows[-1], side, spec["cuff"], (outer, f.mat(cfg["pink_dark"])), w)
 
 
+# ===== 黒いスカート =====
 # {
 #   "責務": {"black_skirt": "黒い短いスカートを、丸くふくらむ上下2段で作る"},
 #   "処理": ["型のスカートから高さごとの太さを測る", "型のスカートを外す", "上の段と下の段を張る"],
@@ -191,11 +217,13 @@ def wide_sleeve(f, s, cfg):
 def black_skirt(f, cfg):
     s = cfg["skirt"]
     T.skirt(f, cfg["black"], length=s["length"], waist_z=s["waist_z"], flare=s["flare"], ease=0.014, style="flare")
+    # 型でいったんスカートを作り、形 (高さごとの輪) だけを写し取って消す
     base = pick(f, "skirt", "hem")
     top, bottom = f.z(s["waist_z"]), min(v.co.z for o in base for v in o.data.vertices) + 0.008
     profile = skirt_profile(f, base, top, bottom)
     for o in base:
         bpy.data.objects.remove(o)
+    # 写し取った形を使って、上下 2 段を張り直す。(範囲, ふくらみ, 形の係数)
     skirt_tier(f, cfg, profile, "skirt_up", "skirt", (0.0, 0.55), 0.032, (0.70, 0.0))
     skirt_tier(f, cfg, profile, "skirt_low", "hem", (0.48, 1.0), 0.030, (0.84, 0.020))
 
@@ -207,7 +235,9 @@ def black_skirt(f, cfg):
 #   "戻り値": {"at": "割合 (0 が上端) を受けて (輪の点, 外向き) を返す関数"}
 # }
 def skirt_profile(f, obs, top, bottom):
-    samples = [K.ring_on(f, obs, top + (bottom - top) * j / 16 - (0.002 if j == 0 else 0), 0.0, n=200) for j in range(17)]
+    # 裾から上端まで 17 段の輪を測っておく
+    samples = [K.ring_on(f, obs, top + (bottom - top) * j / 16 - (0.002 if j == 0 else 0), 0.0, n=200)
+               for j in range(17)]
     outs = samples[0][1]
 
     # {
@@ -217,6 +247,7 @@ def skirt_profile(f, obs, top, bottom):
     #   "戻り値": ["輪の点", "外向き"]
     # }
     def at(t):
+        # 測った 2 段の間を補間して、ならす
         x = min(max(t, 0.0), 1.0) * 16
         j = min(int(x), 15)
         ring = [a.lerp(b, x - j) for a, b in zip(samples[j][0], samples[j + 1][0])]
@@ -232,19 +263,23 @@ def skirt_profile(f, obs, top, bottom):
 #   "戻り値": {"rows": "格子 (上 → 下)"}
 # }
 def tier_rows(profile, span, puff, shape):
+    # 57 段。swell はふくらみ、wave は裾ほど大きい上下の揺れ
     rows = []
     for j in range(57):
         s = j / 56
         ring, outs = profile(span[0] + (span[1] - span[0]) * s)
         swell = puff * math.sin(math.pi * shape[0] * s) ** 0.9 - shape[1] * (1 - s) if s else -shape[1]
         # 裾に向かうほど、ギャザーで寄った縁が上下に揺れる
-        wave = [math.sin(13 * a + 1.7 * math.sin(3 * a)) for a in (2 * math.pi * i / len(ring) for i in range(len(ring)))]
+        wave = [math.sin(13 * a + 1.7 * math.sin(3 * a)) for a in (2 * math.pi * i / len(ring)
+            for i in range(len(ring)))]
         rows.append([p + o * (swell + 0.001 + 0.004 * w * s ** 3) - Vector((0, 0, 0.007 * w * s ** 3))
                      for p, o, w in zip(ring, outs, wave)])
+    # 最後に 8 段足して、裾を内側へ丸く巻き込む
     end = rows[-1]
     for k in range(1, 9):
         a = k / 8 * math.pi / 2
-        rows.append([p - o * puff * 0.9 * (1 - math.cos(a)) - Vector((0, 0, 0.008 * math.sin(a))) for p, o in zip(end, outs)])
+        rows.append([p - o * puff * 0.9 * (1 - math.cos(a)) - Vector((0, 0, 0.008 * math.sin(a))) for p,
+                     o in zip(end, outs)])
     return rows
 
 
@@ -255,6 +290,7 @@ def tier_rows(profile, span, puff, shape):
 #   "戻り値": []
 # }
 def skirt_tier(f, cfg, profile, name, part, span, puff, shape):
+    # ギャザーのじわを付け、縁の線を入れたサテンで張る
     rows = tier_rows(profile, span, puff, shape)
     creases = D.gathers(name, 26, 0.0085, 0.0075)
     rows = D.fold_rows(rows, creases, True, lambda p: Vector((p.x, p.y - f.cy, 0)))
@@ -270,6 +306,7 @@ def skirt_tier(f, cfg, profile, name, part, span, puff, shape):
 #   "戻り値": []
 # }
 def skirt_ruffle(f, name, z, width, look, gap, waves, spread):
+    # 表面の点の輪をならして、下向きのフリルを出す
     points, outs = K.ring_on(f, pick(f, "skirt", "hem"), f.z(z), gap, n=120)
     points = C.smooth_points(points, 6, closed=True)
     C.ruffle(f, name, points, [o * spread + Vector((0, 0, -1)) for o in outs], outs, width, waves, look,
@@ -285,11 +322,13 @@ def skirt_ruffle(f, name, z, width, look, gap, waves, spread):
 def skirt_tiers(f, cfg):
     s = cfg["skirt"]
     low = s["waist_z"] - s["length"]
+    # (高さ, 幅, 内側への量, 波の数, 開き) の違う 2 段
     # 白は内側に付けて、裾の下からだけ見せる
     skirt_ruffle(f, "tier_white", low + 0.018, s["frill_w"] + 0.012, white_look(cfg), -0.014, 21, 0.34)
     skirt_ruffle(f, "tier_white_up", low + 0.034, s["frill_w"] + 0.010, white_look(cfg), -0.007, 18, 0.38)
 
 
+# ===== エプロンの前掛け =====
 # {
 #   "責務": {"apron_rows": "前掛けの布をスカートの前に垂らした格子にする"},
 #   "処理": ["丸い裾の形を取る", "下の服の外へ出し、上の段より内側へ戻らないようにする", "折りじわを付ける"],
@@ -299,6 +338,7 @@ def skirt_tiers(f, cfg):
 def apron_rows(f, tree, cfg):
     s = cfg["apron_skirt"]
     rows, radius = [], [0.0] * 121
+    # 73 段 x 121 点。裾は両端が上がる丸い形
     for j in range(73):
         t = j / 72
         row = []
@@ -307,10 +347,12 @@ def apron_rows(f, tree, cfg):
             z = f.z(s["top_z"] + (s["low_z"] + s["round"] * u ** 4 - s["top_z"]) * t)
             half = s["top_half"] + (s["low_half"] - s["top_half"]) * t ** 0.8
             center = Vector((0, f.cy, z))
+            # 列ごとに、上の段までの最大の半径を引き継いで、スカートの外へ置く
             d = Vector((u * half, 0.14, 0)).normalized()
             radius[i] = max(radius[i], (f._ray(tree, center, d, 0.6) or 0.08) + s["gap"])
             row.append(center + d * radius[i])
         rows.append(row)
+    # 縦方向にならしてから、じわを足す
     cols = [C.smooth_points(list(c), 8) for c in zip(*rows)]
     rows = [list(r) for r in zip(*cols)]
     rows = D.fold_rows(rows, D.apron_creases(), False, lambda p: Vector((p.x, p.y - f.cy, 0)), over=True)
@@ -325,6 +367,7 @@ def apron_rows(f, tree, cfg):
 #   "戻り値": ["縁の点", "外へ伸びる向き"]
 # }
 def edge_directions(rows):
+    # path は左の辺 → 下の辺 → 右の辺。inner は内側の点で、差から外向きを作る
     path = [r[0] for r in rows] + rows[-1][1:-1] + [r[-1] for r in rows[::-1]]
     inner = [r[8] for r in rows] + rows[-10][1:-1] + [r[-10] for r in rows[::-1]]
     outs = [(a - b).normalized() for a, b in zip(path, inner)]
@@ -339,6 +382,7 @@ def edge_directions(rows):
 # }
 def apron_skirt(f, cfg):
     s = cfg["apron_skirt"]
+    # スカートと身頃の当たり判定の外に、前掛けを張る
     tree = C.surface_tree(pick(f, "skirt", "hem", "body"))
     rows = apron_rows(f, tree, cfg)
     f.grid("apron", rows, white_cloth(f, cfg), f.skirt_weights, 0.0009, loop=False, part="apron", hang=True)
@@ -346,6 +390,7 @@ def apron_skirt(f, cfg):
     # 腰帯に隠れる高さにはフリルを付けない
     shown = [i for i, q in enumerate(path) if q.z <= f.z(1.016)]
     path, outs = [path[i] for i in shown], [outs[i] for i in shown]
+    # 裾と左右に、幅の広いフリルと、その上の狭いフリルを重ねる
     keep = lambda p: C.outside(f, tree, p, 0.006)
     radial = [Vector((p.x, p.y - f.cy, 0)).normalized() for p in path]
     C.ruffle(f, "apron_frill", path, outs, radial, s["frill_w"], 12, white_look(cfg), f.skirt_weights,
@@ -355,6 +400,7 @@ def apron_skirt(f, cfg):
              depth=0.2, over=True, hang=True, keep=lambda p: C.outside(f, tree, p, 0.007))
 
 
+# ===== 胸当て =====
 # {
 #   "責務": {"bib_rows": "胸の丸みに沿う胸当ての格子を返す"},
 #   "処理": ["身頃の前面へ載せる", "縦の段差をならす"],
@@ -364,6 +410,7 @@ def apron_skirt(f, cfg):
 def bib_rows(f, lay, cfg):
     s = cfg["bib"]
     rows = []
+    # 49 段 x 65 点。上ほど幅を変えながら、服の表面に載せる
     for j in range(49):
         t = j / 48
         half = s["low_half"] + (s["top_half"] - s["low_half"]) * t ** 0.7
@@ -373,6 +420,7 @@ def bib_rows(f, lay, cfg):
             u = i / 32 - 1
             row.append(lay(Vector((u * half, 0.3, z)), s["gap"]))
         rows.append(row)
+    # 縦方向にならして、下の服の凹凸を拾いすぎないようにする
     cols = [C.smooth_points(list(c), 10) for c in zip(*rows)]
     return [list(r) for r in zip(*cols)]
 
@@ -387,6 +435,7 @@ def bib_frill(f, path, lay, cfg):
     # 胸当て自体も下の布に数える (しわの山がフリルを突き抜けないように)
     lay = T.layer(f, pick(f, "body", "collar") + [o for o in pick(f, "apron") if o.name.endswith("_bib")])
     w = cfg["bib"]["frill_w"]
+    # 上向きの短いフリルと、下向きの長いフリルの 2 枚
     n = len(path)
     front = [Vector((0, 1, 0))] * n
     # 胸当てのしわの山より手前に置き、フリルがちぎれて見えないようにする
@@ -405,14 +454,17 @@ def bib_frill(f, path, lay, cfg):
 #   "戻り値": []
 # }
 def apron_bib(f, top, cfg):
+    # 服と衿の帯の上に胸当ての格子を作り、じわを付ける
     lay = T.layer(f, [top] + [o for o in pick(f, "collar") if "eri_band" in o.name])
     rows = D.fold_rows(bib_rows(f, lay, cfg), D.bib_creases(), False, lambda p: Vector((0, 1, 0)), over=True)
+    # 縫い目と縁の線を布に描いて張り、上端にフリルを付ける
     ops = tuple(("vline", u, 0.003, cfg["white_edge"], True) for u in (0.30, 0.70))
     ops += tuple(("vline", u, 0.014, cfg["white_edge"], 0) for u in (0.006, 0.994))
     f.grid("bib", rows, white_cloth(f, cfg, ops), "torso", 0.0009, loop=False, part="apron")
     bib_frill(f, rows[-1], lay, cfg)
 
 
+# ===== 肩ひもと肩フリル =====
 # {
 #   "責務": {"strap_path": "肩ひもが通る胸当てから背中の腰までの点列を返す"},
 #   "処理": ["前を上がる", "肩の上を越える", "背中で交差して反対の腰へ下りる"],
@@ -420,6 +472,7 @@ def apron_bib(f, top, cfg):
 #   "戻り値": {"path": "点の一覧"}
 # }
 def strap_path(f, lay, s, cfg):
+    # 前は胸当てを下から上へ → 肩の上 → 背中を斜めに下りて反対側へ
     x, gap = cfg["strap"]["x"], cfg["strap"]["gap"]
     zs = (1.10, 1.13, 1.17, 1.22, 1.27, 1.31, 1.345)
     front = [lay(Vector((s * x, 0.3, f.z(z))), gap) for z in zs]
@@ -438,6 +491,7 @@ def strap_path(f, lay, s, cfg):
 #   "戻り値": ["点の列", "法線の列"]
 # }
 def shoulder_frame(f, lay, s, cfg):
+    # 道を 72 点に取り直してならし、各点の面の外向きも求める
     path = C.smooth_points(f.V.resample(strap_path(f, lay, s, cfg), 72), 8)
     normals = C.smooth_points([(lay(p, 0.02) - lay(p, 0.0)).normalized() for p in path], 10)
     return path, normals
@@ -450,6 +504,7 @@ def shoulder_frame(f, lay, s, cfg):
 #   "戻り値": {"keep": "点を受けて外へ出した点を返す関数"}
 # }
 def over_sleeve(f, s, cfg, gap):
+    # 袖の付け根の位置と高さを取る
     spec = cfg["sleeve"]
     start = f.arm_x[1] + spec["start"]
     height = f.arm.data.bones["J_Bip_%s_UpperArm" % ("R" if s > 0 else "L")].head_local.z
@@ -480,6 +535,7 @@ def over_sleeve(f, s, cfg, gap):
 def shoulder_ruffles(f, path, normals, s, cfg):
     width = cfg["strap"]["frill_w"]
     last = len(path) - 1
+    # peak は道の中ほどで 1。肩の上ほどフリルを真横へ開き、幅も広くする
     peak = [math.sin(math.pi * i / last) ** 2 for i in range(len(path))]
     outs = [Vector((s, 0.0, 0.05 + 0.75 * k)).normalized() for k in peak]
     size = lambda u: 0.30 + 0.70 * math.sin(math.pi * min(max(u, 0.02), 0.98)) ** 1.6
@@ -489,13 +545,15 @@ def shoulder_ruffles(f, path, normals, s, cfg):
     wide, small = over_sleeve(f, s, cfg, 0.002), over_sleeve(f, s, cfg, 0.005)
     # 肩の頂上 (道の後ろ寄り) は波が上下に立ってくしゃくしゃに見えるので浅くする
     flat = lambda u: 1.0 - 0.75 * T.smooth01((u - 0.58) / 0.14)
+    # 大きいフリルの上に、小さいフリルをもう 1 段重ねる
     C.ruffle(f, "strap_frill%d" % s, path, outs, normals, lambda u: width * size(u), 8, white_look(cfg),
              "torso", depth=lambda u: 0.18 * flat(u), over=True, lobe=0.08, keep=lambda p: stay(wide(p)),
              soften=14)
     over = [p + n * 0.003 for p, n in zip(path, normals)]
     lifted = [(o + n * 0.3).normalized() for o, n in zip(outs, normals)]
     C.ruffle(f, "strap_frill_up%d" % s, over, lifted, normals, lambda u: width * 0.56 * size(u) * flat(u), 11,
-             white_look(cfg), "torso", depth=lambda u: 0.14 * flat(u), over=True, lobe=0.07, keep=lambda p: stay(small(p)),
+             white_look(cfg), "torso", depth=lambda u: 0.14 * flat(u), over=True, lobe=0.07,
+             keep=lambda p: stay(small(p)),
              soften=14)
 
 
@@ -509,10 +567,13 @@ def apron_straps(f, top, cfg):
     bib = [o for o in pick(f, "apron") if o.name.endswith("_bib")]
     # 胸当ての上に載せて、肩ひもとフリルが胸当てを出入りしないようにする
     lay = T.layer(f, [top] + bib + [o for o in pick(f, "collar") if "eri_band" in o.name])
-    cloth = white_cloth(f, cfg, (("vline", 0.5, 0.012, cfg["white_edge"], True), ("vline", 0.04, 0.08, cfg["white_edge"], 0)))
+    cloth = white_cloth(f, cfg, (("vline", 0.5, 0.012, cfg["white_edge"], True),
+                                 ("vline", 0.04, 0.08, cfg["white_edge"], 0)))
     for s in (1, -1):
         path, normals = shoulder_frame(f, lay, s, cfg)
-        rows = [[lay(p + Vector((s * dx, 0, 0)), cfg["strap"]["gap"] + 0.0004) for dx in (-0.014, -0.007, 0, 0.005, 0.008)]
+        # 左右ごとに、幅 5 点の帯を道に沿って作る
+        rows = [[lay(p + Vector((s * dx, 0, 0)), cfg["strap"]["gap"] + 0.0004)
+                 for dx in (-0.014, -0.007, 0, 0.005, 0.008)]
                 for p in path]
         # 肩の上で身頃の角が肩ひもを突き抜けないようにする
         stay = C.stay_over(pick(f, "body"), Vector((0, f.cy, f.z(1.22))), 0.0035)
@@ -522,6 +583,7 @@ def apron_straps(f, top, cfg):
         shoulder_ruffles(f, path[:47], normals[:47], s, cfg)
 
 
+# ===== 腰帯 =====
 # {
 #   "責務": {"apron_waist": "しわと縁取りのある白い腰帯を一周させる"},
 #   "処理": ["下の服の外に段を積む", "脇と結び目から走るしわを形で付けて帯を張る", "上下の縁は画像に描く"],
@@ -529,6 +591,7 @@ def apron_straps(f, top, cfg):
 #   "戻り値": {"belt": "腰帯のオブジェクト"}
 # }
 def apron_waist(f, cfg):
+    # 下の服の外を回る輪を 33 段作り、じわを付けて、上下の縁の線入りで張る
     under = pick(f, "body", "skirt", "hem") + [o for o in pick(f, "apron") if o.name.endswith(("_bib", "_apron"))]
     rows = [sash_ring(f, under, cfg, j / 32) for j in range(33)]
     rows = D.fold_rows(rows, D.sash_creases(), True, lambda p: Vector((p.x, p.y - f.cy, 0)), over=True)
@@ -546,10 +609,12 @@ def apron_waist(f, cfg):
 def sash_ring(f, under, cfg, t):
     w = cfg["waist"]
     z = f.z(w["z0"] + (w["z1"] - w["z0"]) * t)
+    # 上下に少しずらした 5 か所で測り、一番外の半径を使う
     tries = [K.ring_on(f, under, z + dz, 0.0045, n=160) for dz in (-0.008, -0.004, 0.0, 0.004, 0.008)]
     center = Vector((0, f.cy, z))
     outs = tries[2][1]
     radius = [max((pts[i] - Vector((0, f.cy, pts[i].z))).length for pts, _ in tries) for i in range(160)]
+    # 隣とならして 8 回。元の半径より内へは入れない
     for _ in range(8):
         soft = [(radius[i - 1] + 2 * radius[i] + radius[(i + 1) % 160]) / 4 for i in range(160)]
         radius = [max(a, b) for a, b in zip(soft, radius)]
@@ -557,6 +622,7 @@ def sash_ring(f, under, cfg, t):
     return [center + o * (r + swell) for o, r in zip(outs, radius)]
 
 
+# ===== 背中のリボン =====
 # {
 #   "責務": {"bow_loop": "後ろリボンの片方の輪を作る"},
 #   "処理": ["結び目から外へ出て戻る布を、先ほど幅広にして張る", "結び目に向かうしわを入れる"],
@@ -564,6 +630,7 @@ def sash_ring(f, under, cfg, t):
 #   "戻り値": []
 # }
 def bow_loop(f, c, s, cfg):
+    # 29 段 x 13 点。out は結び目からの出方で、中ほどが一番外
     length = cfg["back_bow"]["width"]
     rows = []
     for i in range(29):
@@ -577,7 +644,9 @@ def bow_loop(f, c, s, cfg):
             z = v * (0.012 + 0.036 * out) + side * 0.030 * out + 0.028 * out
             row.append(c + Vector((s * length * out, -0.016 - 0.016 * side - fold, z)))
         rows.append(row)
-    cloth = white_cloth(f, cfg, (("hline", 0.06, 0.008, cfg["white_edge"], 0), ("hline", 0.94, 0.008, cfg["white_edge"], 0)))
+    # 上下の縁に線を入れた白い布で、輪の帯を張る
+    cloth = white_cloth(f, cfg, (("hline", 0.06, 0.008, cfg["white_edge"], 0),
+                                 ("hline", 0.94, 0.008, cfg["white_edge"], 0)))
     f.grid("back_bow_loop%d" % s, rows, cloth, "torso", 0.0009, loop=False, part="sash", swap=True)
 
 
@@ -589,23 +658,27 @@ def bow_loop(f, c, s, cfg):
 # }
 def bow_tail(f, c, s, tree, cfg):
     b = cfg["back_bow"]
+    # c (結び目) から裾の方の高さ tail_z まで垂らす
     drop = c.z - f.z(b["tail_z"])
     rows = []
     for i in range(33):
         u = i / 32
         mid = c + Vector((s * (0.02 + b["tail_out"] * u ** 0.8), -0.02 - 0.05 * math.sin(math.pi * u * 0.5),
                           -drop * u ** 1.1))
+        # 下ほど幅を広げ、先は中央を上げて切り込みにする。スカートの外へ出す
         half = 0.016 + 0.024 * u
         row = []
         for k in range(9):
             v = k / 4 - 1
             notch = 0.035 * (1 - abs(v)) * max(u - 0.75, 0) / 0.25
             wave = 0.007 * math.sin(u * 11 + v * 2.2) * u
-            p = mid + Vector((s * v * half * 0.9, -wave - 0.004 * math.cos(v * 4.7), v * half * 0.55 * s * s + notch))
+            p = mid + Vector((s * v * half * 0.9, -wave - 0.004 * math.cos(v * 4.7),
+                              v * half * 0.55 * s * s + notch))
             row.append(C.outside(f, tree, p, 0.008))
         rows.append(row)
     edges = tuple(("vline", u, 0.04, cfg["white_edge"], 0) for u in (0.02, 0.98))
-    f.grid("back_bow_tail%d" % s, rows, white_cloth(f, cfg, edges), f.skirt_weights, 0.0009, loop=False, part="sash",
+    f.grid("back_bow_tail%d" % s, rows, white_cloth(f, cfg, edges), f.skirt_weights, 0.0009, loop=False,
+           part="sash",
            hang=True, swap=True)
 
 
@@ -618,9 +691,11 @@ def bow_tail(f, c, s, tree, cfg):
 def back_bow(f, belt, cfg):
     b = cfg["back_bow"]
     c = f.surface(belt, 0.0, f.z(b["z"]), front=False, gap=b["gap"])
+    # 腰帯の後ろの点が取れない時は何もしない
     if not c:
         return
     tree = C.surface_tree(pick(f, "skirt", "hem"))
+    # 左右の輪と垂れ、最後に中央の結び目
     for s in (1, -1):
         bow_loop(f, c, s, cfg)
         bow_tail(f, c, s, tree, cfg)
@@ -628,6 +703,7 @@ def back_bow(f, belt, cfg):
     f.tube("back_bow_knot", knot, 0.019, white_cloth(f, cfg), "torso", part="sash")
 
 
+# ===== 足元と上着 =====
 # {
 #   "責務": {"legwear": "白いニーハイと靴を作る"},
 #   "処理": ["靴下を作る", "ベルト付きの靴を作る"],
@@ -646,6 +722,7 @@ def legwear(f, cfg):
 #   "戻り値": {"top": "身頃"}
 # }
 def upper_wear(f, cfg):
+    # 身頃を作り、下着の分を入れてから、衿・背中の線・脇の開き・腰ひも・袖を付ける
     top = kimono_body(f, cfg)
     # 下着の分のふくらみを先に入れる (後から入ると衿やエプロンを突き抜ける)
     T.clear_under(f, [top])
@@ -658,6 +735,7 @@ def upper_wear(f, cfg):
     return top
 
 
+# ===== エプロンのまとめ =====
 # {
 #   "責務": {"layer_apron": "エプロンの部品が下の服へ沈まないように重ね順を整える"},
 #   "処理": ["前掛けとフリルをスカートと身頃の外へ出す", "胸当ての布を身頃の外へ出す"],
@@ -665,6 +743,7 @@ def upper_wear(f, cfg):
 #   "戻り値": []
 # }
 def layer_apron(f):
+    # 前掛けと胸当てを、下の服の外へ押し出す
     aprons = pick(f, "apron")
     lower_skirt = [o for o in aprons if "_apron" in o.name]
     C.push_over(f, lower_skirt, pick(f, "skirt", "hem", "body"), 0.001, 1.06)
@@ -682,6 +761,7 @@ def layer_apron(f):
 #   "戻り値": []
 # }
 def apron(f, top, cfg):
+    # 前掛け → 胸当て → 肩ひも → 重ね順の調整 → 腰帯とリボン → ひも
     apron_skirt(f, cfg)
     apron_bib(f, top, cfg)
     apron_straps(f, top, cfg)
@@ -691,6 +771,7 @@ def apron(f, top, cfg):
     K.apron_strings(f, pick(f, "body", "skirt", "hem"), cfg, strings)
 
 
+# ===== 組み立て =====
 # {
 #   "責務": {"build": "和風メイド服を組み立てる"},
 #   "処理": ["上着", "スカートと段フリル", "エプロン", "靴下と靴", "重なりの陰を焼き込む"],

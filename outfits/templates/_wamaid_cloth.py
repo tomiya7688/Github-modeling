@@ -1,5 +1,12 @@
 # 和風メイド服の共通部品: 布の材質、丸いフリル、布を垂らす処理、接触影の焼き込み。
 """wamaid_pink.py が使う部品。衣装の一覧には出ない (ファイル名が _ で始まる)。"""
+#
+# 【このファイルの地図】和風メイド服の共通部品。上から順に次のまとまり。
+#   材質       … fabric (質感は下の FABRICS 表)、two_tone
+#   点と当たり判定 … smooth_points、surface_tree、outside、flat_line
+#   フリル     … ruffle (格子の点は ruffle_rows)
+#   接触影     … bake_contact_shade が呼び口 (中で surface_tree、occlusion、raster、shaded_copy。hemisphere は occlusion が使う)
+#   重なり直し … stay_over、push_over
 import math
 import random
 
@@ -18,6 +25,8 @@ FABRICS = {
 }
 
 
+# ===== 材質と点の道具 =====
+
 # {
 #   "責務": {"fabric": "布の種類に合った質感の材質を返す"},
 #   "処理": ["縫い目やしわを描いた画像を作る", "同じ材質が無ければ作る", "接触影の色を覚える"],
@@ -26,6 +35,7 @@ FABRICS = {
 # }
 def fabric(f, kind, rgb, ops=(), size=(512, 512)):
     spec = FABRICS[kind]
+    # 模様の画像を作り、材質がまだ無ければアニメ塗りで作る
     img = T.paint(tuple(rgb), tuple(ops), size)
     name = "%s_%s_%s" % (f.prefix, kind, img.name)
     m = bpy.data.materials.get(name)
@@ -46,6 +56,7 @@ def smooth_points(pts, times, closed=False):
     pts = list(pts)
     n = len(pts)
     for _ in range(times):
+        # 隣との重み付き平均を繰り返す。開いた線は両端を固定する
         new = [(pts[i - 1] + pts[i] * 2 + pts[(i + 1) % n]) / 4 for i in range(n)]
         if not closed:
             new[0], new[-1] = pts[0], pts[-1]
@@ -62,6 +73,7 @@ def smooth_points(pts, times, closed=False):
 def surface_tree(obs):
     verts, polys = [], []
     for o in obs:
+        # 全部の頂点と面を 1 つにまとめる
         base = len(verts)
         verts += [v.co.copy() for v in o.data.vertices]
         polys += [[base + i for i in p.vertices] for p in o.data.polygons]
@@ -80,6 +92,7 @@ def outside(f, tree, p, gap):
     r = d.length
     if r < 1e-6:
         return p
+    # 中心軸から同じ向きに光線を飛ばし、面より内側なら外へ出す
     d /= r
     hit = f._ray(tree, center, d, 0.6)
     return p if hit is None or r >= hit + gap else center + d * (hit + gap)
@@ -95,6 +108,7 @@ def flat_line(f, name, pts, width, m, weights, outward, part, closed=False):
     pts = list(pts) + ([pts[0]] if closed else [])
     rows = []
     for i, p in enumerate(pts):
+        # 各点で道の向きと面の外向きから横の向きを出し、2 列にする
         tangent = pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]
         n = outward(p)
         side = n.cross(tangent).normalized() * (width / 2)
@@ -109,10 +123,12 @@ def flat_line(f, name, pts, width, m, weights, outward, part, closed=False):
 #   "戻り値": {"m": "材質"}
 # }
 def two_tone(m, tint):
+    # 材質を複製し、画像の色がつながっていた先を控える
     m = m.copy()
     nt = m.node_tree
     tex = next(n for n in nt.nodes if n.type == "TEX_IMAGE")
     targets = [link.to_socket for link in nt.links if link.from_socket == tex.outputs["Color"]]
+    # 裏面の時だけ色を掛けるノードをはさむ
     geo = nt.nodes.new("ShaderNodeNewGeometry")
     mix = nt.nodes.new("ShaderNodeMix")
     mix.data_type, mix.blend_type = "RGBA", "MULTIPLY"
@@ -124,6 +140,8 @@ def two_tone(m, tint):
     return m
 
 
+# ===== 丸いフリル =====
+
 # {
 #   "責務": {"ruffle_rows": "丸くうねるフリルの格子の点を作る"},
 #   "処理": ["経路と向きを取り直す", "波ごとに深さと長さを揺らす", "先を横へ流して丸い重なりにする"],
@@ -132,12 +150,15 @@ def two_tone(m, tint):
 # }
 def ruffle_rows(f, path, outs, norms, width, waves, depth, closed, seed, lobe=0.18, over=False):
     n = waves * 16
+    # 点数は波の数の 16 倍。道、外向き、面の向きをそろえる
     R = f.V.resample
     P, O, N = R(path, n, closed), R(outs, n, closed), R(norms, n, closed)
     wf = width if callable(width) else (lambda u: width)
     df = depth if callable(depth) else (lambda u: depth)
+    # seed で波の出だしをずらす
     shift = random.Random(seed).uniform(0, 6.28)
     rows = []
+    # 道に沿って列を作る。波の間隔と大きさを不ぞろいにする
     for i in range(n):
         u = i / (n if closed else n - 1)
         x = 2 * math.pi * waves * u
@@ -146,6 +167,7 @@ def ruffle_rows(f, path, outs, norms, width, waves, depth, closed, seed, lobe=0.
         tang = (P[(i + 1) % n if closed else min(i + 1, n - 1)] - P[i - 1 if (closed or i) else 0]).normalized()
         w, d = wf(u), df(u)
         row = []
+        # 付け根 t=0 から先 t=1 まで 9 点
         for j in range(9):
             t = j / 8
             length = w * t * (1 + lobe * (math.sin(ph + 0.9) + 0.3 * math.sin(ph * 2)) * t * t)
@@ -166,6 +188,7 @@ def ruffle_rows(f, path, outs, norms, width, waves, depth, closed, seed, lobe=0.
 # }
 def ruffle(f, name, path, outs, norms, width, waves, look, weights, depth=0.24, closed=False, part="apron",
            hang=False, keep=None, lobe=0.05, over=False, soften=0):
+    # 点を作り、指定があれば keep で下の布の外へ出す
     rows = ruffle_rows(f, path, outs, norms, width, waves, depth, closed, sum(map(ord, name)), lobe, over)
     if keep:
         rows = [[keep(p) for p in r] for r in rows]
@@ -177,10 +200,13 @@ def ruffle(f, name, path, outs, norms, width, waves, look, weights, depth=0.24, 
     if closed:
         rows.append(rows[0])
     kind, rgb, edge = look
+    # 先の折り返し線を描いた布で張る
     # ひだの影は塗らず、波の形そのものの陰影に任せる。先の折り返し線だけ画像の端に描く
     cloth = fabric(f, kind, rgb, (("vline", 0.975, 0.04, edge, 0),), size=(256, 64))
     return f.grid(name, rows, cloth, weights, 0.0006, loop=False, part=part, hang=hang, swap=True)
 
+
+# ===== 接触影の焼き込み =====
 
 # {
 #   "責務": {"hemisphere": "法線まわりの半球に散らした向きを返す"},
@@ -189,6 +215,7 @@ def ruffle(f, name, path, outs, norms, width, waves, look, weights, depth=0.24, 
 #   "戻り値": {"dirs": "向きの列"}
 # }
 def hemisphere(n, count):
+    # 法線の周りの半球に、向きをほぼ均等に散らす
     u = n.orthogonal().normalized()
     v = n.cross(u)
     dirs = []
@@ -208,16 +235,19 @@ def hemisphere(n, count):
 def occlusion(f, ob, tree, reach=0.035):
     me = ob.data
     occ = np.zeros(len(me.vertices))
+    # 袖は腕の軸、ほかは胴の軸から見て外向きに法線をそろえる
     sleeve = str(ob.get("part", "")).startswith("sleeve")
     for v in me.vertices:
         axis = Vector((v.co.x, f.arm_y, f.arm_z)) if sleeve else Vector((0, f.cy, v.co.z))
         n = v.normal if v.normal.dot(v.co - axis) >= 0 else -v.normal
+        # 20 方向へ光線を飛ばし、近くに布があるほど値を足す
         total = 0.0
         for d in hemisphere(n, 20):
             dist = tree.ray_cast(v.co + n * 0.0015, d, reach)[3]
             if dist is not None:
                 total += 1 - (dist / reach) ** 2
         occ[v.index] = total / 20
+    # 隣の頂点とならす (3 回)
     edges = np.array([e.vertices for e in me.edges])
     count = np.bincount(edges.ravel(), minlength=len(occ)) + 1
     for _ in range(3):
@@ -235,6 +265,7 @@ def occlusion(f, ob, tree, reach=0.035):
 #   "戻り値": {"img": "H×W の値の配列"}
 # }
 def raster(me, values, W, H):
+    # UV の三角形ごとに、内側の画素を頂点の値の補間で塗る
     out = np.zeros((H, W), np.float32)
     uv = me.uv_layers["outfit_uv"].data
     me.calc_loop_triangles()
@@ -265,6 +296,7 @@ def raster(me, values, W, H):
 # }
 def shaded_copy(src, occ, tint, name):
     H, W = occ.shape
+    # 元の画像を読み、指定の大きさに拡大縮小する
     a = np.empty(src.size[0] * src.size[1] * 4, np.float32)
     src.pixels.foreach_get(a)
     a = a.reshape(src.size[1], src.size[0], 4)
@@ -273,6 +305,7 @@ def shaded_copy(src, occ, tint, name):
     a = a[yi][:, xi].copy()
     # やわらかい境目の2段 (アニメ塗りの 1影・2影)
     k = 0.75 * np.clip((occ - 0.17) / 0.10, 0, 1) + 0.45 * np.clip((occ - 0.42) / 0.12, 0, 1)
+    # 影の度合いに応じて影の色を掛け、新しい画像にする
     a[..., :3] *= 1 - k[..., None] * (1 - np.array(tint, np.float32))
     img = bpy.data.images.new(name, W, H, alpha=True)
     img.pixels.foreach_set(np.clip(a, 0, 1).astype(np.float32).ravel())
@@ -287,8 +320,10 @@ def shaded_copy(src, occ, tint, name):
 #   "戻り値": []
 # }
 def bake_contact_shade(f):
+    # 衣装の全部品から当たり判定を作る
     obs = [o for o in f.coll.objects if o.type == "MESH"]
     tree = surface_tree(obs)
+    # 画像のある布ごとに影を計算する (身頃は除く)
     for ob in obs:
         m = ob.data.materials[0]
         tex = next((n for n in m.node_tree.nodes if n.type == "TEX_IMAGE"), None)
@@ -297,11 +332,14 @@ def bake_contact_shade(f):
         W, H = min(tex.image.size[0], 1024), max(min(tex.image.size[1], 512), 128)
         occ = raster(ob.data, occlusion(f, ob, tree), W, H)
         tint = m.get("wm_tint", (0.76, 0.66, 0.86))
+        # 材質を複製して画像を差し替える
         new = m.copy()
         node = next(n for n in new.node_tree.nodes if n.type == "TEX_IMAGE")
         node.image = shaded_copy(tex.image, occ, tuple(tint), ob.name + "_shade")
         ob.data.materials[0] = new
 
+
+# ===== 重なり直し =====
 
 # {
 #   "責務": {"stay_over": "フリルの点が下の布の面より内側に入らないようにする関数を返す"},
@@ -319,9 +357,11 @@ def stay_over(obs, center, gap):
     #   "戻り値": {"point": "直した点"}
     # }
     def keep(p):
+        # 近くに下の面が無ければそのまま
         loc, normal, _, dist = tree.find_nearest(p, 0.04)
         if loc is None:
             return p
+        # 中心から外向きに法線をそろえ、面から gap の高さまで出す
         if normal.dot(loc - center) < 0:
             normal = -normal
         height = (p - loc).dot(normal)
@@ -337,6 +377,7 @@ def stay_over(obs, center, gap):
 #   "戻り値": []
 # }
 def push_over(f, uppers, lowers, gap, top):
+    # top より低い頂点だけ外へ出す
     tree = surface_tree(lowers)
     limit = f.z(top)
     for ob in uppers:

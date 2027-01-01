@@ -1,6 +1,18 @@
 # 黒のフリルドレス一式 (タイツ・身頃・襟・胸飾り・コルセット・スカート・袖) を作る衣装テンプレート。
 # 寸法は基準の素体 (Victoria_Rubin) の座標で書き、着る体の採寸値に合わせて移す。体のメッシュは変えない。
 """黒のフリルドレスとコルセット。"""
+#
+# 【このファイルの地図】黒のフリルドレスとコルセット
+#   呼び口は一番下の build。呼ぶ順は次のとおり。
+#     1. _warp_maker (中で _girth) … 基準の素体の座標と、着る体の座標を移し合う関数
+#     2. mats                      … 材質
+#     3. _design_body              … 基準の座標に直した作業用の体
+#     4. dress                     … タイツ tights → 身頃 bodice → 胸元 chest_details → 襟 collar
+#                                    → ブローチ brooch → コルセット corset → スカート skirts
+#     5. sleeves                   … 袖 (片腕は add_sleeve)
+#     6. _collect                  … 着る体の形へ移して衣装に入れる
+#   部品は、材質と布地 → メッシュの道具 → タイツ → 身頃と胸元 → 襟 → 腰 (コルセット) → スカート → 袖
+#   → 体への合わせ込み、の順に並ぶ。
 import math
 import bpy
 import bmesh
@@ -14,7 +26,8 @@ ORDER = 7                                        # 一覧に並べる順
 
 # 形を決めた基準の素体 (Victoria_Rubin) の採寸値。各部の寸法はこの体の座標で書いてあり、
 # build で着る体の採寸値との差だけ伸び縮みさせる
-REF_ZS = (0.000000, 0.143664, 0.584672, 0.970424, 1.062655, 1.176643, 1.306086, 1.378482, 1.420701, 1.720701)           # 足元・足首・膝・股・腰・胸・上胸・肩・首・頭頂の高さ
+REF_ZS = (0.000000, 0.143664, 0.584672, 0.970424, 1.062655,
+          1.176643, 1.306086, 1.378482, 1.420701, 1.720701)           # 足元・足首・膝・股・腰・胸・上胸・肩・首・頭頂の高さ
 REF_ARM_X = (0.000000, 0.109158, 0.328166, 0.541740, 0.641740)        # 中心・肩・肘・手首・指先の左右位置
 REF_ARM_Y = (-0.003847, -0.003847, -0.002010, 0.015620, 0.015620)        # 同じ点の腕の軸の前後位置
 REF_ARM_Z = (1.378482, 1.378482, 1.368283, 1.367818, 1.367818)        # 同じ点の腕の軸の高さ
@@ -32,6 +45,8 @@ HEM = 0.40                       # スカートの裾 (膝 0.585 より下)
 UP = Vector((0, 0, 1))
 
 
+# ===== 材質とレースの柄 =====
+
 # ---------------------------------------------------------------- 材質と布地
 # {
 #   "責務": {"cloth": "布向けの既定値で材質を作る"},
@@ -40,6 +55,7 @@ UP = Vector((0, 0, 1))
 #   "戻り値": {"material": "材質"}
 # }
 def cloth(key, rgb, **kw):
+    # 影の色、明暗の範囲、縁の光の既定値。呼ぶ側の指定があればそちらを使う
     kw.setdefault("shadow", (0.46, 0.40, 0.58))
     kw.setdefault("lit_range", (-0.35, 0.85))
     kw.setdefault("rim", 0.10)
@@ -74,10 +90,13 @@ def mats():
 #   "戻り値": {"a": "模様のマスク"}
 # }
 def lace_edge_mask(net, ring, flower, u, v):
+    # 下の帯は網目と横線
     a = net & (v < 0.72)
     a |= (v < 0.10) | (np.abs(v - 0.17) < 0.018)
+    # 花を 2 段に置く
     a |= flower(0.25, 0.46, 30) | flower(0.75, 0.46, 30)
     a |= flower(0.0, 0.62, 17) | flower(0.5, 0.62, 17)
+    # 波形の縁より下は抜き、縁の線と小さい輪を足す
     scal = 0.74 + 0.22 * np.abs(np.sin(u * math.pi * 4)) ** 0.6
     a &= v < scal
     a |= (np.abs(v - scal + 0.03) < 0.035)
@@ -93,6 +112,7 @@ def lace_edge_mask(net, ring, flower, u, v):
 #   "戻り値": {"a": "模様のマスク"}
 # }
 def lace_field_mask(a, flower):
+    # 繰り返しの位置に大きい花を置く
     for cx, cy in ((0.0, 0.0), (0.5, 0.0), (0.0, 1.0), (0.5, 1.0), (0.25, 0.5), (0.75, 0.5)):
         a |= flower(cx, cy, 30)
     return a
@@ -109,6 +129,7 @@ def lace_texture(name, rgb, edge=True):
     W, H = 256, 160
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
     u, v = xx / W, yy / H
+# 横 u と縦 v を 0〜1 の表にする
 
     # {
     #   "責務": {"ring": "輪の模様のマスクを作る"},
@@ -117,6 +138,7 @@ def lace_texture(name, rgb, edge=True):
     #   "戻り値": {"mask": "真偽の配列"}
     # }
     def ring(cx, cy, r, w):
+        # 横は繰り返すので、端をまたいだ近い方の距離を使う
         dx = np.minimum(np.abs(u - cx), 1 - np.abs(u - cx))
         d = np.hypot(dx * W, (v - cy) * H)
         return np.abs(d - r) < w
@@ -128,6 +150,7 @@ def lace_texture(name, rgb, edge=True):
     #   "戻り値": {"mask": "真偽の配列"}
     # }
     def flower(cx, cy, r, n=6):
+        # 中心の輪と、周りの n 個の輪で花にする
         m = ring(cx, cy, r * 0.28, 2.6)
         for k in range(n):
             a = 2 * math.pi * k / n
@@ -136,16 +159,20 @@ def lace_texture(name, rgb, edge=True):
 
     # 斜め格子の網目
     net = (np.abs(((xx + yy) % 20) - 10) < 1.4) | (np.abs(((xx - yy) % 20) - 10) < 1.4)
+    # 縁のあるレースか、総レース地かを選ぶ
     if edge:
         a = lace_edge_mask(net, ring, flower, u, v)
     else:
         a = net
         a = lace_field_mask(a, flower)
+    # 色は一色、模様は透明度で表す
     img = np.zeros((H, W, 4), np.float32)
     img[..., :3] = np.array(rgb, np.float32) / 255
     img[..., 3] = a
     return V.new_img(name, img)
 
+
+# ===== メッシュを作る道具 =====
 
 # {
 #   "責務": {"uv_mesh": "UV・骨の重み・輪郭線を指定できるメッシュを作る"},
@@ -154,6 +181,7 @@ def lace_texture(name, rgb, edge=True):
 #   "戻り値": {"o": "作成したオブジェクト"}
 # }
 def uv_mesh(name, verts, faces, uvs, m, arm=None, weights=None, line=0.0):
+    # メッシュを作り、指定があれば UV、重み、輪郭線を付ける
     o = V.mesh_obj(name, verts, faces, m, line=0)
     me = o.data
     if uvs is not None:
@@ -176,11 +204,13 @@ def uv_mesh(name, verts, faces, uvs, m, arm=None, weights=None, line=0.0):
 # }
 def bind(o, arm, weights):
     """weights: 頂点ごとの {骨名: 重み}。"""
+    # 骨ごとの頂点グループに重みを入れる
     for i, w in enumerate(weights):
         for b, x in w.items():
             if x > 1e-4:
                 g = o.vertex_groups.get(b) or o.vertex_groups.new(name=b)
                 g.add([i], x, "REPLACE")
+    # アーマチュアを親にして、変形の一番先にする
     o.parent = arm
     o.modifiers.new("arm", "ARMATURE").object = arm
     o.modifiers.move(len(o.modifiers) - 1, 0)
@@ -195,14 +225,17 @@ def bind(o, arm, weights):
 def lace(name, path, outdirs, normals, width, m, arm=None, group=None, loop=False, gather=0.006, repeat=0.045,
          step=0.0035, weights=None):
     """path から outdirs へ垂れるレース飾り。gather: ひだの深さ。"""
+    # 経路の長さから、柄の繰り返し回数と分割数を決める
     total = sum((b - a).length for a, b in zip(path, path[1:] + ([path[0]] if loop else [])))
     reps = max(1, round(total / repeat))
     n = max(int(total / step), reps * 8) + (0 if loop else 1)
+    # 経路と向きを同じ点数にそろえる
     P = V.resample(path, n, loop)
     O, N = V.resample(outdirs, n, loop), V.resample(normals, n, loop)
     nv = 5
     cols = n + (1 if loop else 0)
     verts, uvs, wt = [], [], []
+    # 列ごとに、付け根から先へ 5 点。先ほどひだの波が大きい
     for i in range(cols):
         s = i / (cols - 1)
         k = i % n
@@ -212,6 +245,7 @@ def lace(name, path, outdirs, normals, width, m, arm=None, group=None, loop=Fals
             t = j / (nv - 1)
             verts.append(P[k] + o * (width * t) + nn * (math.sin(ph) * gather * t + 0.0008))
             uvs.append((s * reps, 1 - t * 0.998 - 0.001))
+    # 面を張り、group か weights で骨に結ぶ
     faces = V.grid_faces(cols, nv)
     o = uv_mesh(name, verts, faces, uvs, m)
     if group:
@@ -228,9 +262,11 @@ def lace(name, path, outdirs, normals, width, m, arm=None, group=None, loop=Fals
 #   "戻り値": {"o": "作成したオブジェクト"}
 # }
 def ball(name, c, r, m, sq=1.0, normal=Vector((0, 1, 0)), group=None, arm=None, line=0.0005):
+    # 面の向きに合わせた軸
     rx, up, n = V.frame_of(normal)
     nu, nv = 12, 7
     verts = []
+    # 緯度 7 段、経度 12 分割の点
     for j in range(nv):
         a = -math.pi / 2 + math.pi * j / (nv - 1)
         for i in range(nu):
@@ -261,6 +297,7 @@ def gem(name, c, normal, w, h, M, group=None, arm=None):
     def at(a, k, d):
         return c + rx * (math.cos(a) * w * k) + up * (math.sin(a) * h * k) + n * d
 
+    # 外周、内側の段、中央の頂点
     N = 10
     verts = [at(2 * math.pi * i / N, 1.0, 0.001) for i in range(N)]
     verts += [at(2 * math.pi * (i + 0.5) / N, 0.58, 0.0075) for i in range(N)]
@@ -269,6 +306,7 @@ def gem(name, c, normal, w, h, M, group=None, arm=None):
     for i in range(N):
         j = (i + 1) % N
         faces += [(i, j, N + i), (j, N + j, N + i), (N + i, N + j, 2 * N)]
+    # 宝石の面、銀の縁、周りの 8 粒、光の点
     V.mesh_obj(name, verts, faces, M["gem"], smooth=False, line=0, group=group, arm=arm)
     V.tube(name + "_bezel", [at(2 * math.pi * i / 32, 1.12, 0.002) for i in range(33)], 0.0024, M["silver"],
            seg=8, group=group, arm=arm, line=0.0005, cap=False)
@@ -277,6 +315,8 @@ def gem(name, c, normal, w, h, M, group=None, arm=None):
         ball(name + "_bead", at(a, 1.42, 0.002), 0.0028, M["silver"], group=group, arm=arm)
     ball(name + "_spark", at(2.2, 0.42, 0.0095), 0.0022, M["gem_hi"], group=group, arm=arm, line=0)
 
+
+# ===== タイツ =====
 
 # {
 #   "責務": {"skin_index": "体の肌の材質番号を返す"},
@@ -296,6 +336,7 @@ def skin_index(body):
 # }
 def tights(arm, body, m):
     """薄い黒タイツ: 脚の肌を少し浮かせた面。"""
+    # 体を複製して、肌の面のうち高さ 0.80 以下だけ残す
     o = body.copy()
     o.data = body.data.copy()
     o.name = "tights"
@@ -307,16 +348,20 @@ def tights(arm, body, m):
                                                 or f.calc_center_median().z > 0.80])
     bmesh.ops.delete(bm, context="VERTS", geom=[v for v in bm.verts if not v.link_faces])
     bm.normal_update()
+    # 少し膨らませる
     for v, n in [(v, v.normal.copy()) for v in bm.verts]:
         v.co += n * 0.0009
     bm.to_mesh(o.data)
     bm.free()
+    # 材質をタイツに替える
     o.data.materials.clear()
     o.data.materials.append(m)
     for p in o.data.polygons:
         p.material_index = 0
     V.add_outline(o, 0.0006)
 
+
+# ===== 身頃 =====
 
 # ---------------------------------------------------------------- 身頃
 # {
@@ -336,6 +381,7 @@ def cut_bodice_region(bm):
         geom = list(bm.faces) + list(bm.edges) + list(bm.verts)
         bmesh.ops.bisect_plane(bm, geom=geom, plane_co=co, plane_no=no)
 
+    # 高さと左右の境目に切れ目を入れる
     cut((0, 0, 1.04), (0, 0, 1))
     cut((0, 0, 1.432), (0, 0, 1))
     cut((0.128, 0, 0), (1, 0, 0))
@@ -352,6 +398,7 @@ def cut_bodice_region(bm):
         neck = math.hypot(c.x, c.y + 0.012) < 0.040 and c.z > 1.372
         return not 1.04 < c.z < 1.432 or abs(c.x) > 0.128 or neck
 
+    # 首の周りと範囲外の面を消し、離れた頂点をまとめる
     bmesh.ops.delete(bm, context="FACES", geom=[f for f in bm.faces if outside(f)])
     bmesh.ops.delete(bm, context="VERTS", geom=[v for v in bm.verts if not v.link_faces])
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0002)
@@ -365,9 +412,11 @@ def cut_bodice_region(bm):
 # }
 def smooth_bodice(bm, skin):
     bm.normal_update()
+    # いったん 10mm 浮かせる
     for v in bm.verts:
         v.co += v.normal * 0.010
     inner = [v for v in bm.verts if not v.is_boundary]
+    # ならすと沈むので、そのたびに肌から離し直す
     for it in range(14):
         bmesh.ops.smooth_vert(bm, verts=inner, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
         for v in inner:   # 肌から 10mm 以内には入れない
@@ -387,6 +436,7 @@ def smooth_bodice(bm, skin):
 # }
 def wrinkle_bodice(bm):
     for v, n in [(v, v.normal.copy()) for v in bm.verts]:
+        # 高さ z と胴の回りの角度 th で、しわの波を足す
         x, y, z = v.co
         th = math.atan2(x, y)
         g = lambda m, w: math.exp(-((z - m) / w) ** 2)
@@ -405,6 +455,7 @@ def wrinkle_bodice(bm):
 def bodice(arm, body, M):
     """胴の肌を写し、ならして浮かせた身頃。ウエストと胸下に布のしわを入れる。"""
     si = skin_index(body)
+    # 体の肌の当たり判定と、体の複製
     skin = V.bvh_of(body, pred=lambda c: abs(c.x) < 0.3 and c.z > 0.9, mats={si})
     o = body.copy()
     o.data = body.data.copy()
@@ -412,6 +463,7 @@ def bodice(arm, body, M):
     bpy.context.scene.collection.objects.link(o)
     bm = bmesh.new()
     bm.from_mesh(o.data)
+    # 肌以外の面を消してから、範囲の切り抜き → 細分化 → ならし → しわ
     bmesh.ops.delete(bm, context="FACES", geom=[f for f in bm.faces if f.material_index != si])
 
     cut_bodice_region(bm)
@@ -420,6 +472,7 @@ def bodice(arm, body, M):
     wrinkle_bodice(bm)
     bm.to_mesh(o.data)
     bm.free()
+    # 服の材質に替えて輪郭線を付ける
     o.data.materials.clear()
     o.data.materials.append(M["dress"])
     for p in o.data.polygons:
@@ -428,6 +481,8 @@ def bodice(arm, body, M):
     V.add_outline(o, 0.001)
     return o
 
+
+# ===== 身頃の表面を測る道具 =====
 
 # {
 #   "責務": {"Torso": "身頃の表面上の点を求める"},
@@ -451,6 +506,7 @@ class Torso:
     #   "戻り値": {"point": "座標"}
     # }
     def front(self, x, z, off=0.003):
+        # 前から光線を当て、外れたら一番近い面を使う
         h = self.bvh.ray_cast(Vector((x, 0.8, z)), Vector((0, -1, 0)))
         if h[0] is None:
             h = self.bvh.find_nearest(Vector((x, 0.12, z)))
@@ -463,6 +519,7 @@ class Torso:
     #   "戻り値": {"point": "座標"}
     # }
     def radial(self, z, th, off=0.0):
+        # 角度 th の外から胴の軸へ当てる
         d = Vector((math.sin(th), math.cos(th), 0))
         h = self.bvh.ray_cast(Vector((0, 0, z)) + d * 0.5, -d)
         if h[0] is None:
@@ -478,6 +535,7 @@ class Torso:
 # }
 def torso_weight(p):
     z = p.z
+    # 骨ごとの担当の高さ。間の高さは上下の 2 本で分ける
     keys = [("J_Bip_C_Hips", 1.03), ("J_Bip_C_Spine", 1.10), ("J_Bip_C_Chest", 1.22), ("J_Bip_C_UpperChest", 1.33)]
     if z <= keys[0][1]:
         return {keys[0][0]: 1}
@@ -488,6 +546,8 @@ def torso_weight(p):
     return {keys[-1][0]: 1}
 
 
+# ===== 胸元の飾り =====
+
 # {
 #   "責務": {"add_yoke": "胸元の総レースの地を張る"},
 #   "処理": ["身頃の表面に格子を写して骨に結ぶ"],
@@ -497,6 +557,7 @@ def torso_weight(p):
 def add_yoke(arm, T, low, lace_field):
     nu, nv = 61, 30
     verts, uvs = [], []
+    # 横 61 列。下の縁 low(x) から首の下まで
     for i in range(nu):
         x = -0.094 + 0.188 * i / (nu - 1)
         z0, z1 = low(x), 1.366
@@ -515,10 +576,12 @@ def add_yoke(arm, T, low, lace_field):
 #   "戻り値": []
 # }
 def add_yoke_trim(arm, T, M, low, lace_edge, UC):
+    # 下の縁に沿う道と、下向き・前向き
     xs = [-0.108 + 0.216 * i / 60 for i in range(61)]
     path = [T.front(x, low(x), 0.004) for x in xs]
     down = [Vector((0, 0.25, -1))] * len(path)
     fwd = [Vector((0, 1, 0))] * len(path)
+    # 下向きの大きいレース、上向きの小さいレース、細紐
     lace("yoke_lace", path, down, fwd, 0.030, lace_edge, arm=arm, gather=0.0035, weights=torso_weight)
     lace("yoke_lace_up", path, [Vector((0, 0.15, 1))] * len(path), fwd, 0.012, lace_edge, arm=arm, gather=0.0015,
          repeat=0.022, weights=torso_weight)
@@ -533,6 +596,7 @@ def add_yoke_trim(arm, T, M, low, lace_edge, UC):
 #   "戻り値": []
 # }
 def add_shoulder_lace(arm, T, lace_edge):
+    # 左右の肩から胸への曲線にレースを垂らす
     for s in (1, -1):
         pts = [T.front(s * x, z, 0.004) for x, z in ((0.052, 1.376), (0.074, 1.360), (0.092, 1.338), (0.102, 1.305),
                                                       (0.100, 1.272))]
@@ -548,10 +612,12 @@ def add_shoulder_lace(arm, T, lace_edge):
 #   "戻り値": []
 # }
 def add_placket(arm, T, M, UC):
+    # 幅 3 点の帯を縦に張る
     zs = [1.168 + (1.368 - 1.168) * i / 40 for i in range(41)]
     verts = [T.front(x, z, 0.0048 if x else 0.0058) for z in zs for x in (-0.0105, 0, 0.0105)]
     o = uv_mesh("placket", verts, V.grid_faces(len(zs), 3), None, M["satin"])
     bind(o, arm, [torso_weight(p) for p in verts])
+    # 両端の細紐とボタン 6 個
     for x in (-0.0115, 0.0115):
         V.tube("placket_edge", [T.front(x, z, 0.0055) for z in zs], 0.0012, M["piping"], seg=6, line=0,
                group=UC, arm=arm)
@@ -566,6 +632,7 @@ def add_placket(arm, T, M, UC):
 #   "戻り値": []
 # }
 def add_pintucks(arm, T, M, low):
+    # 左右 3 本ずつの細い畝
     for x in (0.024, 0.036, 0.048):
         for s in (1, -1):
             V.tube("pintuck", [T.front(s * (x * (1 + 0.18 * t / 12)), 1.163 + (low(x) - 0.03 - 1.163) * t / 12, 0.0015)
@@ -580,6 +647,7 @@ def add_pintucks(arm, T, M, low):
 #   "戻り値": []
 # }
 def chest_details(arm, T, M):
+    # 縁レースと総レースの材質を作る
     lace_edge = V.toon("k_lace_edge", lace_texture("lace_edge", (112, 98, 134)), shadow=(0.55, 0.5, 0.7))
     lace_field = V.toon("k_lace_field", lace_texture("lace_field", (104, 91, 124), edge=False), shadow=(0.55, 0.5, 0.7))
     UC = "J_Bip_C_UpperChest"
@@ -605,6 +673,8 @@ def chest_details(arm, T, M):
     add_pintucks(arm, T, M, low)
 
 
+# ===== 襟 =====
+
 # {
 #   "責務": {"collar_surface": "首に沿う詰め襟の点を作る"},
 #   "処理": ["首の太さを測って高さごとに輪を作る"],
@@ -621,12 +691,14 @@ def collar_surface(tree, cy, top, nu, nv):
     #   "戻り値": {"r": "半径"}
     # }
     def neck_r(z, th):
+        # 首の軸から外へ光線を当てて半径を測る (上限 0.046)
         d = Vector((math.sin(th), math.cos(th), 0))
         o = Vector((0, cy, min(z, 1.435)))
         h = tree.ray_cast(o, d, 0.09)
         return min((h[0] - o).length if h[0] is not None else 0.034, 0.046)
 
     rows = []
+    # 首を一周しながら縦の列を作る。前は下げ、下の端ほど広げる
     for i in range(nu):
         th = 2 * math.pi * i / nu
         front = max(0.0, math.cos(th))
@@ -649,13 +721,16 @@ def collar_surface(tree, cy, top, nu, nv):
 #   "戻り値": []
 # }
 def add_collar_trim(arm, M, rows, nu):
+    # レースの材質と、外向きの向き
     lace_edge = V.MATS.get("k_lace_tip") or V.toon("k_lace_tip", lace_texture("lace_tip", (98, 85, 118)),
                                                    shadow=(0.55, 0.5, 0.7))
     out = [Vector((math.sin(2 * math.pi * i / nu), math.cos(2 * math.pi * i / nu), 0)) for i in range(nu)]
+    # 上のフリルと下のフリル
     lace("collar_frill", [c[-1] - out[i] * 0.001 for i, c in enumerate(rows)], [d * 0.55 + UP for d in out], out,
          0.021, lace_edge, arm=arm, group="J_Bip_C_Neck", loop=True, gather=0.0048, repeat=0.019, step=0.0016)
     lace("collar_frill_low", [c[-2] + out[i] * 0.002 for i, c in enumerate(rows)], [d + UP * 0.2 for d in out], out,
          0.013, lace_edge, arm=arm, group="J_Bip_C_Neck", loop=True, gather=0.0035, repeat=0.017, step=0.0016)
+    # 上下の縁の管
     V.tube("collar_piping", [c[-1] for c in rows] + [rows[0][-1]], 0.0017, M["piping"], seg=6, line=0,
            group="J_Bip_C_Neck", arm=arm, cap=False)
     V.tube("collar_piping2", [c[1] + out[i] * 0.001 for i, c in enumerate(rows)] + [rows[0][1] + out[0] * 0.001],
@@ -670,16 +745,19 @@ def add_collar_trim(arm, M, rows, nu):
 # }
 def collar(arm, body, chin, M):
     """詰め襟と上下のレース、黒リボン、宝石ブローチ。"""
+    # 首の当たり判定を作り、襟の上端の高さを決める
     si = skin_index(body)
     tree = V.bvh_of(body, pred=lambda c: abs(c.x) < 0.09 and 1.33 < c.z < 1.50, mats={si})
     cy = -0.012
     top = min(chin - 0.008, 1.452)
     nu, nv = 72, 8
+    # 点を作って張り、高さで首と胸の骨に分ける
     rows, verts = collar_surface(tree, cy, top, nu, nv)
     o = uv_mesh("collar", verts, V.grid_faces(nu, nv, loop=True), None, M["dress"])
     bind(o, arm, [{"J_Bip_C_Neck": min(1, max(0, (p.z - 1.37) / 0.05)),
                    "J_Bip_C_UpperChest": 1 - min(1, max(0, (p.z - 1.37) / 0.05))} for p in verts])
     V.add_outline(o, 0.0008)
+    # フリルと縁を足す
     add_collar_trim(arm, M, rows, nu)
 
 
@@ -691,8 +769,10 @@ def collar(arm, body, chin, M):
 # }
 def brooch(arm, T, M):
     UC = "J_Bip_C_UpperChest"
+    # 喉元の位置と向き
     p = T.front(0, 1.362, 0.014)
     n = Vector((0, 1, 0.32)).normalized()
+    # リボン、宝石、鎖、下がる玉
     V.bow("neck_ribbon", p + Vector((0, -0.002, -0.002)), n, 0.052, M["ribbon"], tail=1.5, group=UC, arm=arm,
           knot=False)
     gem("brooch", p + n * 0.012, n, 0.0105, 0.0150, M, group=UC, arm=arm)
@@ -700,6 +780,8 @@ def brooch(arm, T, M):
            M["silver"], seg=6, group=UC, arm=arm, line=0)
     ball("brooch_drop", p + Vector((0, 0.011, -0.039)), 0.0042, M["gem"], group=UC, arm=arm)
 
+
+# ===== 腰 (コルセットと鎖) =====
 
 # ---------------------------------------------------------------- 腰
 # {
@@ -710,6 +792,7 @@ def brooch(arm, T, M):
 # }
 def corset_body(arm, M, pt, zlim, nu, nv):
     verts = []
+    # 一周 nu 列。下端と上端は向きごとに変わる
     for i in range(nu):
         th = 2 * math.pi * i / nu
         z0, z1 = zlim(th)
@@ -728,6 +811,7 @@ def corset_body(arm, M, pt, zlim, nu, nv):
 #   "戻り値": []
 # }
 def add_corset_edges(arm, M, pt, zlim, nu, SP):
+    # 下端と上端の縁
     for k in (0, 1):
         pts = [pt(2 * math.pi * i / nu, zlim(2 * math.pi * i / nu)[k], 0.009) for i in range(nu + 1)]
         V.tube("corset_edge", pts, 0.0024, M["piping"], seg=8, cap=False, line=0, group=SP, arm=arm)
@@ -746,11 +830,13 @@ def add_corset_edges(arm, M, pt, zlim, nu, SP):
 # }
 def add_lacing(arm, T, M, SP):
     zs = [1.052, 1.077, 1.102, 1.127, 1.152]
+    # 隣り合う高さの間で、左右から交差するひも
     for a, b in zip(zs, zs[1:]):
         for s in (1, -1):
             V.tube("lacing", [T.front(s * 0.022 * (1 - 2 * t / 8), max(1.062, a + (b - a) * t / 8), 0.012)
                               + Vector((0, 0, min(0, a + (b - a) * t / 8 - 1.062))) for t in range(9)],
                    0.0019, M["piping"], seg=6, line=0.0003, group=SP, arm=arm)
+    # ひもを通すはと目
     for z in zs:
         for s in (1, -1):
             ball("eyelet", T.front(s * 0.023, max(1.062, z), 0.011) + Vector((0, 0, min(0, z - 1.062))), 0.0035,
@@ -764,6 +850,7 @@ def add_lacing(arm, T, M, SP):
 #   "戻り値": []
 # }
 def add_corset_buttons(arm, T, M, SP):
+    # 左右 2 個ずつ、輪の付いたボタン
     for x in (-0.050, 0.050):
         for z in (1.133, 1.088):
             p = T.front(x, z, 0.011)
@@ -781,6 +868,7 @@ def add_corset_buttons(arm, T, M, SP):
 #   "戻り値": []
 # }
 def add_waist_chains(arm, T, M):
+    # 左右それぞれに、たるみの違う 2 本
     for s in (1, -1):
         for drop, z in ((0.030, 1.050), (0.050, 1.046)):
             pts = []
@@ -809,6 +897,7 @@ def corset(arm, T, M):
     #   "戻り値": {"z0": "下端", "z1": "上端"}
     # }
     def zlim(th):
+        # 前は下へ尖らせ、上は波形にする
         c = max(0.0, math.cos(th))
         return 1.052 - 0.030 * c ** 10, 1.160 + 0.012 * c ** 6 * abs(math.sin(th * 7)) - 0.004 * c ** 20
 
@@ -819,11 +908,13 @@ def corset(arm, T, M):
     #   "戻り値": {"p": "座標"}
     # }
     def pt(th, z, off=0.0075):
+        # 身頃が無い下の高さは 1.062 の輪郭を使う
         zz = max(z, 1.062)
         p = T.radial(zz, th, off)
         p.z = z
         return p
 
+    # 面 → 縁と骨 → 編み上げ → ボタン → 鎖
     corset_body(arm, M, pt, zlim, nu, nv)
     SP = "J_Bip_C_Spine"
     add_corset_edges(arm, M, pt, zlim, nu, SP)
@@ -833,6 +924,8 @@ def corset(arm, T, M):
     # 腰の鎖
     add_waist_chains(arm, T, M)
 
+
+# ===== スカート =====
 
 # ---------------------------------------------------------------- スカート
 # {
@@ -871,6 +964,7 @@ class Skirt:
     #   "戻り値": {"r": "半径"}
     # }
     def waist(self, th):
+        # 同じ向きは一度だけ測る
         k = round(th, 4)
         if k not in self.top:
             self.top[k] = math.hypot(*self.T.radial(1.066, th).xy)
@@ -883,12 +977,15 @@ class Skirt:
     #   "戻り値": {"point": "座標"}
     # }
     def point(self, th, z, rx, ry, pleats, amp, phase, grow=0.0, z0=1.075, zh=HEM):
+        # t は腰で 0、裾で 1
         t = min(max((z0 - z) / (z0 - zh), 0.0), 1.0)
         w = self.waist(th) + 0.004 + grow
         s, c = math.sin(th), math.cos(th)
+        # 裾は楕円。腰からそこへ広げる
         end = 1.0 / math.hypot(s / rx, c / ry) + grow
         r = w + (end - w) * (0.62 * math.sin(t * math.pi / 2) ** 1.0 + 0.38 * t)
         r = max(r, 0.155 * sstep(t * 5) + w * (1 - sstep(t * 5)))          # 腰骨の外を通す
+        # ひだの波。裾へ行くほど深い
         a = pleats * th + phase + 0.9 * math.sin(th * 3 + phase)
         wave = math.asin(0.92 * math.sin(a)) / 1.17 + 0.28 * math.sin(2.3 * a + 1.7 + t * 3)
         r += amp * wave * min(1.0, t * 1.5) ** 0.9 + 0.002 * math.sin(z * 75 + th * 9) * t
@@ -912,6 +1009,7 @@ def hips_weight(p):
 #   "戻り値": {"o": "作成したオブジェクト"}
 # }
 def sheet(arm, name, fn, nu, nv, m, loop=True, line=0.0012):
+    # fn(列, 高さの割合) で点を作って張る
     verts = [fn(i, j / (nv - 1)) for i in range(nu) for j in range(nv)]
     o = uv_mesh(name, verts, V.grid_faces(nu, nv, loop=loop), None, m)
     bind(o, arm, [hips_weight(p) for p in verts])
@@ -926,6 +1024,7 @@ def sheet(arm, name, fn, nu, nv, m, loop=True, line=0.0012):
 #   "戻り値": []
 # }
 def add_underskirt(arm, M, base, ths, out, down, nu, lace_hem, hips):
+    # 土台の布
     sheet(arm, "skirt_base", lambda i, t: base(i, 1.068 + (0.455 - 1.068) * t), nu, 30, M["dress"])
 
     # {
@@ -935,10 +1034,12 @@ def add_underskirt(arm, M, base, ths, out, down, nu, lace_hem, hips):
     #   "戻り値": {"p": "座標"}
     # }
     def ruffle(i, t):
+        # 裾の高さに山形を付け、外向きの波を足す
         z = 0.485 + (HEM + 0.008 - 0.022 * abs(math.sin(ths[i] * 8)) + 0.012 - 0.485) * t
         p = base(i, z) + out[i] * (0.004 + 0.024 * t + 0.017 * t * math.sin(ths[i] * 52 + 2 * math.sin(ths[i] * 7)))
         return p
 
+    # フリル、付け根の帯と細紐、裾のレース
     sheet(arm, "skirt_ruffle", ruffle, nu, 10, M["skirt2"])
     V.tube("ruffle_seam", [ruffle(i, 0.0) + out[i] * 0.002 for i in range(nu)] + [ruffle(0, 0.0) + out[0] * 0.002],
            0.0032, M["satin"], seg=6, line=0.0004, group=hips, arm=arm, cap=False)
@@ -962,6 +1063,7 @@ def add_middle_skirt(arm, M, S, ths, out, down, nu, lace_hem, hips):
     #   "戻り値": {"z": "高さ"}
     # }
     def mid_z(th):
+        # 裾の高さ。前は上げ、後ろは下げる
         return 0.645 - 0.035 * abs(math.sin(th * 4)) + 0.055 * max(0.0, math.cos(th)) ** 3 - 0.06 * max(0, -math.cos(th))
 
     # {
@@ -975,6 +1077,7 @@ def add_middle_skirt(arm, M, S, ths, out, down, nu, lace_hem, hips):
         z = 1.070 + (mid_z(th) - 1.070) * t
         return S.point(th, z, 0.305, 0.285, 13, 0.027, 2.1, grow=0.018 * min(1, t * 3))
 
+    # 中段の布、裾のレースと細紐。mid は後でリボンの位置にも使う
     sheet(arm, "skirt_mid", mid, nu, 24, M["skirt2"])
     lace("mid_lace", [mid(i, 0.965) + out[i] * 0.003 for i in range(nu)], down, out, 0.052, lace_hem, arm=arm,
          group=hips, loop=True, gather=0.007, repeat=0.06)
@@ -990,6 +1093,7 @@ def add_middle_skirt(arm, M, S, ths, out, down, nu, lace_hem, hips):
 #   "戻り値": {"z": "高さ"}
 # }
 def peplum_hem_z(th):
+    # 脇と後ろで下へ尖る
     return 0.985 - 0.165 * max(0.0, math.sin(abs(th) * 1.25 - 0.20)) ** 3 - 0.175 * sstep((abs(th) - 2.5) / 0.6)
 
 
@@ -1001,6 +1105,7 @@ def peplum_hem_z(th):
 # }
 def peplum_hem_trim(arm, M, pep, o3, lace_hem, hips):
     n3 = len(o3)
+    # 裾にレースと細紐
     edge = [pep(i, 0.96) for i in range(n3)]
     lace("peplum_lace", [p + d * 0.003 for p, d in zip(edge, o3)], [d * 0.3 - UP for d in o3], o3, 0.040,
          lace_hem, arm=arm, group=hips, gather=0.005, repeat=0.048)
@@ -1015,6 +1120,7 @@ def peplum_hem_trim(arm, M, pep, o3, lace_hem, hips):
 #   "戻り値": []
 # }
 def peplum_front_trim(arm, M, pep, o3, lace_hem, hips, s):
+    # 前の端にレースと 2 個のボタン
     side = [pep(0, t / 20) + o3[0] * 0.003 for t in range(21)]
     lace("front_lace", side, [Vector((-s, 0.15, -0.15))] * 21, [o3[0]] * 21, 0.028, lace_hem, arm=arm,
          group=hips, gather=0.004, repeat=0.04)
@@ -1039,6 +1145,7 @@ def add_peplum_side(arm, M, S, lace_hem, hips, s):
     #   "戻り値": {"th": "向きの角度"}
     # }
     def th_of(i):
+        # 前を 0.36 空けて、後ろの中心まで
         return s * (0.36 + (math.pi - 0.36) * i / (n3 - 1))
 
     # {
@@ -1052,6 +1159,7 @@ def add_peplum_side(arm, M, S, lace_hem, hips, s):
         z = 1.066 + (peplum_hem_z(th) - 1.066) * t
         return S.point(th, z, 0.305, 0.285, 9, 0.010, 0.9, grow=0.034 * min(1, t * 2.2) + 0.006)
 
+    # 布を張り、裾と前端の飾りを付ける
     sheet(arm, "peplum", pep, n3, 16, M["dress"], loop=False)
     o3 = [Vector((math.sin(th_of(i)), math.cos(th_of(i)), 0)) for i in range(n3)]
     peplum_hem_trim(arm, M, pep, o3, lace_hem, hips)
@@ -1076,8 +1184,10 @@ def add_peplum(arm, M, S, lace_hem, hips):
 #   "戻り値": []
 # }
 def add_skirt_bows(arm, M, S, mid, nu, TAU, hips):
+    # 後ろの大きいリボン
     p = S.point(math.pi, 1.045, 0.305, 0.285, 9, 0.0, 0, grow=0.06)
     V.bow("back_bow", p, Vector((0, -1, 0.1)), 0.11, M["ribbon"], tail=2.1, group=hips, arm=arm)
+    # 左右の小さいリボンと宝石
     for s in (1, -1):
         th = s * 0.80
         p = mid(int(round((th % TAU) / TAU * nu)) % nu, 0.74) + Vector((math.sin(th), math.cos(th), 0)) * 0.028
@@ -1094,8 +1204,10 @@ def add_skirt_bows(arm, M, S, mid, nu, TAU, hips):
 #   "戻り値": []
 # }
 def skirts(arm, T, M):
+    # 腰の輪郭から広がる形の計算と、裾レースの材質
     S = Skirt(T)
     lace_hem = V.toon("k_lace_hem", lace_texture("lace_hem", (108, 95, 130)), shadow=(0.55, 0.5, 0.7))
+    # 一周の向き、外向き、下向き
     TAU = 2 * math.pi
     nu = 288
     ths = [TAU * i / nu for i in range(nu)]
@@ -1124,6 +1236,8 @@ def skirts(arm, T, M):
     add_skirt_bows(arm, M, S, mid, nu, TAU, hips)
 
 
+# ===== 袖 =====
+
 # ---------------------------------------------------------------- 袖
 # {
 #   "責務": {"sleeve_surface": "袖の表面の点を返す関数を作る"},
@@ -1141,11 +1255,13 @@ def sleeve_surface(skin, axis, prof_x, prof_r):
     #   "戻り値": {"point": "座標"}
     # }
     def pt(x, i, extra=0.0):
+        # 袖の軸と、その位置の太さ
         ang = 2 * math.pi * i / n
         d = Vector((0, math.cos(ang), math.sin(ang)))
         o = axis(x)
         r = float(np.interp(x, prof_x, prof_r))
         g = lambda m, w: math.exp(-((x - m) / w) ** 2)
+        # 二の腕の外側をふくらませる
         puff = sstep((x - 0.10) / 0.05) * (1 - sstep((x - 0.20) / 0.05))
         r *= 1 + 0.20 * max(0.0, math.sin(ang)) * puff
         # 袖山と絞り口のギャザー、ひじのしわ、前腕のねじれじわ
@@ -1154,10 +1270,12 @@ def sleeve_surface(skin, axis, prof_x, prof_r):
         r += 0.0036 * math.sin(x * 300 + 2.2 * math.sin(ang)) * g(0.335, 0.032) * (0.6 + 0.4 * math.cos(ang))
         r += 0.0017 * math.sin(x * 150 - ang * 2) * g(0.40, 0.05)
         r += 0.005 * math.sin(ang * 9) * sstep((x - 0.480) / 0.04)
+        # 肘のあたりは腕の面より内側にしない
         if 0.15 < x < 0.49:                     # 腕の肌が出ないように布を外へ逃がす
             h = skin.ray_cast(o, d, 0.08)
             if h[0] is not None:
                 r = max(r, (h[0] - o).length + 0.0055)
+        # 肘の下を少したるませる
         sag = -0.004 * g(0.40, 0.07) * max(0.0, -math.sin(ang))
         return o + d * (r + extra) + Vector((0, 0, sag))
     return n, nu, pt
@@ -1170,6 +1288,7 @@ def sleeve_surface(skin, axis, prof_x, prof_r):
 #   "戻り値": []
 # }
 def sleeve_cloth(arm, M, pt, weight, n, nu):
+    # 肩から手首の先まで一周の面
     verts = [pt(0.086 + (0.524 - 0.086) * j / (nu - 1), i) for i in range(n) for j in range(nu)]
     o = uv_mesh("sleeve", verts, V.grid_faces(n, nu, loop=True), None, M["dress"])
     bind(o, arm, [weight(p) for p in verts])
@@ -1183,6 +1302,7 @@ def sleeve_cloth(arm, M, pt, weight, n, nu):
 #   "戻り値": []
 # }
 def puff_trim(arm, M, ring, band, lace_cuff, dirs, fwd, side):
+    # 絞り口の帯とレース
     band("puff_band", 0.240, 0.256, 0.003, M["satin"])
     lace("puff_lace", ring(0.254, 0.002), [(d * 0.45 + fwd) for d in dirs], dirs, 0.030, lace_cuff, arm=arm,
          group=f"J_Bip_{side}_UpperArm", loop=True, gather=0.005, repeat=0.04)
@@ -1195,11 +1315,13 @@ def puff_trim(arm, M, ring, band, lace_cuff, dirs, fwd, side):
 #   "戻り値": []
 # }
 def cuff_trim(arm, M, pt, ring, band, lace_cuff, dirs, fwd, side):
+    # 太い帯と前側のボタン 3 個
     band("cuff_band", 0.440, 0.488, 0.0035, M["velvet"])
     for x in (0.450, 0.464, 0.478):
         p = pt(x, 0, 0.0075)        # i = 0 は手首の前側
         ball("cuff_btn", p, 0.0048, M["silver"], sq=0.55, normal=Vector((0, 1, 0)),
              group=f"J_Bip_{side}_LowerArm", arm=arm)
+    # 手首に 2 段のレース
     lace("cuff_lace_a", ring(0.480, 0.004), [(d * 0.60 + fwd) for d in dirs], dirs, 0.046, lace_cuff, arm=arm,
          group=f"J_Bip_{side}_LowerArm", loop=True, gather=0.008, repeat=0.038, step=0.002)
     lace("cuff_lace_b", ring(0.505, 0.002), [(d * 0.80 + fwd) for d in dirs], dirs, 0.030, lace_cuff, arm=arm,
@@ -1229,6 +1351,7 @@ def sleeve_trim(arm, M, pt, weight, lace_cuff, n, s, side):
     #   "戻り値": []
     # }
     def band(name, x0, x1, extra, m):
+        # 指定の区間に帯を巻き、両端に管
         vs = [pt(x0 + (x1 - x0) * j / 6, i, extra) for i in range(n) for j in range(7)]
         o = uv_mesh(name, vs, V.grid_faces(n, 7, loop=True), None, m)
         bind(o, arm, [weight(p) for p in vs])
@@ -1237,6 +1360,7 @@ def sleeve_trim(arm, M, pt, weight, lace_cuff, n, s, side):
             r = ring(x, extra + 0.0008)
             tube_w(arm, name + "_edge", r + [r[0]], 0.0017, M["piping"], weight)
 
+    # 向きの一覧を作って、ふくらみの飾りとカフスを付ける
     dirs = [Vector((0, math.cos(2 * math.pi * i / n), math.sin(2 * math.pi * i / n))) for i in range(n)]
     fwd = Vector((s, 0, 0))
     puff_trim(arm, M, ring, band, lace_cuff, dirs, fwd, side)
@@ -1250,6 +1374,7 @@ def sleeve_trim(arm, M, pt, weight, lace_cuff, n, s, side):
 #   "戻り値": {"point": "座標"}
 # }
 def sleeve_axis(x, a, b, c, s):
+    # 上腕か前腕かを選び、その 2 点の間を補間する
     p, q = (a, b) if x < abs(b.x) else (b, c)
     t = (x - abs(p.x)) / (abs(q.x) - abs(p.x))
     return Vector((s * x, p.y + (q.y - p.y) * t, p.z + (q.z - p.z) * t - 0.001))
@@ -1262,6 +1387,7 @@ def sleeve_axis(x, a, b, c, s):
 #   "戻り値": {"weights": "{骨名: 重み}"}
 # }
 def sleeve_weight(p, side):
+    # 肘の前後で上腕と前腕を切り替え、肩の近くは肩の骨も混ぜる
     x = abs(p.x)
     k = sstep((x - 0.295) / 0.07)
     sh = 0.55 * (1 - sstep((x - 0.09) / 0.055))
@@ -1279,9 +1405,11 @@ def add_sleeve(arm, M, skin, lace_cuff, s, side):
     # 袖の太さの表 (肩からの横距離と半径)
     prof_x = [0.086, 0.110, 0.135, 0.175, 0.215, 0.243, 0.262, 0.30, 0.34, 0.40, 0.455, 0.478, 0.495, 0.510, 0.524]
     prof_r = [0.030, 0.050, 0.064, 0.068, 0.058, 0.040, 0.037, 0.040, 0.038, 0.034, 0.031, 0.030, 0.035, 0.040, 0.044]
+    # 肩・肘・手首の位置と、軸・重みの関数
     a, b, c = (Vector((s * REF_ARM_X[i], REF_ARM_Y[i], REF_ARM_Z[i])) for i in (1, 2, 3))
     axis = lambda x: sleeve_axis(x, a, b, c, s)
     weight = lambda p: sleeve_weight(p, side)
+    # 面を作る関数 → 布 → 飾り
     n, nu, pt = sleeve_surface(skin, axis, prof_x, prof_r)
     sleeve_cloth(arm, M, pt, weight, n, nu)
     sleeve_trim(arm, M, pt, weight, lace_cuff, n, s, side)
@@ -1295,6 +1423,7 @@ def add_sleeve(arm, M, skin, lace_cuff, s, side):
 # }
 def sleeves(arm, body, M):
     si = skin_index(body)
+    # 腕の肌の当たり判定と、袖口のレースの材質
     skin = V.bvh_of(body, pred=lambda c: 0.09 < abs(c.x) < 0.56 and c.z > 1.25, mats={si})
     lace_cuff = V.toon("k_lace_cuff", lace_texture("lace_cuff", (104, 90, 126)), shadow=(0.55, 0.5, 0.7))
     for s, side in ((1, "R"), (-1, "L")):
@@ -1313,6 +1442,8 @@ def tube_w(arm, name, pts, rad, m, weight):
     return o
 
 
+# ===== 服を順に着せる =====
+
 # {
 #   "責務": {"dress": "下着と服を着せる"},
 #   "処理": ["下着とタイツを作る", "身頃・胸飾り・襟・ブローチ・コルセット・スカートを作る"],
@@ -1322,6 +1453,7 @@ def tube_w(arm, name, pts, rad, m, weight):
 def dress(arm, chin, body, M):
     tights(arm, body, cloth("k_tights", (58, 46, 62), shadow=(0.62, 0.52, 0.66), gloss=0.12))
     top = bodice(arm, body, M)
+    # 身頃の表面を測る道具を作り、以後の飾りはそれに沿わせる
     T = Torso(top)
     chest_details(arm, T, M)
     collar(arm, body, chin, M)
@@ -1331,6 +1463,8 @@ def dress(arm, chin, body, M):
     return T
 
 
+# ===== 着る体の採寸に合わせる =====
+
 # {
 #   "責務": { "_girth": "胴の各高さの左右幅と前後幅、腕の半径を測る" },
 #   "処理": ["高さごとに体の中心から四方へ測る", "上腕と前腕の中ほどで腕の太さを測る"],
@@ -1339,12 +1473,14 @@ def dress(arm, chin, body, M):
 # }
 def _girth(f):
     width, depth = [], []
+    # 胴の左右幅と前後幅を、高さごとに両側へ光線を飛ばして測る
     for ref in REF_GIRTH_Z:
         c = Vector((0, f.cy, T.interp(ref, REF_ZS, f.zs)))
         for out, axis in ((width, Vector((1, 0, 0))), (depth, Vector((0, 1, 0)))):
             r = [f._ray(f.torso, c, axis * side, 0.3) for side in (1, -1)]
             out.append(sum(r) if all(x and x > 0.01 for x in r) else None)     # 開いた所は測れない
     radii = []
+    # 左右の腕の 2 か所で 4 方向の半径を測り、平均する
     for s, side in ((1, "L"), (-1, "R")):
         pts = [f.arm.data.bones["J_Bip_%s_%s" % (side, n)].head_local for n in ("UpperArm", "LowerArm", "Hand")]
         tree = f.arms[1 if pts[0].x > 0 else -1]
@@ -1365,9 +1501,11 @@ def _girth(f):
 # }
 def _warp_maker(f):
     width, depth, arm_r = _girth(f)
+    # 基準との比を 0.7〜1.5 に抑える
     ratio = lambda got, ref: [min(max(a / b, 0.7), 1.5) if a else 1.0 for a, b in zip(got, ref)]
     sx, sy = ratio(width, REF_WIDTH), ratio(depth, REF_DEPTH)
     g = min(max(arm_r / REF_ARM_R, 0.7), 1.5) if arm_r else 1.0
+    # 着る体の腕の軸の位置
     head = lambda n: f.arm.data.bones["J_Bip_R_" + n].head_local
     bones = [head(n) for n in ("UpperArm", "LowerArm", "Hand")]
     ay = [bones[0].y] + [b.y for b in bones] + [bones[-1].y]
@@ -1380,9 +1518,11 @@ def _warp_maker(f):
     #   "戻り値": { "q": "着る体の座標の点" }
     # }
     def warp(p):
+        # 高さは区間ごとに移し、横と前後は胴の比で伸び縮み
         z = T.interp(p.z, REF_ZS, f.zs)
         q = Vector((p.x * float(np.interp(p.z, REF_GIRTH_Z, sx)),
                     f.cy + (p.y - REF_CY) * float(np.interp(p.z, REF_GIRTH_Z, sy)), z))
+        # 腕の部分は腕の軸を基準に移す
         k = sstep((abs(p.x) - 0.09) / 0.085) * sstep((p.z - 1.20) / 0.08)        # 腕である度合い
         if k > 0:
             a = abs(p.x)
@@ -1400,6 +1540,7 @@ def _warp_maker(f):
     # }
     def unwarp(q):
         p = q.copy()
+        # 逆の式は無いので、ずれを足し戻すのを繰り返して求める
         for _ in range(12):
             p += q - warp(p)
         return p
@@ -1414,6 +1555,7 @@ def _warp_maker(f):
 #   "戻り値": { "proxy": "服を作る間だけ使う複製 (使い終わったら消す)" }
 # }
 def _design_body(body, unwarp):
+    # 体を複製し、各頂点を基準の座標へ戻す
     proxy = body.copy()
     proxy.data = body.data.copy()
     bpy.context.scene.collection.objects.link(proxy)
@@ -1435,6 +1577,7 @@ def _design_body(body, unwarp):
 #   "戻り値": { "z": "あご先の高さ (顔が無ければ基準の素体の値)" }
 # }
 def _chin(f, unwarp):
+    # 顔のメッシュを探し、無ければ 1.46 を使う
     face = next((o for o in f.arm.children if o.type == "MESH"
                  and any(m and "Face_00" in m.name for m in o.data.materials)), None)
     if face is None:
@@ -1449,6 +1592,7 @@ def _chin(f, unwarp):
 #   "戻り値": {}
 # }
 def _collect(f, objs, warp):
+    # 頂点を移し、名前の先頭から部位を決めて、衣装の集まりへ入れ替える
     for o in sorted(objs, key=lambda o: o.name):
         for v in o.data.vertices:
             v.co = warp(v.co)
@@ -1468,9 +1612,11 @@ def _collect(f, objs, warp):
 def build(f):
     global V
     V = f.V                                             # 材質や部品を作る補助モジュール
+    # 採寸、材質、作業用の体
     warp, unwarp = _warp_maker(f)
     M = mats()
     proxy = _design_body(f.body, unwarp)
+    # 作る前の一覧を覚えて服を作り、増えた分だけを衣装に入れる
     before = set(bpy.data.objects)
     dress(f.arm, _chin(f, unwarp), proxy, M)
     sleeves(f.arm, proxy, M)

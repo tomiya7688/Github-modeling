@@ -1,5 +1,11 @@
 # ダッフルコートの衣装の小物 (マフラー、ショートパンツ、虎柄の獣耳、ひまわりの髪飾り)。
 # ファイル名が _ で始まるので一覧には出ない。
+#
+# 【このファイルの地図】ダッフルコート衣装の小物。呼び口は公開名の 4 つ。
+#   muffler   … マフラー (中で _wrap、_tail_rows、_fringe。道すじは _wrap_path、_smooth_ring)
+#   shorts    … ショートパンツ (中で _plain_pants、_trim_hip、_split_leg、_tidy_leg、_pull_in、_hem_loop)
+#   ears      … 虎柄の獣耳 (中で _ear_rows、_ear_colors、_ear_tufts)
+#   sunflower … ひまわりの髪飾り (花びらは _petal)
 import math
 
 import bmesh
@@ -16,6 +22,8 @@ SHORTS_HEM = 0.755                              # 裾の高さ (基準の体の 
 TAN, STRIPE, PINK, FLUFF = (218, 176, 112), (104, 72, 52), (232, 156, 160), (250, 244, 232)
 
 
+# ===== マフラー =====
+
 # {
 #   "責務": {"_smooth_ring": "一周の値を元より小さくせずにならす"},
 #   "処理": ["隣と平均して大きい方を残す", "最後にもう一度ならす"],
@@ -24,8 +32,10 @@ TAN, STRIPE, PINK, FLUFF = (218, 176, 112), (104, 72, 52), (232, 156, 160), (250
 # }
 def _smooth_ring(v):
     n = len(v)
+    # 周りより凹んだ値を平均まで持ち上げる (24 回)
     for _ in range(24):
         v = [max(v[i], (v[i - 2] + v[i - 1] + v[i] + v[(i + 1) % n] + v[(i + 2) % n]) / 5) for i in range(n)]
+    # 仕上げに全体を軽くならす
     for _ in range(8):
         v = [(v[i - 1] + 2 * v[i] + v[(i + 1) % n]) / 4 for i in range(n)]
     return v
@@ -40,21 +50,25 @@ def _smooth_ring(v):
 def _wrap_path(f, tree, spec, n):
     rx, ry, z, dip, hh = spec
     zs, rs, dirs = [], [], []
+    # 首を一周しながら点を決める。front は前で 1 になる重み (前ほど下げる)
     for k in range(n):
         a = 2 * math.pi * k / n
         front = max(0.0, math.cos(a)) ** 2
         p = Vector((math.sin(a) * rx, math.cos(a) * ry, f.z(z) - dip * front))
         d = Vector((p.x, p.y, 0)).normalized()
         r = math.hypot(p.x, p.y)
+        # 胸より内側なら外へ出す
         for dz in (-hh * 0.7, 0.0):            # 胸の面より内側にならないように
             axis = Vector((0, f.neck_y, p.z + dz))
             hit = tree.ray_cast(axis + d * 0.3, -d, 0.3)[0]
             if hit is not None and math.cos(a) > 0.6:
                 r = max(r, (hit - axis).length + 0.015)
+        # 上から光線を当て、肩があればその上に載せる
         top = tree.ray_cast(Vector((d.x * r, f.neck_y + d.y * r, f.z(1.55))), Vector((0, 0, -1)))[0]
         zs.append(max(p.z, top.z + hh * 0.55) if top is not None and top.z > f.z(1.25) else p.z)
         rs.append(r)
         dirs.append(d)
+    # 高さと半径をならして点にする
     zs, rs = _smooth_ring(zs), _smooth_ring(rs)
     return [Vector((d.x * r, f.neck_y + d.y * r, h)) for d, r, h in zip(dirs, rs, zs)]
 
@@ -68,6 +82,7 @@ def _wrap_path(f, tree, spec, n):
 def _wrap(f, tree, name, spec, twist):
     rows, n, m = [], 96, 32
     hh = spec[4]
+    # 中心線の各点に、じわの付いた楕円の断面を置く
     for k, c in enumerate(_wrap_path(f, tree, spec, n)):
         a = 2 * math.pi * k / n
         out = Vector((math.sin(a), math.cos(a), 0))
@@ -80,6 +95,7 @@ def _wrap(f, tree, name, spec, twist):
             swell = 0.80 + 0.24 * fold + 0.07 * math.sin(a * 5 + twist * 2 + q)
             row.append(c + (side * (math.cos(q) * 0.017) + up * (math.sin(q) * hh)) * swell)
         rows.append(row)
+    # 最初の輪を足して閉じる
     rows.append(rows[0])
     f.grid(name, rows, f.mat(RED), "torso", 0.0009, part="other")
 
@@ -92,14 +108,17 @@ def _wrap(f, tree, name, spec, twist):
 # }
 def _tail_rows(f, tree):
     path = _wrap_path(f, tree, LOW_WRAP, 96)
+    # 下の巻きの前左を、垂れの根元にする
     knot = min(path[:24] + path[72:], key=lambda p: abs(p.x + 0.050))     # 下の巻きの前左
     rows, last = [], None
+    # 上から下へ 33 段。下ほど外へ寄り、幅が広がる
     for k in range(33):
         t = k / 32
         z = f.z(1.392 - 0.290 * t)
         cx, half = -0.048 - 0.050 * T.smooth01(t / 0.5), 0.022 + 0.011 * t
         tie = 1 - T.smooth01(t / 0.22)
         row = []
+        # 横 17 点を胸の表面に合わせて置く
         for i in range(17):
             v = i / 8 - 1
             x = cx + half * v
@@ -121,6 +140,7 @@ def _tail_rows(f, tree):
 #   "戻り値": []
 # }
 def _fringe(f, lows):
+    # 端に 14 本の房を、長さと揺れを変えて垂らす
     for i in range(14):
         a = lows[1].lerp(lows[-2], i / 13)
         j = min(int(i / 13 * 14) + 1, len(lows) - 1)
@@ -138,12 +158,15 @@ def _fringe(f, lows):
 #   "戻り値": []
 # }
 def muffler(f, tree):
+    # 下と上の 2 周を巻き、垂れと房を付ける
     _wrap(f, tree, "muffler_low", LOW_WRAP, 0.4)
     _wrap(f, tree, "muffler_high", (0.053, 0.048, 1.427, 0.020, 0.022), 2.6)
     rows, lows = _tail_rows(f, tree)
     f.grid("muffler_tail", rows, f.mat(RED), "torso", 0.0004, loop=False, part="other")
     _fringe(f, lows)
 
+
+# ===== ショートパンツ =====
 
 # {
 #   "責務": {"_plain_pants": "共通のズボンを短丈で作り、デニム向けの飾りと塗りを外す"},
@@ -152,9 +175,11 @@ def muffler(f, tree):
 #   "戻り値": {"parts": "腰と左右の脚のオブジェクト"}
 # }
 def _plain_pants(f):
+    # 今ある部品を覚えて、共通のズボンを作る
     before = set(f.coll.objects)
     T.pants(f, color=NAVY, ankle_z=SHORTS_HEM, waist_z=0.955, loose=0.004, name="shorts")
     parts = {}
+    # 腰と脚の本体だけ残して紺にし、飾りは消す
     for o in [o for o in f.coll.objects if o not in before]:
         if o["part"] in ("hip", "leg_R", "leg_L") and len(o.data.polygons) > 100 and "line" not in o.name:
             o.data.materials[0] = f.mat(NAVY)
@@ -172,6 +197,7 @@ def _plain_pants(f):
 # }
 def _leg_axis(f, s, z):
     side = "R" if s > 0 else "L"
+    # 脚の 3 本の骨の位置から、z がどの区間かを選んで軸の点を補間する
     a, b, c = (f.arm.data.bones["J_Bip_%s_%s" % (side, n)].head_local for n in ("UpperLeg", "LowerLeg", "Foot"))
     hi, lo = (a, b) if z > b.z else (b, c)
     p = lo.lerp(hi, min(max((z - lo.z) / (hi.z - lo.z), 0.0), 1.0))
@@ -185,17 +211,20 @@ def _leg_axis(f, s, z):
 #   "戻り値": []
 # }
 def _split_leg(f, ob, s):
+    # 股の高さより下の頂点だけを作り替える
     top, low = f.z(0.882), f.z(SHORTS_HEM)
     for v in ob.data.vertices:
         p = v.co
         if p.z >= top:
             continue
+        # 軸から見た横向きの度合い (side) を求める
         d = p - _leg_axis(f, s, p.z)
         side = s * d.x / max(math.hypot(d.x, d.y), 1e-6)
         # 股より下は中央に細いすき間を残し、脚ごとの筒にする
         k = T.smooth01((top - p.z) / (top - f.z(0.855)))
         inner = -0.0012 + 0.0038 * T.smooth01((f.z(0.830) - p.z) / 0.03)    # 股の近くは左右が合わさる
         p.x = s * (s * p.x + (max(s * p.x, inner) - s * p.x) * k)
+        # 裾の高さを股側と脇側で持ち上げ、その裾に合わせて縦に縮める
         hem = low + (f.z(0.838) - low) * max(0.0, -side) ** 5 + (f.z(0.772) - low) * max(0.0, side) ** 8
         p.z = top - (top - p.z) * (top - hem) / (top - low)
     ob.data.update()
@@ -208,6 +237,7 @@ def _split_leg(f, ob, s):
 #   "戻り値": []
 # }
 def _pull_in(f, ob, amount, weight):
+    # 重み weight に応じて、脚の軸へ向けて amount まで寄せる
     for v in ob.data.vertices:
         k = weight(v.co.z)
         if k > 0:
@@ -223,6 +253,7 @@ def _pull_in(f, ob, amount, weight):
 #   "戻り値": []
 # }
 def _tidy_leg(f, ob):
+    # 境目以外の頂点をならし、上の隠れる面を消す
     bm = bmesh.new()
     bm.from_mesh(ob.data)
     inner = [v for v in bm.verts if not v.is_boundary]
@@ -241,10 +272,12 @@ def _tidy_leg(f, ob):
 #   "戻り値": {"pts": "裾の一周の点列"}
 # }
 def _hem_loop(ob):
+    # 端の辺 (面が片側だけの辺) を集める
     bm = bmesh.new()
     bm.from_mesh(ob.data)
     bm.verts.ensure_lookup_table()
     left = {e for e in bm.edges if e.is_boundary}
+    # 一番低い点から辺を順にたどる
     start = min((v for e in left for v in e.verts), key=lambda v: v.co.z)   # 一番低い輪が裾
     pts, v = [], start
     while True:
@@ -266,6 +299,7 @@ def _hem_loop(ob):
 # }
 def _trim_hip(f, ob):
     bm = bmesh.new()
+    # 裾側の面を消す (脚の筒と重なる所)
     bm.from_mesh(ob.data)
     hidden = [p for p in bm.faces if max(v.co.z for v in p.verts) < f.z(0.872)]
     bmesh.ops.delete(bm, geom=hidden, context="FACES")
@@ -280,11 +314,13 @@ def _trim_hip(f, ob):
 #   "戻り値": []
 # }
 def shorts(f):
+    # ズボンを作り、腰の底を持ち上げて整える
     parts = _plain_pants(f)
     for v in parts["hip"].data.vertices:              # 腰の底が脚の間へ垂れないようにする
         v.co.z = max(v.co.z, f.z(0.850))
     _pull_in(f, parts["hip"], 0.0030, lambda z: T.smooth01((f.z(0.91) - z) / 0.025))
     _trim_hip(f, parts["hip"])
+    # 左右の脚を股で分けて整え、裾に緑の線を付ける
     for s, side in ((1, "R"), (-1, "L")):
         ob = parts["leg_" + side]
         _split_leg(f, ob, s)
@@ -294,6 +330,8 @@ def shorts(f):
         f.tube("shorts_piping", _hem_loop(ob), 0.0022, f.mat(GREEN), w, closed=True, part="trim", line=0.0004)
 
 
+# ===== 虎柄の獣耳 =====
+
 # {
 #   "責務": {"_ear_rows": "くぼみのある獣耳の断面の輪を作る"},
 #   "処理": ["根元から先へ幅を細める", "後ろはふくらませ、前はくぼませる"],
@@ -302,11 +340,14 @@ def shorts(f):
 # }
 def _ear_rows(base, up, side, front):
     rows = []
+    # 付け根から先まで 17 段。先ほど細い
     for j in range(17):
         t = j / 16
         hw = 0.043 * (1 - t ** 1.7) ** 0.9 + 0.0012
         c = base + up * (0.084 * t)
-        back = [c + side * (hw * u) - front * (0.024 * (1 - u * u) * (1 - t * 0.8) + 0.002) for u in (i / 8 - 1 for i in range(17))]
+        # 後ろの面は外へ膨らませ、前の面は内側をへこませて一周にする
+        back = [c + side * (hw * u) - front * (0.024 * (1 - u * u) * (1 - t * 0.8) + 0.002)
+                for u in (i / 8 - 1 for i in range(17))]
         face = [c + side * (hw * u) + front * (0.008 * u * u * (1 - t) - 0.004 * (1 - u * u) + 0.0015)
                 for u in (1 - i / 8 for i in range(17))]
         rows.append(back + face[1:-1])
@@ -320,9 +361,11 @@ def _ear_rows(base, up, side, front):
 #   "戻り値": []
 # }
 def _ear_colors(f, ob, base, up, side, front):
+    # 縞の色と内側の桃色を材質に足す
     me = ob.data
     me.materials.append(f.mat(STRIPE))
     me.materials.append(f.mat(PINK))
+    # 面の位置 (t は高さ、u は横) で、桃色・縞・地の色を選ぶ
     for poly in me.polygons:
         d = poly.center - base
         t, u = d.dot(up) / 0.084, d.dot(side) / (0.043 * max(1 - (d.dot(up) / 0.084) ** 1.7, 0.05) ** 0.9)
@@ -341,6 +384,7 @@ def _ear_colors(f, ob, base, up, side, front):
 #   "戻り値": []
 # }
 def _ear_tufts(f, base, up, side, front):
+    # 耳の内側に 11 本の白い毛束。向きと長さを少しずつ変える
     for i in range(11):
         u = i / 5 - 1
         root = base + side * (0.024 * u) + up * (0.006 + 0.008 * abs(u)) + front * 0.003
@@ -360,6 +404,7 @@ def _ear_tufts(f, base, up, side, front):
 #   "戻り値": []
 # }
 def ears(f):
+    # 頭の中心と半径から、左右の耳の付け根と向きを決める
     c, radius = T.head_frame(f)
     for s in (1, -1):
         d = Vector((s * 0.66, 0.24, 0.72)).normalized()
@@ -368,10 +413,13 @@ def ears(f):
         front = Vector((0, 1, 0))
         front = (front - up * front.dot(up)).normalized()
         side = up.cross(front).normalized()
+        # 形を作り、色を塗り分け、毛を足す
         ob = f.grid("ear", _ear_rows(base, up, side, front), f.mat(TAN), lambda p: T.HEADW, 0.0009, part="hat")
         _ear_colors(f, ob, base, up, side, front)
         _ear_tufts(f, base, up, side, front)
 
+
+# ===== ひまわりの髪飾り =====
 
 # {
 #   "責務": {"_petal": "反った花びらや葉を 1 枚作る"},
@@ -380,6 +428,7 @@ def ears(f):
 #   "戻り値": []
 # }
 def _petal(f, name, c, d, n, length, width, rgb):
+    # 向き d に伸びる 5 段の花びら。中ほどが幅広
     side = n.cross(d).normalized()
     rows = []
     for t, k in ((0.0, 0.35), (0.3, 0.9), (0.6, 1.0), (0.85, 0.65), (1.0, 0.04)):
@@ -395,20 +444,24 @@ def _petal(f, name, c, d, n, length, width, rgb):
 #   "戻り値": []
 # }
 def sunflower(f):
+    # 左の髪の位置と、その面内の 2 軸
     c, radius = T.head_frame(f)
     n = Vector((-0.88, 0.45, 0.12)).normalized()
     p = c + n * (radius(n) + 0.004)
     u = n.orthogonal().normalized()
     v = n.cross(u)
+    # 葉を 2 枚
     for a in (3.6, 5.2):
         d = Vector((math.cos(a) * -0.6, math.cos(a) * -0.6, math.sin(a))).normalized()
         d = (d - n * d.dot(n)).normalized()
         _petal(f, "flower_leaf", p - n * 0.001, d, n, 0.030, 0.008, (96, 156, 70))
+    # 花びらを 2 層
     for layer, count, length, rgb in ((0.0010, 13, 0.022, (238, 196, 70)), (0.0032, 13, 0.018, (252, 222, 104))):
         for i in range(count):
             a = 2 * math.pi * (i + layer * 160) / count
             d = u * math.cos(a) + v * math.sin(a)
             _petal(f, "flower_petal", p + n * layer + d * 0.004, d, n, length - 0.004, 0.0038, rgb)
+    # 中心と種
     f.button("flower_core", p + n * 0.0048, n, 0.0078, f.mat((136, 90, 50)), lambda q: T.HEADW, part="hat")
     for i in range(7):
         a = 2 * math.pi * i / 6

@@ -1,5 +1,16 @@
 # 参考画像プリセット5着 (strawberry / lounge_cardigan / jersey_apron / snow_lounge / sweets_maid) で使う部品。
 # 胸元の閉じたキャミソール、肩ひも、前だけのエプロン、ハート飾り、獣耳。ファイル名が _ で始まるので一覧には出ない。
+#
+# 【このファイルの地図】参考画像プリセット5着の部品。上から順に次のまとまり。
+#   ハート       … heart、surface_hearts
+#   胸元と肩ひも … trim_above、shoulder_path、ribbon_strap、strap_frill
+#   エプロン     … sector_points → front_apron (縁は apron_frill)、bib (面の点は C_front)
+#   耳と髪       … has_ears、cat_ears、ear_cover (中で _ear_faces)、hair_spot、hair_bows
+#   スカートと飾り … tiered_skirt、neck_bow、high_waist、drop、yoke_frill、ribbon_decor、legband_decor
+#   身頃         … chest_cover_z、camisole_bodice、neckline_frill、lift_off_skin、shoulder_straps
+#   短パン       … split_shorts (中で split_leg、hug_leg、leg_hem)
+#   その他       … press_under、wrist_cuffs、surface_lacing、back_tie、skirt_stripes、remove、cut_sleeve、settle_chest
+#   P は _preset_parts.py、C は _cute_parts.py。
 import math
 import os
 import sys
@@ -18,6 +29,8 @@ import _preset_parts as P
 CHEST_LIMIT_Z = 1.310
 
 
+# ===== ハート飾り =====
+
 # {
 #   "責務": {"heart": "ふくらみのあるハート形の飾りを1つ付ける"},
 #   "処理": ["ハートの輪郭を作る", "中心へ向かって縮めながら盛り上げる"],
@@ -25,14 +38,17 @@ CHEST_LIMIT_Z = 1.310
 #   "戻り値": []
 # }
 def heart(f, name, c, n, size, rgb, w="torso", part="other", hang=False):
+    # 正面の向きから右・上・前の軸を作る
     right, up, front = P.bow_axes(n)
     ring = []
+    # ハート形の式で輪郭 28 点を作る
     for i in range(28):
         a = 2 * math.pi * i / 28
         x = math.sin(a) ** 3
         y = (13 * math.cos(a) - 5 * math.cos(2 * a) - 2 * math.cos(3 * a) - math.cos(4 * a)) / 16
         ring.append((x * size, y * size))
     rows = []
+    # 内側の輪ほど手前に出して、ふくらみを作る
     for k, d in ((1.0, 0.0), (0.96, 0.30), (0.72, 0.48), (0.34, 0.56), (0.02, 0.58)):
         rows.append([c + right * (x * k) + up * (y * k) + front * (d * size) for x, y in ring])
     f.grid(name, rows, f.mat(rgb, gloss=0.6), w, 0.0005, part=part, hang=hang)
@@ -46,11 +62,14 @@ def heart(f, name, c, n, size, rgb, w="torso", part="other", hang=False):
 # }
 def surface_hearts(f, obs, spots, size, rgb, w="torso", part="sash"):
     lay = T.layer(f, obs)
+    # 指定の位置の表面に点を取り、外向きに向ける
     for x, z in spots:
         p = lay(Vector((x, 0.3, f.z(z))), 0.001)
         n = Vector((p.x * 3, p.y - f.cy, 0)).normalized()
         heart(f, "heartbutton", p, n, size, rgb, w, part)
 
+
+# ===== 胸元の縁と肩ひも =====
 
 # {
 #   "責務": {"trim_above": "服の指定の高さより上を切り取って、水平な胸元の縁を作る"},
@@ -59,11 +78,13 @@ def surface_hearts(f, obs, spots, size, rgb, w="torso", part="sash"):
 #   "戻り値": {"edge": "上端の縁の点列 (一周)"}
 # }
 def trim_above(f, ob, z):
+    # 高さ z で面を切り、上側の面を消す
     bm = bmesh.new()
     bm.from_mesh(ob.data)
     geom = list(bm.verts) + list(bm.edges) + list(bm.faces)
     bmesh.ops.bisect_plane(bm, geom=geom, plane_co=(0, 0, z), plane_no=(0, 0, 1))
     bmesh.ops.delete(bm, context="FACES", geom=[p for p in bm.faces if p.calc_center_median().z > z])
+    # 切り口の点を集め、角度順に並べて返す
     edge = [v.co.copy() for v in bm.verts if abs(v.co.z - z) < 1e-5]
     bm.to_mesh(ob.data)
     bm.free()
@@ -79,15 +100,18 @@ def trim_above(f, ob, z):
 # }
 def shoulder_path(f, put, s, x0, x1, z0, gap):
     front, back = [], []
+    # 前と後ろを、下から肩の高さまで 13 点ずつ作る
     for i in range(13):
         t = i / 12
         x = s * (x0 + (x1 - x0) * T.smooth01(t * 1.2))
         z = f.z(z0 + (1.362 - z0) * t)
         front.append(put(Vector((x, f.neck_y + 0.3, z)), gap))
         back.append(put(Vector((x, f.neck_y - 0.3, z)), gap))
+    # 肩の上の 5 点
     top = [put(Vector((s * x1, f.neck_y + d, f.z(1.42))), gap) for d in (0.035, 0.015, -0.005, -0.025, -0.045)]
     # 首の後ろは真下への光線が体をすり抜けて腰の高さに当たることがあるので、低すぎる点は除く
     top = [q for q in top if q.z > f.z(1.30)]
+    # 前、上、後ろ (逆順) の順につなぐ
     return front + top + back[::-1]
 
 
@@ -99,6 +123,7 @@ def shoulder_path(f, put, s, x0, x1, z0, gap):
 # }
 def ribbon_strap(f, name, pts, width, rgb, part="strap"):
     rows = [[], [], []]
+    # 道の向きと外向きから横の向きを求め、3 列にする。中央は少し浮かせる
     for i, p in enumerate(pts):
         d = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
         out = (p - Vector((0, f.cy, min(p.z, f.z(1.30))))).normalized()
@@ -123,9 +148,12 @@ def strap_frill(f, name, rows, s, width, look):
     # 胸の丸みへ潜らないように、外向きの成分を足して少し浮かせる
     path = [p + n * 0.0022 for p, n in zip(path, norms)]
     outs = [(Vector((s * 0.75, 0.0, 0.35)) + n * 0.55).normalized() for n in norms]
+    # フリル幅は両端で細く、中央で太い
     size = lambda u: width * 0.85 * (0.12 + 0.88 * math.sin(math.pi * min(max(u, 0.0), 1.0)) ** 0.7)
     P.W.ruffle(f, name, path, outs, norms, size, 14, look, "torso", depth=0.18, part="trim", lobe=0.08)
 
+
+# ===== エプロンと胸当て =====
 
 # {
 #   "責務": {"sector_points": "胴の前側の扇形の範囲で、下の服の外側の点の格子を作る"},
@@ -136,11 +164,13 @@ def strap_frill(f, name, rows, s, width, look):
 def sector_points(f, obs, z0, z1, half0, half1, gap, n=48, k=14):
     tree = P.W.surface_tree(obs)
     rows, prev = [], [0.0] * (n + 1)
+    # 上から下へ k 段。扇形の角度の範囲で n+1 点
     for j in range(k):
         t = j / (k - 1)
         z = f.z(z0) + (f.z(z1) - f.z(z0)) * t
         half = math.radians(half0 + (half1 - half0) * t)
         dirs = [Vector((math.sin(a), math.cos(a), 0)) for a in (half * (2 * i / n - 1) for i in range(n + 1))]
+        # 下の服までの距離を測り、凹みを埋め、上の段より急に細くしない
         radii = [f._ray(tree, Vector((0, f.cy, z)), d, 0.6) or prev[i] for i, d in enumerate(dirs)]
         radii = P.level_radii(radii, 3)
         radii = [max(r, p - 0.003) for r, p in zip(radii, prev)]
@@ -159,6 +189,7 @@ def front_apron(f, name, z0, z1, halves, look, width=0.030):
     obs = P.objs(f, "skirt", "hem", "body", "sash")
     rows = sector_points(f, obs, z0, z1, halves[0], halves[1], 0.0022)
     n = len(rows[0]) - 1
+    # 裾へ向かって波を付け、下の角を持ち上げる
     for j, row in enumerate(rows):
         t = j / (len(rows) - 1)
         for i, p in enumerate(row):
@@ -166,6 +197,7 @@ def front_apron(f, name, z0, z1, halves, look, width=0.030):
             wave = 0.0042 * t ** 1.2 * (1 + math.sin(18 * math.pi * i / n + math.sin(i * 0.4)))
             up = 0.030 * t ** 4 * abs(2 * i / n - 1) ** 2.5            # 下の角を丸める
             row[i] = p + d * wave + Vector((0, 0, up))
+    # スカートより内側へ入った点を外へ出してから張る
     under = P.W.surface_tree(P.objs(f, "skirt", "hem"))
     rows = [[P.W.outside(f, under, p, 0.0048) for p in row] for row in rows]
     m = P.cloth(f, look[0], look[1])
@@ -181,8 +213,10 @@ def front_apron(f, name, z0, z1, halves, look, width=0.030):
 #   "戻り値": []
 # }
 def apron_frill(f, name, rows, look, width):
+    # 左の縁 → 下の縁 → 右の縁 の順に 1 本の道にする
     path = [r[0] for r in rows[2:-1]] + rows[-1] + [r[-1] for r in rows[-2:1:-1]]
     mid = Vector((0, f.cy, sum(p.z for p in rows[0]) / len(rows[0])))
+    # 中央から外へ、下向きにフリルを開く
     outs = [((p - mid).normalized() * 0.5 + Vector((0, 0, -0.75))).normalized() for p in path]
     norms = [Vector((p.x, p.y - f.cy, 0)).normalized() for p in path]
     P.W.ruffle(f, name, path, outs, norms, width, 26, look, f.skirt_weights, depth=0.16, part="apron", hang=True,
@@ -198,12 +232,14 @@ def apron_frill(f, name, rows, look, width):
 def bib(f, name, z0, z1, half0, half1, look):
     body = next(o for o in P.objs(f, "body") if o.name.endswith("_body"))
     rows = []
+    # 17 段、横 21 点を胸の表面に沿わせる
     for j in range(17):
         t = j / 16
         half = half0 + (half1 - half0) * t
         z = f.z(z0 + (z1 - z0) * t)
         rows.append([C_front(f, body, half * (i / 10 - 1), z, 0.0022) for i in range(21)])
     f.grid(name, rows, P.cloth(f, look[0], look[1]), "torso", 0.0007, loop=False, part="apron")
+    # 上の縁にフリルを立てる
     top = rows[-1]
     P.W.ruffle(f, name + "_frill", top, [Vector((0, 0.12, 1)).normalized()] * len(top), [Vector((0, 1, 0))] * len(top),
                0.017, 9, look, "torso", depth=0.20, part="trim", lobe=0.10)
@@ -217,9 +253,12 @@ def bib(f, name, z0, z1, half0, half1, look):
 #   "戻り値": {"p": "前面の点"}
 # }
 def C_front(f, ob, x, z, gap):
+    # この中で import する (_presetA_parts の front_y を使う)。点が取れないときは T.layer で求める
     import _presetA_parts as A
     return A.front_y(f, ob, x, z, gap) or T.layer(f, [ob])(Vector((x, 0.3, z)), gap)
 
+
+# ===== 獣耳と髪の飾り =====
 
 # {
 #   "責務": {"has_ears": "今の髪に獣耳があるかを調べる"},
@@ -241,15 +280,19 @@ def has_ears():
 def cat_ears(f, outer, inner):
     if has_ears():
         return
+    # 頭の中心と、向きごとの半径
     c, radius = T.head_frame(f)
     for s in (1, -1):
+        # 左右の耳の付け根と向き
         d = Vector((s * 0.55, 0.05, 0.83)).normalized()
         base = c + d * (radius(d) - 0.010)
         side = d.cross(Vector((0, 1, 0))).normalized()
         front = side.cross(d).normalized()
         front = front if front.y > 0 else -front
+        # 外側の耳と、少し手前の内耳を作る
         for name, k, rgb, push in (("ear", 1.0, outer, 0.0), ("ear_in", 0.62, inner, 0.004)):
             rows = []
+            # 付け根から先まで 9 段。先ほど細く薄くする
             for j in range(9):
                 t = j / 8
                 half = 0.044 * k * (1 - t ** 1.3) + 0.001
@@ -267,16 +310,19 @@ def cat_ears(f, outer, inner):
 #   "戻り値": []
 # }
 def ear_cover(f, fur, inner, spot):
+    # 髪に耳が無ければ猫耳を足して終わり
     sources = has_ears()
     if not sources:
         cat_ears(f, fur, inner)
         return
+    # 髪の耳の面を写し取り、3 色の材質を付ける
     for src in sources:
         verts, faces, slots = _ear_faces(src)
         mats = [f.mat(fur), f.mat(inner), f.mat(spot)]
         ob = f.mesh("earcover", verts, faces, mats[0], lambda p: T.HEADW, 0.0006, part="hat")
         ob.data.materials.append(mats[1])
         ob.data.materials.append(mats[2])
+        # 内耳はそのまま、外側は式で作った模様で毛色と斑点に分ける
         for poly, k in zip(ob.data.polygons, slots):
             c = poly.center
             dots = math.sin(c.x * 260) * math.sin(c.z * 230 + c.x * 90) * math.sin(c.y * 210 + 1.0)
@@ -291,9 +337,11 @@ def ear_cover(f, fur, inner, spot):
 # }
 def _ear_faces(src):
     me = src.data
+    # 材質名で耳の面を見分ける (輪郭線用は除く)。内耳は 1、外側は 0
     kind = {i: (1 if m.name.startswith("ear_in") else 0) for i, m in enumerate(me.materials)
             if m and (m.name.startswith("ear_in") or m.name.startswith("ear_out")) and "_line" not in m.name}
     index, verts, faces, slots = {}, [], [], []
+    # 耳の面だけ集め、法線の向きに少し太らせる
     for p in me.polygons:
         if p.material_index not in kind:
             continue
@@ -331,6 +379,8 @@ def hair_bows(f, rgb, d=(0.85, 0.35, 0.40), size=0.028, tail=0.055):
         P.big_bow(f, "hairbow", p, n, size, P.cloth(f, "satin", rgb), lambda q: T.HEADW, tail=tail, part="other")
 
 
+# ===== スカート、リボン、腰帯 =====
+
 # {
 #   "責務": {"tiered_skirt": "腰から広がる2段のスカートと裾の白フリルを作る"},
 #   "処理": ["上の段を張る", "下の段を張る", "裾にフリルを付ける"],
@@ -341,6 +391,7 @@ def tiered_skirt(f, bell, rgb, edge, frill, split=0.66, width=0.032):
     m = P.cloth(f, "cotton", rgb)
     rows = P.skirt_tier(f, "skirt_bottom", bell, (split - 0.10, 1.0), m, edge, wave=(18, 0.008), part="hem")
     P.skirt_tier(f, "skirt_top", bell, (0.0, split), m, edge, lift=0.012, wave=(15, 0.009))
+    # 下の段と上の段を重ね、下の裾に白フリル
     outs = bell(1.0)[1]
     P.ring_frill(f, "skirt_frill", [p + Vector((0, 0, 0.006)) for p in rows[-1]], outs, width, frill, 30, spread=0.3)
     return rows
@@ -359,6 +410,7 @@ def neck_bow(f, name, x, z, size, rgb, tail=0.06):
     P.big_bow(f, name, p, (x * 3, 1, 0.12), size, P.cloth(f, "satin", rgb), "torso", tail=tail,
               tree=P.W.surface_tree(obs), part="other")
 
+# 表面に点を取ってリボンを作る
 
 # {
 #   "責務": {"high_waist": "スカートの上端に重ねて胸の下まで立ち上がる、体に沿った幅広の腰帯を作る"},
@@ -373,10 +425,12 @@ def high_waist(f, name, bottom_z, top_z, rgb, edge):
     for k in range(13):
         pts = C.ring_on(f, obs, z0 + (z1 - z0) * k / 12, 0.0018, n=144)[0]
         rows.append(P.W.smooth_points(pts, 3, closed=True))
+    # 13 段の輪を測って帯にする
     f.grid(name, rows, P.cloth(f, "cotton", rgb), "torso", 0.0008, part="sash")
     for r in (rows[0], rows[-1]):
         P.trim(f, name + "_edge", r, 0.0024, edge, "torso", True, "sash")
     return rows
+# 上下を縁取る
 
 
 # {
@@ -412,6 +466,7 @@ def yoke_frill(f, name, z, width, look, half=0.095):
     path = [C_front(f, body, x, f.z(z) - 0.012 * (x / half) ** 2, 0.006) for x in xs]
     o = [Vector((p.x, p.y - f.cy, 0)).normalized() for p in path]
     P.W.ruffle(f, name, path, [d * 0.16 + Vector((0, 0, -1)) for d in o], o, width, 13, look, "torso", depth=0.12,
+               # 胸の前を横切る弧を作り、下向きのフリルと付け根の線を付ける
                part="trim", lobe=0.08)
     P.trim(f, name + "_seam", path, 0.0022, look[2], "torso", part="trim")
 
@@ -438,6 +493,8 @@ def legband_decor(f, rgb, frill=False, z=0.705, size=0.012, side="left", cross=F
                     "cross": cross})
 
 
+# ===== 身頃と肩ひも =====
+
 # {
 #   "責務": {"camisole_bodice": "胸元を谷間が出ない高さで閉じた、袖なしの身頃を作る"},
 #   "処理": ["袖なしの身頃を作る", "襟ぐりと裾の余分な部品を外す", "下限の高さより上を水平に切る"],
@@ -445,6 +502,7 @@ def legband_decor(f, rgb, frill=False, z=0.705, size=0.012, side="left", cross=F
 #   "戻り値": {"edge": "胸元の縁の点列 (一周)"}
 # }
 def camisole_bodice(f, color, name, hem_z=1.02):
+    # 袖なし・襟なしの身頃を作り、首と裾の縁の部品を消してから上を切る
     body = T.top(f, color, hem_z=hem_z, sleeve=0.0, ease=0.008, collar="none", neck=0.045, drape=0.85, name=name,
                  placket=False)
     drop(f, name + "_neck")
@@ -460,6 +518,7 @@ def camisole_bodice(f, color, name, hem_z=1.02):
 #   "戻り値": []
 # }
 def neckline_frill(f, name, edge, look, width=0.019):
+    # 切り口の点を少し外へ出して、その上に小さなフリルを立てる
     outs = [Vector((p.x, p.y - f.cy, 0)).normalized() for p in edge]
     path = [p + o * 0.0016 + Vector((0, 0, -0.004)) for p, o in zip(edge, outs)]
     P.W.ruffle(f, name, path, [Vector((0, 0, 1)) + o * 0.45 for o in outs], outs, width, 34, look, "torso",
@@ -474,10 +533,12 @@ def neckline_frill(f, name, edge, look, width=0.019):
 #   "戻り値": {"out": "直した点列"}
 # }
 def lift_off_skin(f, pts, gap):
+    # 点の間を 3 分割する
     dense = [a.lerp(b, k / 3) for a, b in zip(pts, pts[1:]) for k in range(3)] + [pts[-1]]
     out = []
     for p in dense:
         loc, nor = f.torso.find_nearest(p)[:2]
+        # 肌に近すぎる点は gap まで出す
         if loc is not None and (p - loc).dot(nor) < gap:
             p = loc + nor * gap
         out.append(p)
@@ -491,6 +552,7 @@ def lift_off_skin(f, pts, gap):
 #   "戻り値": []
 # }
 def shoulder_straps(f, rgb, width=0.012, look=None, frill=0.030, z0=1.305):
+    # 先に胸の谷を渡し、肌に沿わせる関数を作る
     settle_chest(f)
     skin = P.C.drape(f, P.objs(f, "body"))
 
@@ -514,12 +576,15 @@ def shoulder_straps(f, rgb, width=0.012, look=None, frill=0.030, z0=1.305):
         outer = (r.z > q.z) if top else ((r.y - q.y) * front > 0)
         return r if outer and (r - q).length < 0.05 else q
 
+    # 左右の肩ひもを作り、指定があればフリルを付ける
     for s in (1, -1):
         path = lift_off_skin(f, shoulder_path(f, put, s, 0.066, 0.078, z0, 0.0026), 0.0030)
         rows = ribbon_strap(f, "strap_%d" % (s + 1), path, width, rgb)
         if look:
             strap_frill(f, "strapfrill_%d" % (s + 1), rows, s, frill, look)
 
+
+# ===== 短パン =====
 
 # {
 #   "責務": {"hug_leg": "短パンの脚の部分を、脚の表面のすぐ外まで寄せる"},
@@ -529,16 +594,19 @@ def shoulder_straps(f, rgb, width=0.012, look=None, frill=0.030, z0=1.305):
 # }
 def hug_leg(f, ob, s, gap=0.0016):
     knee, ankle = f.zs[2], f.zs[1]
+    # 下へ行くほど強く寄せる。股の重なりは除く
     for v in ob.data.vertices:
         t = T.smooth01((f.z(0.860) - v.co.z) / 0.045)
         if t <= 0 or v.co.x * s < 0.010:          # 股の重なりは動かさない
             continue
         z = v.co.z
+        # 高さから脚の中心位置を求める
         u = min(max((f.zs[3] - z) / (f.zs[3] - knee), 0), 1)
         u2 = min(max((knee - z) / (knee - ankle), 0), 1)
         c = Vector((s * T.interp(z, f.zs[1:4], f.leg_x[::-1]), 0.001 - 0.008 * u - 0.024 * u2, z))
         d = v.co - c
         dist = d.length
+        # 脚の表面より離れた頂点を近づける
         hit = f._ray(f.legs[s], c, d.normalized(), 0.16) if dist > 0 else None
         if hit and dist > hit + gap:
             v.co = c + d.normalized() * (dist + (hit + gap - dist) * t)
@@ -552,9 +620,11 @@ def hug_leg(f, ob, s, gap=0.0016):
 #   "戻り値": []
 # }
 def split_shorts(f, color, hem_z=0.740, frill=None):
+    # 共通の pants を作り、帯やボタンなどの飾りは消す
     T.pants(f, color=color, ankle_z=hem_z, waist_z=1.04, ease=0.0012, loose=0.0, band_color=color, name="shorts")
     for extra in ("belt", "buckle", "loop", "cargo", "fly", "waistbtn", "pocketline"):
         drop(f, "shorts_" + extra)
+    # 脚ごとに、股を開き、肌へ寄せ、裾を付ける
     for ob in [o for o in f.coll.objects if o.name.startswith(f.prefix + "_shorts_leg")]:
         s = -1 if str(ob.get("part")).endswith("_L") else 1
         split_leg(f, ob, s)
@@ -569,6 +639,7 @@ def split_shorts(f, color, hem_z=0.740, frill=None):
 #   "戻り値": []
 # }
 def split_leg(f, ob, s):
+    # 下の方ほど中心線から離す
     for v in ob.data.vertices:
         low = T.smooth01((f.z(0.862) - v.co.z) / 0.035)
         least = 0.0006 + 0.0030 * low
@@ -585,6 +656,7 @@ def split_leg(f, ob, s):
 # }
 def leg_hem(f, ob, s, color, frill):
     side = "R" if s > 0 else "L"
+    # 一番下の頂点を集めて角度順に並べ、折り返しの縁とフリルを付ける
     low = min(v.co.z for v in ob.data.vertices)
     ring = [v.co.copy() for v in ob.data.vertices if v.co.z < low + 0.001]
     mid = sum(ring, Vector()) / len(ring)
@@ -597,6 +669,8 @@ def leg_hem(f, ob, s, color, frill):
                    frill, side, depth=0.14, closed=True, part="leg_" + side, lobe=0.08)
 
 
+# ===== そのほかの手直しと飾り =====
+
 # {
 #   "責務": {"press_under": "下に着る部品が上の服から突き出ないように、服の内側へ押し込む"},
 #   "処理": ["上の服の当たり判定を作る", "近くで外へ出ている頂点を、上の服の少し内側へ移す"],
@@ -604,12 +678,14 @@ def leg_hem(f, ob, s, color, frill):
 #   "戻り値": []
 # }
 def press_under(f, lowers, uppers, reach=0.022, gap=0.0014):
+    # 上の服の当たり判定
     tree = P.W.surface_tree(uppers)
     for ob in lowers:
         for v in ob.data.vertices:
             loc, nor, _, dist = tree.find_nearest(v.co, reach)
             if loc is None:
                 continue
+            # 法線を体の外向きにそろえる
             if nor.dot(loc - Vector((0, f.cy, min(loc.z, f.z(1.28))))) < 0:
                 nor = -nor
             side = (v.co - loc).dot(nor)
@@ -627,6 +703,7 @@ def press_under(f, lowers, uppers, reach=0.022, gap=0.0014):
 # }
 def wrist_cuffs(f, rgb, look):
     import _presetA_parts as A
+    # 左右の手首に帯とフリル、一番前にボタン
     for s, side in ((1, "R"), (-1, "L")):
         near, radial = A.arm_ring(f, s, f.x(0.475), 0.0022)
         far = A.arm_ring(f, s, f.x(0.507), 0.0022)[0]
@@ -646,6 +723,7 @@ def wrist_cuffs(f, rgb, look):
 # }
 def surface_lacing(f, obs, x, zs, half, rgb, w="torso", gap=0.0035):
     lay = T.layer(f, obs)
+    # 隣り合う高さの間で、2 本のひもが左右に交差する
     for a, b in zip(zs, zs[1:]):
         for d in (1, -1):
             pts = [lay(Vector((x + d * half * (1 - 2 * t / 8), 0.3, f.z(a + (b - a) * t / 8))), gap) for t in range(9)]
@@ -661,6 +739,7 @@ def surface_lacing(f, obs, x, zs, half, rgb, w="torso", gap=0.0035):
 def back_tie(f, name, z, size, tail, rgb):
     obs = P.objs(f, "body", "skirt", "hem", "sash")
     lay = T.layer(f, obs)
+    # 背中の表面に点を取ってリボンを結ぶ
     p = lay(Vector((0.0, -0.3, f.z(z))), 0.007)
     P.big_bow(f, name, p, (0, -1, 0), size, P.cloth(f, "satin", rgb), f.skirt_weights, tail=tail,
               tree=P.W.surface_tree(obs), part="sash", hang=True)
@@ -673,6 +752,7 @@ def back_tie(f, name, z, size, tail, rgb):
 #   "戻り値": []
 # }
 def skirt_stripes(f, rows, rgb):
+    # 裾から 6 行目と 4 行目の高さに、太さの違う 2 本の線
     for j, width in ((len(rows) - 6, 0.0026), (len(rows) - 4, 0.0016)):
         ring = [p + Vector((p.x, p.y - f.cy, 0)).normalized() * 0.0016 for p in rows[j]]
         P.trim(f, "skirt_stripe", ring, width, rgb, f.skirt_weights, True, "hemline", True)
@@ -697,6 +777,7 @@ def remove(ob):
 def cut_sleeve(ob, s, x):
     bm = bmesh.new()
     bm.from_mesh(ob.data)
+    # x で面を切り、肩側を消す
     geom = list(bm.verts) + list(bm.edges) + list(bm.faces)
     bmesh.ops.bisect_plane(bm, geom=geom, plane_co=(s * x, 0, 0), plane_no=(1, 0, 0))
     bmesh.ops.delete(bm, context="FACES", geom=[p for p in bm.faces if p.calc_center_median().x * s < x])
