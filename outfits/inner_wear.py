@@ -5,6 +5,7 @@
 import importlib.util
 import os
 
+import bmesh
 import bpy
 
 import outfit_templates
@@ -42,3 +43,38 @@ def wear(V, arm, body, key=DEFAULT, hidden=()):
         if any(part in ob.name for part in hidden):
             bpy.data.objects.remove(ob)
     return coll
+
+
+# {
+#   "責務": {"hollow_skin": "下着の下にあたる肌の面をなくす"},
+#   "処理": ["型の「肌を作らない範囲」を読む", "胸と腰の範囲にある肌の面を消す"],
+#   "引数": {"body": "体のメッシュ", "key": "型のキー"},
+#   "戻り値": []
+# }
+def hollow_skin(body, key=DEFAULT):
+    area = load_template(key).CFG["肌を作らない範囲"]
+    skin = {i for i, m in enumerate(body.data.materials) if "SKIN" in m.name}
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+
+    # {
+    #   "責務": {"covered": "面が下着の内側かを判定する"},
+    #   "処理": ["面の中心を腰と胸の範囲と比べる"],
+    #   "引数": {"f": "面"},
+    #   "戻り値": {"inside": "内側なら True"}
+    # }
+    def covered(f):
+        c = f.calc_center_median()
+        # 腰は脚ぐりに合わせて、中央から離れるほど下端を上げる
+        side = max(abs(c.x) - area["脚ぐりの開始幅"], 0.0)
+        low = area["腰の下端"] + area["脚ぐりの傾き"] * side + area["下端の余白"]
+        hips = low <= c.z <= area["腰の上端"] and abs(c.x) < area["腰の幅"]
+        chest = area["胸の下端"] <= c.z <= area["胸の上端"] and abs(c.x) < area["胸の幅"]
+        return hips or chest
+
+    drop = [f for f in bm.faces if f.material_index in skin and covered(f)]
+    print("HOLLOW", len(drop), "faces")
+    # 頂点は残して面だけ消す。頂点の番号が変わると表情や体型調整がずれる
+    bmesh.ops.delete(bm, context="FACES_ONLY", geom=drop)
+    bm.to_mesh(body.data)
+    bm.free()
