@@ -2,6 +2,7 @@
 import math
 
 import bpy, bmesh
+import inner_shape
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
@@ -45,52 +46,13 @@ def bisect(bm, co, no, faces=None):
 
 
 # {
-#   "責務": {"cut_underwear_shape": "肌を下着の形に切り抜く この処理は外す"},
-#   "処理": ["肌以外を消す", "高さと脚ぐりの平面で切る", "範囲外を消す"],
-#   "引数": {"cfg": "下着の定義の設定", "bm": "体の複製の BMesh", "skin": "肌の材質番号", "z0": "下端の高さ", "z1": "上端の高さ", "xmax": "左右の範囲", "leg": "脚ぐりの傾き"},
-#   "戻り値": []
-# }
-def cut_underwear_shape(cfg, bm, skin, z0, z1, xmax, leg):
-    # 髪や服の材質の面は下着に要らないので、先に肌の面だけを残す
-    bmesh.ops.delete(bm, context="FACES", geom=[f for f in bm.faces if f.material_index not in skin])
-    # 上端と下端を水平な平面で切り、縁がギザギザにならないようにする
-    bisect(bm, (0, 0, z0), (0, 0, 1))
-    bisect(bm, (0, 0, z1), (0, 0, 1))
-    # 左右の端も垂直な平面で切る。切らないと脇の縁が面の形のままギザギザになる
-    for sx in (1, -1):
-        bisect(bm, (sx * xmax, 0, 0), (1, 0, 0))
-    # 脚ぐりがある場合は、中央の少し外側から斜めに上がる平面で左右それぞれを切る
-    if leg:
-        # sx は左右の符号。右脚の平面で左脚の面まで切らないよう、同じ側の面だけを渡す
-        for sx in (1, -1):
-            bisect(bm, (sx * cfg["脚ぐりの開始幅"], 0, z0), (-sx * leg, 0, 1),
-                   [f for f in bm.faces if f.calc_center_median().x * sx > 0])
-
-    # {
-    #   "責務": {"outside": "面が下着の範囲外かを判定する"},
-    #   "処理": ["面の中心を高さと左右の範囲と比べる"],
-    #   "引数": {"f": "面"},
-    #   "戻り値": {"outside": "範囲外なら True"}
-    # }
-    def outside(f):
-        # 面の中心で内外を決める。下端は中央から離れるほど高くして脚ぐりの形にする
-        c = f.calc_center_median()
-        low = z0 + leg * max(abs(c.x) - cfg["脚ぐりの開始幅"], 0.0)
-        return not (low <= c.z <= z1) or abs(c.x) > xmax
-
-    # 範囲外の面を消した後、どの面にも使われない頂点も消して掃除する
-    bmesh.ops.delete(bm, context="FACES", geom=[f for f in bm.faces if outside(f)])
-    bmesh.ops.delete(bm, context="VERTS", geom=[v for v in bm.verts if not v.link_faces])
-
-
-# {
 #   "責務": {"underwear_layer": "肌の帯を浮かせて下着の1枚を作る"},
 #   "処理": ["体を複製する", "形に切って法線方向へ浮かせる", "材質を付ける"],
-#   "引数": {"cfg": "下着の定義の設定", "body": "体", "name": "名前", "z0": "下端の高さ", "z1": "上端の高さ", "xmax": "左右の範囲", "thick": "肌からの浮き", "material": "材質", "leg": "脚ぐりの傾き"},
+#   "引数": {"cfg": "下着の定義の設定", "body": "体", "name": "名前", "xs": "4点の左右距離", "edges": "(端, 前後) → 4点の高さ", "xmax": "左右の範囲", "thick": "肌からの浮き", "material": "材質"},
 #   "戻り値": {"ob": "下着のオブジェクト (未配置)"}
 # }
-def underwear_layer(cfg, body, name, z0, z1, xmax, thick, material, leg=0.0):
-    """肌のうち z0..z1 の帯を浮かせる。leg: 脚ぐりの切り上がり (中央から外へ上がる傾き)。"""
+def underwear_layer(cfg, body, name, xs, edges, xmax, thick, material):
+    """肌のうち下着の形の部分を複製して浮かせる。"""
     # 体の材質のうち肌の番号を調べる (体の部品には服の材質も混ざっている)
     skin = {i for i, m in enumerate(body.data.materials) if cfg["肌の材質名"] in m.name}
     # 元の体を変えないように、オブジェクトとメッシュの両方を複製する
@@ -104,7 +66,7 @@ def underwear_layer(cfg, body, name, z0, z1, xmax, thick, material, leg=0.0):
     # 頂点を直接編集するために BMesh へ読み込み、下着の形に切る
     bm = bmesh.new()
     bm.from_mesh(ob.data)
-    cut_underwear_shape(cfg, bm, skin, z0, z1, xmax, leg)
+    inner_shape.cut(bm, skin, xs, edges, xmax, bisect)
     # 切った後の形で法線を計算し直し、法線の向きに浮かせて肌との重なりを防ぐ
     # 動かすと法線が変わるので、先に全頂点の法線を控えてから動かす
     bm.normal_update()
@@ -250,7 +212,11 @@ def bra_straps(cfg, V, tree, material, name, z, x, gap, w=None):
 def layer_from_config(cfg, body, name, m):
     # 設定の寸法を underwear_layer の引数に当てはめる。オブジェクト名は英語の部品名にする
     c = cfg["本体"][name]
-    return underwear_layer(cfg, body, PARTS[name], c["下端"], c["上端"], c["幅"], c["浮き"], m[c["材質"]], leg=c["脚ぐり"])
+    # 位置ごとの左右距離と、上端・下端の前後ぶんの高さ
+    xs = [c["位置"][p] for p in inner_shape.POINTS]
+    edges = {(edge, side): inner_shape.values_of(c, edge, side)
+             for edge in ("上端", "下端") for side in inner_shape.SIDES}
+    return underwear_layer(cfg, body, PARTS[name], xs, edges, c["幅"], c["浮き"], m[c["材質"]])
 
 
 # {
@@ -284,7 +250,9 @@ def make_laces(cfg, V, bra, m):
     layers = {"ブラ": bra}
     made = []
     for name, edge in cfg["レース"]["付ける縁"]:
-        made += underwear_trim(cfg, V, layers[name], cfg["本体"][name][edge], m["レース"])
+        # レースは端の中央の高さに付ける (曲げた端には沿わない)
+        z = inner_shape.values_of(cfg["本体"][name], edge, "前")[0]
+        made += underwear_trim(cfg, V, layers[name], z, m["レース"])
     return made
 
 
@@ -299,7 +267,12 @@ def make_bra_straps(cfg, V, body, m):
     # 肩ひもは肌に沿わせるので、胴の肌の面だけで判定を作る (幅を絞って腕を除く)
     skin = {i for i, mm in enumerate(body.data.materials) if cfg["肌の材質名"] in mm.name}
     tree = V.bvh_of(body, pred=lambda p: abs(p.x) < c["肌を探す幅"], mats=skin)
-    return bra_straps(cfg, V, tree, m[c["材質"]], "bra", c["身頃の上端"], c["左右の位置"], c["浮き"], c["半分の幅"])
+    # ひもの付け根は、その位置のブラの上端 (前後の低い方) に少し重ねる
+    bra = cfg["本体"]["ブラ"]
+    xs = [bra["位置"][p] for p in inner_shape.POINTS]
+    top = min(inner_shape.curve(xs, inner_shape.values_of(bra, "上端", side), c["左右の位置"])
+              for side in inner_shape.SIDES)
+    return bra_straps(cfg, V, tree, m[c["材質"]], "bra", top - c["身頃との重なり"], c["左右の位置"], c["浮き"], c["半分の幅"])
 
 
 # {
