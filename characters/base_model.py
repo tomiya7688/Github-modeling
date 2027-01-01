@@ -278,17 +278,7 @@ def split_inner(arm, body, under):
     hollow_under_inner(body)
 
 
-# {
-#   "責務": { "dress_base": "インナーと体操着を着せる" },
-#   "処理": ["下着を作る", "体操着の衣装を作る", "インナーを切り替え部品にする"],
-#   "引数": { "arm": "骨", "body": "体のメッシュ", "hair": "髪のメッシュ" },
-#   "戻り値": []
-# }
-def dress_base(arm, body, hair):
-    under = V.add_underwear(arm, body)
-    head = arm.matrix_world @ arm.data.bones["J_Bip_C_Head"].head_local
-    outfits.build_outfit("base_wear", outfits.Ctx(V, arm, body, head, hair, None))
-    split_inner(arm, body, under)
+
 
 
 # {
@@ -304,7 +294,7 @@ def main():
     remove_original_clothes(body)
     vr_body.fill_skin(arm, plain=True)
     paint_model([face, body, hair])
-    dress_base(arm, body, hair)
+    #dress_base(arm, body, hair)
     V.add_outline(body, 0.00105)
     V.add_outline(hair, 0.0009)
     bpy.ops.wm.save_as_mainfile(filepath=out)
