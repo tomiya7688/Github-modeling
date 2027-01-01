@@ -1,3 +1,11 @@
+# ===== このファイルの地図 =====
+# メイドの髪型の定義と、生成・切り替え。房を作る仕組みは hair_style.py。
+# 流れ (メイドを作るとき): build -> meshes, graft_head_hair, bind_head_hair, attach
+#                          finish -> settle, split_head_hair, place_pins
+# 流れ (切り替え)        : set_style -> make (meshes, attach, settle, add_pony_ribbon) -> place_pins
+# 定義: palette / CROWN, BANGS, FRAME, SIDES, BACK / tail_locks, pony_locks
+#       twintail_definition, long_definition, bob_definition, ponytail_definition -> definition, style_of
+
 # メイドの髪型 (ツインテール・ロング・ボブ・ポニーテール) の定義と、生成・色替え・切り替えのコード。
 # 房を作る仕組みは hair_style.py を使う。
 """メイドの髪型の定義と、髪型の生成・切り替え。
@@ -9,9 +17,11 @@
 房は 1 本ずつ別の島で、頂点グループ lock_<名前> を持つ (揺れ骨はここに付ける)。
 """
 # 分けたフォルダのモジュールを読めるようにする
+# ===== 読み込みと選択肢 =====
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair",
+        "legacy", "tests")) if p not in _sys.path]
 import bpy, bmesh, colorsys, math, os, random, sys
 from mathutils import Vector
 
@@ -19,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hair_style
 from hair_style import HEAD_BONE
 
+# 髪型と色の名前、調整値の下限と上限
 STYLES = {"twintail": "ツインテール", "long": "ロングストレート", "bob": "ボブ", "ponytail": "ポニーテール"}
 DEFAULT_STYLE = "twintail"
 # 色の名前 → 基準色 (sRGB)。color には名前か (r, g, b) を渡す。None は今のメイドの藤色
@@ -26,6 +37,7 @@ COLORS = {"lilac": None, "pink": (248, 190, 214), "blonde": (246, 220, 160), "br
           "black": (84, 76, 100), "silver": (222, 222, 232), "blue": (168, 200, 246)}
 LIMITS = {"length": (0.5, 1.3), "volume": (0.7, 1.4), "spread": (0.6, 1.4), "bang_length": (0.7, 1.15)}
 
+# ===== 配色 =====
 PALETTE = {
     # 根元 → 桃寄りの薄紫 → 毛先は青紫
     "stops": [0.0, 0.16, 0.42, 0.72, 1.0],
@@ -46,6 +58,7 @@ def palette(color):
     color = COLORS.get(color, color) if isinstance(color, str) else color
     if color is None:
         return PALETTE
+    # 元の藤色と指定色の HSV の差と比を求める
     base = colorsys.rgb_to_hsv(*[c / 255 for c in (232, 200, 250)])
     target = colorsys.rgb_to_hsv(*[c / 255 for c in color])
 
@@ -62,15 +75,18 @@ def palette(color):
         v = min(1.0, v * target[2] / base[2])
         return tuple(int(round(x * 255)) for x in colorsys.hsv_to_rgb(h, s, v))
 
+    # 影の色は指定色から計算する
     top = max(color)
     shadow = tuple(0.56 + 0.30 * c / top for c in color)
-    return {"stops": PALETTE["stops"], "grad": [move(c) for c in PALETTE["grad"]], "dark": move(PALETTE["dark"]),
+    return {"stops": PALETTE["stops"], "grad": [move(c) for c in PALETTE["grad"]],
+            "dark": move(PALETTE["dark"]),
             "light": move(PALETTE["light"]), "ring": move(PALETTE["ring"]), "shadow": shadow,
             "shadow_back": tuple(c * 0.97 for c in shadow)}
 
 
 # ---------------------------------------------------------------- 髪型の定義
 # 地肌の流れ: つむじから放射する束 (az: 0 = 前, 180 = 後ろ, 毛先の高さ)。横は耳の上で止める
+# ===== つむじ・前髪・横の房の定義 =====
 CROWN = {"radial": [(az, -32 if abs(az - 180) < 70 else -12 if abs(az - 180) < 100 else 8)
                     for az in range(48, 313, 15)],
          "twist": 7, "w": 0.047, "top": (-36, -13, 11, 35)}
@@ -79,8 +95,10 @@ CROWN = {"radial": [(az, -32 if abs(az - 180) < 70 else -12 if abs(az - 180) < 1
 BANGS = [
         # 中央: 眉間へ落ちる束と、それを斜めに横切る束
         ("b_mid", 0.022, [(0.012, 0.165), (0.004, 0.122), (-0.004, 0.084), (-0.009, 0.050)], 0.022, 0.0075),
-        ("b_cross", -0.020, [(-0.014, 0.168), (-0.004, 0.130), (0.009, 0.102), (0.019, 0.078)], 0.020, 0.0100),
-        ("b_mid2", -0.004, [(-0.012, 0.160), (-0.018, 0.122), (-0.017, 0.094), (-0.011, 0.074)], 0.016, 0.0045),
+        ("b_cross", -0.020, [(-0.014, 0.168), (-0.004, 0.130), (0.009, 0.102), (0.019, 0.078)], 0.020,
+         0.0100),
+        ("b_mid2", -0.004, [(-0.012, 0.160), (-0.018, 0.122), (-0.017, 0.094), (-0.011, 0.074)], 0.016,
+         0.0045),
         # +x 側: 外へ流れる束
         ("b_r1", 0.012, [(0.026, 0.166), (0.034, 0.128), (0.033, 0.104), (0.023, 0.083)], 0.028, 0.0050),
         ("b_r2", 0.028, [(0.047, 0.164), (0.058, 0.128), (0.058, 0.106), (0.049, 0.087)], 0.026, 0.0035),
@@ -99,6 +117,7 @@ BANGS = [
 ]
 
 # もみあげと横 (右側を書いて左右に写す)。("clear", x, y, z) は胸より手前へ
+# ===== 顔まわり =====
 FRAME = [
     {"name": "frame", "w": 0.028, "th": 0.009, "face": "head", "prof": (0.55, 0.4, 1.7),
      "pts": [(0.040, 0.066, 0.200), (0.083, 0.078, 0.140), (0.101, 0.066, 0.065), (0.101, 0.062, -0.002),
@@ -109,14 +128,18 @@ FRAME = [
 ]
 SIDES = [
     {"name": "side", "w": 0.024, "th": 0.008, "prof": (0.6, 0.35, 1.3),
-     "pts": [(0.075, 0.035, 0.175), (0.109, 0.040, 0.070), (0.112, 0.048, -0.020), ("clear", 0.106, 0.050, -0.095),
-             ("clear", 0.130, 0.050, -0.170), ("clear", 0.122, 0.050, -0.240), ("clear", 0.140, 0.045, -0.290)]},
+     "pts": [(0.075, 0.035, 0.175), (0.109, 0.040, 0.070), (0.112, 0.048, -0.020),
+             ("clear", 0.106, 0.050, -0.095),
+             ("clear", 0.130, 0.050, -0.170), ("clear", 0.122, 0.050, -0.240),
+             ("clear", 0.140, 0.045, -0.290)]},
     {"name": "sidew", "w": 0.007, "th": 0.0035, "gap": 0.008, "prof": (0.6, 0.3, 1.5),
-     "pts": [(0.085, 0.030, 0.150), (0.116, 0.035, 0.040), (0.106, 0.045, -0.060), ("clear", 0.140, 0.040, -0.125),
+     "pts": [(0.085, 0.030, 0.150), (0.116, 0.035, 0.040), (0.106, 0.045, -0.060),
+             ("clear", 0.140, 0.040, -0.125),
              ("clear", 0.160, 0.035, -0.200), ("clear", 0.150, 0.030, -0.265)]},
 ]
 
 # ツインテールの毛先の大束 3 つ: (カール角。+ で外へ)
+# ===== ツインテールの房 =====
 TAIL_CURL = (70.0, -50.0, 80.0)
 TAIL_GATHER = True
 FLY = (2, 1.0, 1.15)         # 遊び毛の本数と、束からの離れ (最小, 最大)
@@ -132,6 +155,7 @@ def tail_locks(s, sk):
     """ツインテールの房: 3 つの大束 (波と毛先をそろえる) + 芯 + 少しの遊び毛。"""
     rnd = random.Random(21 if s > 0 else 37)
     out = []
+    # 3組に分けて、長さ・波の位相・外はねを変える
     for i in range(12):                                     # 主な房
         g = i % 3
         ang = 2 * math.pi * i / 12 + rnd.uniform(-0.2, 0.2)
@@ -142,12 +166,15 @@ def tail_locks(s, sk):
         flare = [0.07, -0.035, 0.045][g] + rnd.uniform(-0.015, 0.015)
         lk = {"name": "tail_%s%02d" % (sk, i), "ang": ang, "rad": rad, "len": length, "ph": ph,
               "amp": 0.036 + 0.004 * g, "w": w, "flare": flare, "curl": TAIL_CURL[g]}
+        # 大束ごとに毛先が寄る先を決める
         if TAIL_GATHER:
             lk["to"] = (2 * math.pi * g / 3 + 0.3, 0.75)
         out.append(lk)
+    # 内側の隙間を埋める太い芯
     for i in range(3):                                      # 芯
         out.append({"name": "core_%s%d" % (sk, i), "ang": 2.1 * i, "rad": 0.2, "len": 0.84 - 0.07 * i,
                     "ph": 0.5 * i, "amp": 0.020, "w": 0.062, "flare": 0.02})
+    # 少し離れて流れる細い房
     for i in range(FLY[0]):                                 # 細い遊び毛 (根元と先は束につながる)
         ang = rnd.uniform(0, 6.3)
         out.append({"name": "fly_%s%d" % (sk, i), "ang": ang, "rad": rnd.uniform(FLY[1], FLY[2]),
@@ -156,6 +183,7 @@ def tail_locks(s, sk):
     return out
 
 
+# ===== ポニーテールの房 =====
 # {
 #   "責務": {"pony_locks": "ポニーテールの房の一覧を作る"},
 #   "処理": ["3つの大束に分けて18本作る"],
@@ -174,11 +202,13 @@ def pony_locks(s, sk):
     return out
 
 
+# ===== 後ろ髪と髪型の定義 =====
 BACK = {"name": "back", "seed": 13, "n": 15, "half": 0.092, "end": -0.56, "spread": 0.95, "amp": 0.027,
         "flick": 0.6, "w": (0.050, 0.068), "thin": 0.55,
         "curl": (-25, -15, 12, 15, 25), "curl_from": 0.82, "prof": (0.5, 0.45, 2.1)}
 
 
+# ===== ツインテール =====
 # {
 #   "責務": {"twintail_definition": "ツインテールの区分定義を作る"},
 #   "処理": ["地肌・前髪・横髪・背中・左右の束を指定する"],
@@ -195,6 +225,7 @@ def twintail_definition():
          "locks": tail_locks, "points": 22, "gather": 0.8, "curl_from": 0.80, "tip": 2.1}]}
 
 
+# ===== ロング・ボブ・ポニーテール =====
 # {
 #   "責務": {"long_definition": "ロングストレートの区分定義を作る"},
 #   "処理": ["背中の幕を長く直線的にする"],
@@ -237,6 +268,7 @@ def ponytail_definition():
                          "locks": pony_locks}]}
 
 
+# ===== 定義の取り出し =====
 # {
 #   "責務": {"definition": "髪型 key の区分ごとの定義を返す"},
 #   "処理": ["key に対応する関数を呼ぶ"],
@@ -260,6 +292,7 @@ def style_of(key, color=None):
     return dict(definition(key), palette=palette(color))
 
 
+# ===== 生成と取り付け =====
 # ---------------------------------------------------------------- 生成
 # {
 #   "責務": {"clamp": "調整値を許容範囲に収める"},
@@ -281,13 +314,16 @@ def clamp(name, v):
 def meshes(V, arm, face, body, head, key, length=1.0, volume=1.0, spread=1.0, bang_length=1.0, color=None,
            prefix=""):
     """(頭の髪, 長い髪) のオブジェクトを作る (基本姿勢の座標)。長い髪が無い髪型は空のメッシュ。"""
+    # 定義と倍率で房を組み立て、2つのメッシュにする
     b = hair_style.Builder(V, head, face, body, style_of(key, color), clamp("length", length),
-                           clamp("volume", volume), clamp("spread", spread), clamp("bang_length", bang_length))
+                           clamp("volume", volume), clamp("spread", spread),
+                           clamp("bang_length", bang_length))
     A, B = b.build()
     head_m, back_m = b.materials(prefix)
     return A.mesh(prefix + "maid_headhair", head_m), B.mesh(prefix + "back_hair", back_m)
 
 
+# ===== 頭の骨への追従 =====
 # {
 #   "責務": {"attach": "髪を頭の骨に追従させる"},
 #   "処理": ["lock_ 以外の頂点グループを外す", "頭の骨に付けてアーマチュアを足す"],
@@ -304,6 +340,7 @@ def attach(arm, o):
     o.modifiers.new("arm", "ARMATURE").object = arm
 
 
+# ===== 元の髪との結合 =====
 # {
 #   "責務": {"graft_head_hair": "元の髪の猫耳に頭の房を結合する"},
 #   "処理": ["元の髪の面を消して材質を合わせる", "頭の房を join する"],
@@ -313,6 +350,7 @@ def attach(arm, o):
 def graft_head_hair(hair, heads):
     """元の髪は猫耳だけ残して、頭の房を合流させる (服の飾りの位置決めが hair の材質 0 を使う)。"""
     head_m = heads.data.materials[0]
+    # 元の髪から材質0の面を消し、残りの材質を新しい髪の材質にする
     bm = bmesh.new()
     bm.from_mesh(hair.data)
     bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index == 0], context="FACES")
@@ -321,6 +359,7 @@ def graft_head_hair(hair, heads):
     hair.data.materials[0] = head_m
     if hair.data.uv_layers:
         hair.data.uv_layers[0].name = "UVMap"
+    # 2つを選択して1つのオブジェクトに結合する
     for o in bpy.context.selected_objects:
         o.select_set(False)
     heads.select_set(True)
@@ -329,6 +368,7 @@ def graft_head_hair(hair, heads):
     bpy.ops.object.join()
 
 
+# ===== 付け直し =====
 # {
 #   "責務": {"bind_head_hair": "結合した頭の髪を頭の骨に付ける"},
 #   "処理": ["房のグループ以外を外して頭の骨に全頂点を入れる"],
@@ -343,6 +383,7 @@ def bind_head_hair(hair):
     hair.vertex_groups.new(name=HEAD_BONE).add(range(len(hair.data.vertices)), 1.0, "REPLACE")
 
 
+# ===== 最初の差し替え =====
 # {
 #   "責務": {"build": "元の髪を既定の髪型に差し替える"},
 #   "処理": ["房を作る", "頭の房を結合して付ける", "長い髪を追従させる"],
@@ -358,6 +399,7 @@ def build(V, arm, hair, face, body, head):
     return tails
 
 
+# ===== ポーズ後に髪を垂らす =====
 # {
 #   "責務": {"settle": "ポーズ後の長い髪を垂らして輪郭線を細くする"},
 #   "処理": ["頭の傾きの変化を求める", "首より下ほど傾きを打ち消す", "輪郭線を細くする"],
@@ -369,6 +411,7 @@ def settle(V, arm, objs):
     b = arm.data.bones[HEAD_BONE]
     mw = arm.matrix_world
     # D: 頭の骨の基本姿勢から今の姿勢への変換
+    # 頭の傾きを求めて、首より下の点ほど打ち消す
     D = mw @ arm.pose.bones[HEAD_BONE].matrix @ b.matrix_local.inverted() @ mw.inverted()
     Di = D.inverted()
     z0 = (mw @ b.head_local).z
@@ -378,12 +421,14 @@ def settle(V, arm, objs):
             if t > 0:
                 v.co = v.co.lerp(Di @ v.co, t * t * (3 - 2 * t))
 
+    # 輪郭線を細くする
     for o in objs:
         mod = o.modifiers.get("outline")
         if mod:
             mod.thickness = 0.00065          # 髪の輪郭線は細め
 
 
+# ===== 髪飾り =====
 # {
 #   "責務": {"remove_pins": "前の髪飾りを削除する"},
 #   "処理": ["名前が pin_heart と pin_x の物を消す"],
@@ -396,6 +441,7 @@ def remove_pins():
             bpy.data.objects.remove(o)
 
 
+# 前からレイを飛ばして、髪の表面の前後位置を返す
 # {
 #   "責務": {"hair_surface_y": "指定位置の前髪の表面の奥行きを返す"},
 #   "処理": ["正面から光線を当てる", "外れたら頭の少し前にする"],
@@ -407,6 +453,7 @@ def hair_surface_y(bvh, head, x, z):
     return hit[0].y if hit[0] else head.y + 0.09
 
 
+# ===== 交差ピン =====
 # {
 #   "責務": {"add_cross_pin": "×の形の髪飾りを作る"},
 #   "処理": ["髪の段差に沈まない直線の棒を2本作る"],
@@ -426,6 +473,7 @@ def add_cross_pin(V, arm, bvh, head, q, bar):
         V.tube("pin_x", pts, 0.0032, bar, seg=8, group=HEAD_BONE, arm=arm)
 
 
+# ===== 髪飾りの置き直し =====
 # {
 #   "責務": {"place_pins": "ハートと×の髪飾りを前髪の表面に置き直す"},
 #   "処理": ["古い物を消す", "材質を用意する", "ハートと×を置く"],
@@ -442,7 +490,9 @@ def place_pins(V, arm, hair):
     lilac, hot = V.mat("lilac", (214, 180, 246), gloss=0.9), V.MATS["hotpink"]
     bar_a = V.mat("pin", (246, 130, 184), gloss=0.9)
     bar_b = V.mat("pin_w", (255, 252, 255), shadow=(0.75, 0.66, 0.9), gloss=0.9)
-    for x, z, sz, m_, bar, roll in ((0.069, 0.154, 0.021, lilac, bar_a, 0.3), (-0.073, 0.136, 0.022, hot, bar_b, -0.25)):
+    # 左右の (位置, 大きさ, 色, 傾き) ごとに置く
+    for x, z, sz, m_, bar, roll in ((0.069, 0.154, 0.021, lilac, bar_a, 0.3),
+                                    (-0.073, 0.136, 0.022, hot, bar_b, -0.25)):
         z += head.z
         ymax = max(hair_surface_y(bvh, head, x + dx, z + dz)
                    for dx in (-0.012, 0, 0.012) for dz in (-0.012, 0, 0.012))
@@ -451,6 +501,7 @@ def place_pins(V, arm, hair):
         add_cross_pin(V, arm, bvh, head, Vector((x * 1.04, 0, z - 0.029)), bar)
 
 
+# ===== 頭の房と猫耳の分離 =====
 # {
 #   "責務": {"split_head_hair": "頭の房を猫耳から別オブジェクトに分ける"},
 #   "処理": ["髪を複製する", "元は房を、複製は房以外を削除する"],
@@ -461,6 +512,7 @@ def split_head_hair(V, hair):
     """join した頭の房を猫耳から分けて、切り替えられるオブジェクトにする。"""
     # 房の頂点グループの番号
     lock = {g.index for g in hair.vertex_groups if g.name.startswith("lock_")}
+    # 複製して、片方からは房を、もう片方からは房以外を消す
     head = hair.copy()
     head.data = hair.data.copy()
     head.name = "maid_headhair"
@@ -477,6 +529,7 @@ def split_head_hair(V, hair):
     return head
 
 
+# ===== コレクション =====
 # {
 #   "責務": {"collection": "髪型用のコレクションを取得または作成する"},
 #   "処理": ["無ければ作ってシーンに入れる"],
@@ -504,6 +557,7 @@ def move_to(o, c):
     c.objects.link(o)
 
 
+# ===== ポーズ後の仕上げ =====
 # {
 #   "責務": {"finish": "ポーズ後の仕上げをして既定の髪型をまとめる"},
 #   "処理": ["髪を垂らす", "頭の房を分ける", "コレクションへ移して髪飾りを置く"],
@@ -512,6 +566,7 @@ def move_to(o, c):
 # }
 def finish(V, arm):
     """ポーズ後の仕上げ。既定の髪型をコレクション "hair_twintail" にまとめる。"""
+    # lock_ の頂点グループを持つ物が髪
     objs = [o for o in bpy.data.objects
             if o.type == "MESH" and any(g.name.startswith("lock_") for g in o.vertex_groups)]
     settle(V, arm, objs)
@@ -523,6 +578,7 @@ def finish(V, arm):
     place_pins(V, arm, head)
 
 
+# ===== 髪型の作り直し =====
 # ---------------------------------------------------------------- 切り替え (GUI 用)
 # {
 #   "責務": {"find_mesh": "指定の材質を持つメッシュを探す"},
@@ -549,6 +605,7 @@ def remove_objects(c):
             bpy.data.meshes.remove(me)
 
 
+# ===== 結び目のリボン =====
 # {
 #   "責務": {"add_pony_ribbon": "ポニーテールの結び目のリボンを作る"},
 #   "処理": ["蝶結びを作ってコレクションへ移す"],
@@ -565,6 +622,7 @@ def add_pony_ribbon(V, arm, head, c):
         move_to(o, c)
 
 
+# ===== 髪型を作る =====
 # {
 #   "責務": {"make": "指定の髪型を作り直して専用コレクションに入れる"},
 #   "処理": ["古い物を消す", "髪を作って付け輪郭線を足して垂らす", "ポニーテールはリボンも作る"],
@@ -575,11 +633,13 @@ def make(V, arm, key=DEFAULT_STYLE, length=1.0, volume=1.0, spread=1.0, bang_len
     """髪型 key を作り直してコレクション "hair_<key>" に入れ、そのコレクションを返す。表示の切り替えはしない。"""
     if key not in STYLES:
         raise KeyError(key)
+    # 前に作った同じ髪型を消してから作る
     c = collection(key)
     remove_objects(c)
     head = arm.matrix_world @ arm.data.bones[HEAD_BONE].head_local
     objs = list(meshes(V, arm, find_mesh("Face_00_SKIN"), find_mesh("Body_00_SKIN"), head, key,
                        length, volume, spread, bang_length, color, prefix=key + "_"))
+    # 骨に付けて輪郭線を付け、なじませてからコレクションに入れる
     for o in objs:
         attach(arm, o)
         V.add_outline(o, 0.0009)
@@ -591,6 +651,7 @@ def make(V, arm, key=DEFAULT_STYLE, length=1.0, volume=1.0, spread=1.0, bang_len
     return c
 
 
+# ===== 髪型の切り替え =====
 # {
 #   "責務": {"set_style": "髪型を作り直して表示を切り替える"},
 #   "処理": ["髪型を作る", "他を隠す", "リボンと髪飾りを合わせる"],
@@ -600,6 +661,7 @@ def make(V, arm, key=DEFAULT_STYLE, length=1.0, volume=1.0, spread=1.0, bang_len
 def set_style(V, arm, key=DEFAULT_STYLE, length=1.0, volume=1.0, spread=1.0, bang_length=1.0, color=None):
     """髪型を作り直して表示し、他の髪型を隠す。髪飾りと結び目のリボンも合わせる。"""
     c = make(V, arm, key, length, volume, spread, bang_length, color)
+    # 他の髪型のコレクションを隠す
     for other in STYLES:
         col = bpy.data.collections.get("hair_" + other)
         if col:
@@ -607,5 +669,6 @@ def set_style(V, arm, key=DEFAULT_STYLE, length=1.0, volume=1.0, spread=1.0, ban
     for o in bpy.data.objects:
         if o.name.startswith("tie_bow"):                    # ツインテールの付け根のリボン
             o.hide_viewport = o.hide_render = key != "twintail"
+    # 髪飾りを新しい前髪に合わせる
     place_pins(V, arm, next(o for o in c.objects if o.name.startswith(key + "_maid_headhair")))
     return c

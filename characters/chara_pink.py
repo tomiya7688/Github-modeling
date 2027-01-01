@@ -1,3 +1,12 @@
+# ===== このファイルの地図 =====
+# 桃色の髪のキャラを、組み立てから撮影と比較画像まで行う。
+# 呼ばれる順: build
+#   -> load_base -> strip_body -> materials (paint_iris, paint_face)
+#   -> dress_up (下着, lift_bra_straps, 服)
+#   -> make_hair (hair_definition, side_locks)
+#   -> pose (pose_arms, pose_head, pose_legs)
+# その後 V.render と compare。
+
 # 桃色の長い髪の女の子キャラクターを作る Blender 用コード。
 # 顔の色、髪、ポーズ、比較画像を担当する。服は templates/pink_jirai.py を呼ぶ。
 """桃色の長い髪の女の子 (薄桃ブラウス + 黒のハイウエストサスペンダースカート + 黒の長い靴下)。
@@ -10,14 +19,18 @@
   分け目はつむじ放射 / 束ね位置は頭の左右上 (黒リボン) / 前髪は目の上の束感 / もみあげは胸まで / 毛先はゆるく外へ。
 """
 # 分けたフォルダのモジュールを読めるようにする
+# ===== 読み込みの準備と定数 =====
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair",
+        "legacy", "tests")) if p not in _sys.path]
 import math, os, random, sys
 
+# 出力先と参考画像。顔は1番を使う
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "output", "pink")
-REF = os.environ.get("PINK_REF", "/root/.claude/uploads/22df2a8b-3cc9-57bf-bd5d-3f7f4b6326ef/0ef85abf-image.webp")
+REF = os.environ.get("PINK_REF",
+                     "/root/.claude/uploads/22df2a8b-3cc9-57bf-bd5d-3f7f4b6326ef/0ef85abf-image.webp")
 os.environ["MAID_FACE"] = "1"
 os.environ["MAID_OUT"] = OUT
 sys.path.insert(0, ROOT)
@@ -35,14 +48,17 @@ import templates.pink_jirai as outfit_parts
 from templates.pink_jirai import BLACK
 outfit_parts.V = V                                # 読み込んだ部品が使う補助モジュールを渡す
 
+# 服を登録するときの名前と、髪の配色
 KEY = "pink_jirai"
 # 根元から毛先まで桃色 (毛先は少し淡く明るい)
-HAIR_PAL = {"stops": mh.PALETTE["stops"], "grad": [(226, 166, 206), (242, 188, 224), (240, 184, 222), (246, 200, 232),
+HAIR_PAL = {"stops": mh.PALETTE["stops"], "grad": [(226, 166, 206), (242, 188, 224), (240, 184, 222), (246,
+        200, 232),
                                                    (252, 222, 242)],
             "dark": (208, 134, 186), "light": (255, 238, 250), "ring": (255, 240, 250),
             "shadow": (0.86, 0.66, 0.82), "shadow_back": (0.83, 0.63, 0.82)}
 
 
+# ===== 瞳と頬の絵 =====
 # ================================================================ 顔の色
 # {
 #   "責務": {"paint_iris": "瞳を紫にして光を描く"},
@@ -57,6 +73,7 @@ def paint_iris(a):
     # s: 1024 幅を基準にした倍率
     s = a.shape[1] / 1024
     yy, xx = np.mgrid[0:a.shape[0], 0:a.shape[1]] / s
+    # 左右の瞳の下側に明るい色を重ね、光の点を3つ描く
     on = a[..., 3] > 0.5
     for cx in (256, 768):
         low = np.clip(1 - (((xx - cx) / 70) ** 2 + ((yy - 318) / 36) ** 2), 0, 1) * on
@@ -66,6 +83,7 @@ def paint_iris(a):
     return a
 
 
+# ===== 頬 =====
 # {
 #   "責務": {"paint_face": "頬の赤みを足す"},
 #   "処理": ["両頬にぼかした色を混ぜる"],
@@ -77,12 +95,14 @@ def paint_face(a):
     a = a.copy()
     s = a.shape[1] / 1024
     yy, xx = np.mgrid[0:a.shape[0], 0:a.shape[1]] / s
+    # 左右の頬に赤みを重ねる
     for cx in (322, 702):
         k = np.clip(1 - (((xx - cx) / 70) ** 2 + ((yy - 668) / 30) ** 2), 0, 1) ** 1.3
         V.blend(a, k * 0.45, np.array((1.0, 0.60, 0.68), np.float32))
     return a
 
 
+# ===== 材質 =====
 # {
 #   "責務": {"materials": "体と顔の材質を作り直す"},
 #   "処理": ["テクスチャを作り材質名ごとに差し替える"],
@@ -101,9 +121,11 @@ def materials(body, face):
     def tex(o, key):
         return V.tex_of(next(m for m in o.data.materials if key in m.name))
 
+    # 肌・瞳・顔の絵を塗り直す
     skin = V.new_img("body_pink", V.paint_body_tex(V.get_px(tex(body, "Body_00_SKIN"))))
     iris = V.new_img("iris_violet", paint_iris(V.get_px(tex(face, "EyeIris"))))
     cheek = V.new_img("face_pink", paint_face(V.get_px(tex(face, "Face_00_SKIN"))))
+    # 材質名ごとに塗り方を選んで置き換える
     for o in (body, face):
         for i, m in enumerate(o.data.materials):
             n, img = m.name, V.tex_of(m)
@@ -124,6 +146,7 @@ def materials(body, face):
             o.data.materials[i] = nm
 
 
+# ===== 髪型の定義 =====
 # ================================================================ 髪
 # {
 #   "責務": {"side_locks": "ツーサイドアップ片側の房の一覧を作る"},
@@ -135,6 +158,7 @@ def side_locks(s, sk):
     """ツーサイドアップの細めの束: 大束 3 つで毛先をそろえる。"""
     rnd = random.Random(51 if s > 0 else 63)
     out = []
+    # 10本の房を、長さと反りの3組に分ける
     for i in range(10):
         g = i % 3
         out.append({"name": "up_%s%02d" % (sk, i), "ang": 2 * math.pi * i / 10 + rnd.uniform(-0.15, 0.15),
@@ -145,6 +169,7 @@ def side_locks(s, sk):
     return out
 
 
+# ===== 髪型全体 =====
 # {
 #   "責務": {"hair_definition": "このキャラクターの髪型定義を作る"},
 #   "処理": ["メイドの定義を元に幕と束と配色を指定する"],
@@ -152,6 +177,7 @@ def side_locks(s, sk):
 #   "戻り値": {"definition": "Builder に渡す定義"}
 # }
 def hair_definition():
+    # 横の房は体から少し離れ気味にする
     strands = [dict(st, gap=st.get("gap", 0.012) + 0.012) for st in mh.FRAME + mh.SIDES]
     return {"crown": mh.CROWN, "bangs": mh.BANGS, "strands": strands,
             "sheets": [dict(mh.BACK, n=19, half=0.108, end=-0.64, spread=0.9, amp=0.030, flick=0.35,
@@ -164,6 +190,7 @@ def hair_definition():
             "palette": HAIR_PAL}
 
 
+# ===== 髪と結び目 =====
 # {
 #   "責務": {"make_hair": "髪と結び目の黒リボンを作る"},
 #   "処理": ["房を組んで付ける", "コレクションへ移す", "リボンを付ける"],
@@ -171,6 +198,7 @@ def hair_definition():
 #   "戻り値": {"objs": "髪2つ"}
 # }
 def make_hair(arm, face, body, head):
+    # 髪を作って骨に付け、専用のコレクションに入れる
     b = hair_style.Builder(V, head, face, body, hair_definition())
     A, B = b.build()
     head_m, back_m = b.materials("pink_")
@@ -181,11 +209,13 @@ def make_hair(arm, face, body, head):
     coll = mh.collection("pink_two_side_up")
     for o in objs:
         mh.move_to(o, coll)
+    # 左右の結び目に黒リボンを付け、同じコレクションに入れる
     ribbon = V.mat("hair_ribbon", BLACK, shadow=(0.6, 0.52, 0.72), rim=0.2)
     before = set(bpy.data.objects)
     for s in (1, -1):
         c = head + Vector((s * 0.128, 0.030, 0.170))
-        V.bow("tie_bow_%s" % ("R" if s > 0 else "L"), c, Vector((s * 0.45, 1, 0.25)).normalized(), 0.070, ribbon,
+        V.bow("tie_bow_%s" % ("R" if s > 0 else "L"), c, Vector((s * 0.45, 1, 0.25)).normalized(), 0.070,
+              ribbon,
               tail=2.3, roll=-s * 0.22, group=hair_style.HEAD_BONE, arm=arm)
     for o in set(bpy.data.objects) - before:
         mh.move_to(o, coll)
@@ -256,6 +286,7 @@ def make_hair(arm, face, body, head):
 
 
 
+# ===== 肩ひもの直し =====
 # ================================================================ 本体
 # {
 #   "責務": {"lift_bra_straps": "落ちた下着の肩ひもの点を肩の上へ戻す"},
@@ -266,6 +297,7 @@ def make_hair(arm, face, body, head):
 def lift_bra_straps(body):
     """vr_maid の肩ひもは、肩の上を測る光線が体の内側から出ると点が脚まで落ちる (黒い靴下から白く出る)。
     落ちた点だけ肩の上へ戻す。下着の形と色は変えない。"""
+    # 体の肌を目印にして、1.1m より下に落ちた点だけを肩の上へ戻す
     skin = {i for i, m in enumerate(body.data.materials) if "Body_00_SKIN" in m.name}
     tree = V.bvh_of(body, mats=skin)
     for o in bpy.data.objects:
@@ -276,6 +308,7 @@ def lift_bra_straps(body):
                     v.co.z = (h[0].z if h[0] else 1.40) + 0.003
 
 
+# ===== ポーズ =====
 # {
 #   "責務": {"pose_arms": "両腕と手と指を置く"},
 #   "処理": ["手首の位置・手の向き・指の曲げを決める"],
@@ -311,6 +344,7 @@ def pose_legs(arm):
         V.rot_world(arm, "J_Bip_%s_UpperLeg" % side, V.Q((0, 1, 0), s * 1.0))
 
 
+# ===== ポーズ全体 =====
 # {
 #   "責務": {"pose": "立ちポーズを付ける"},
 #   "処理": ["腕・頭・脚の順に付ける"],
@@ -324,6 +358,7 @@ def pose(arm):
     pose_legs(arm)
 
 
+# ===== 素体の読み込み =====
 # {
 #   "責務": {"load_base": "土台を読み込む"},
 #   "処理": ["不要な髪と目印を削除する"],
@@ -341,6 +376,7 @@ def load_base():
     return arm, face, body
 
 
+# ===== 元の服を外す =====
 # {
 #   "責務": {"strip_body": "元の服を外して素体にする"},
 #   "処理": ["肌以外の面を消し rest_z を残す"],
@@ -361,6 +397,7 @@ def strip_body(body):
     at.data.foreach_set("value", [v.co.z for v in body.data.vertices])
 
 
+# ===== 下着と服 =====
 # {
 #   "責務": {"dress_up": "下着と服を着せる"},
 #   "処理": ["下着を作る", "templates の衣装を呼んで作る", "下着を追従させる"],
@@ -375,6 +412,7 @@ def dress_up(arm, body, head):
     outfits.follow_underwear(ctx)
 
 
+# ===== 全体の組み立て =====
 # {
 #   "責務": {"build": "キャラクター全体を組み立てる"},
 #   "処理": ["素体を作る", "材質と服を整える", "髪を作る", "ポーズを付けて髪を垂らす"],
@@ -382,6 +420,7 @@ def dress_up(arm, body, head):
 #   "戻り値": {"arm": "アーマチュアオブジェクト"}
 # }
 def build():
+    # 素体、材質、服の順に整える
     arm, face, body = load_base()
     strip_body(body)
     head = arm.matrix_world @ arm.data.bones["J_Bip_C_Head"].head_local
@@ -389,12 +428,14 @@ def build():
     dress_up(arm, body, head)
     V.add_outline(body, 0.00105)
     V.shape_mouth(face, shrink=V.MOUTH_SHRINK, lift=0.0)
+    # 髪を作り、ポーズを付けてからなじませる
     hair = make_hair(arm, face, body, head)
     pose(arm)
     mh.settle(V, arm, hair)
     return arm
 
 
+# ===== 比較画像 =====
 # {
 #   "責務": {"compare": "参考画像と出力を並べた画像を保存する"},
 #   "処理": ["ある画像を高さをそろえて連結し保存する"],
@@ -405,6 +446,7 @@ def compare():
     """参考画像 | 正面 | 斜め | 後ろ | 顔 を 1 枚に並べる。"""
     H = 1200
     tiles = []
+    # 参考画像と4枚を、高さをそろえて読む (顔だけ 3/4 の高さ)
     for path in (REF, *(os.path.join(OUT, n + ".png") for n in ("front", "angle", "back", "face"))):
         if not os.path.isfile(path):
             continue
@@ -414,10 +456,12 @@ def compare():
         img.scale(w * hh // h, hh)
         a = V.get_px(img)
         bpy.data.images.remove(img)
+        # 上下中央に置いた不透明な板にする
         t = np.ones((H, a.shape[1], 4), np.float32)
         t[(H - hh) // 2:(H - hh) // 2 + hh] = a
         t[..., 3] = 1
         tiles.append(t)
+    # 横につないで保存する
     a = np.concatenate(tiles, 1)
     img = V.new_img("compare", a)
     img.filepath_raw = os.path.join(OUT, "compare.png")
@@ -426,6 +470,7 @@ def compare():
     bpy.data.images.remove(img)
 
 
+# ===== 直接実行 =====
 if __name__ == "__main__":
     arm = build()
     V.render(arm)

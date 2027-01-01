@@ -1,3 +1,13 @@
+# ===== このファイルの地図 =====
+# VRM を読んで女性型の寸法を測り、JSON と Markdown に出力する。
+# 流れ: main -> measure (1体ずつ) -> summarize (平均と幅) -> write_md
+# 読み込み: VRM クラス (acc, xyz, prims, tris, soup, bone, image)
+# 図形の計算: slice_segments, ray_radius, fill_nan, weld, boundary_loops, components, painted, column_curve
+# measure の順: load_soups -> measure_scale -> head_grid -> face_front -> profile -> eyes_mouth
+#               -> colors -> normals -> body -> hair -> expressions -> face_parts
+# Markdown の順: md_overview -> body -> head -> face_parts -> eye_structure -> mesh_normals
+#                -> shading -> hair_rows -> rig_expressions
+#
 # VRoid 系の女性型 VRM を解析し、素体生成に使う要約寸法を出すスクリプト。
 # 頭・顔・体・手足・髪の寸法を各モデルで測り、平均を JSON、平均と幅を Markdown に書き出す。
 """VRoid 系 VRM を直接解析して、女性型に共通する寸法を平均と幅で出す。
@@ -8,9 +18,11 @@
 座標は (x=左右, f=前, u=上)。長さの単位は身長 (床〜頭皮の頂) を 1 とする。
 """
 # 分けたフォルダのモジュールを読めるようにする
+# ===== 読み込みと定数 =====
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair",
+        "legacy", "tests")) if p not in _sys.path]
 import io
 import json
 import struct
@@ -21,11 +33,13 @@ import numpy as np
 from PIL import Image
 
 # 解析対象のモデル
+# 対象にする女性型の素体
 FEMALE = [
     "beta/Darkness_Shibu", "beta/HairSample_Female", "beta/Sendagaya_Shibu", "beta/Sendagaya_Shino",
     "beta/Victoria_Rubin", "beta/Vita", "beta/Vivi", "stable/AvatarSample_A", "stable/AvatarSample_B",
 ]
 # 断面を取る位置の定義 (頭の高さ・角度・横位置の割合)
+# 測る位置の一覧。T, S は高さや長さの割合、A は角度 (度)
 HEAD_T = [0, .02, .045, .07, .10, .13, .17, .21, .25, .29, .32, .35, .38, .41, .45, .50, .56, .63,
           .70, .77, .84, .90, .95, .98]
 HEAD_A = [0, 8, 16, 25, 35, 48, 62, 76, 90, 110, 130, 155, 180]
@@ -38,6 +52,7 @@ LEG_S = [0, .08, .18, .3, .45, .6, .72, .85, .94, 1.0, 1.08, 1.18, 1.3, 1.45, 1.
 ARM_S = [0, .12, .28, .45, .65, .82, .95, 1.05, 1.18, 1.35, 1.55, 1.75, 1.9, 2.0]
 
 
+# ===== VRM の読み込み =====
 # {
 #   "責務": {"VRM": "VRM ファイル1体を読み、頂点・骨・画像を取り出せるようにする"},
 #   "フィールド": {"j": "glTF の JSON", "bin": "バイナリ部分", "parent": "ノード番号から親ノード番号", "bone_node": "人型の骨名からノード番号"}
@@ -51,10 +66,12 @@ class VRM:
     # }
     def __init__(self, path):
         raw = Path(path).read_bytes()
+        # ヘッダーの次に JSON の長さがあり、その後ろがバイナリ
         n = struct.unpack("<I", raw[12:16])[0]
         self.j = json.loads(raw[20:20 + n])
         self.bin = raw[28 + n:]
         j = self.j
+        # 子ノードから親を引ける表と、人型の骨名からノードを引く表
         self.parent = {c: i for i, nd in enumerate(j["nodes"]) for c in nd.get("children", [])}
         self.bone_node = {b["bone"]: b["node"] for b in j["extensions"]["VRM"]["humanoid"]["humanBones"]}
 
@@ -158,6 +175,7 @@ class VRM:
         raise KeyError(mat_name)
 
 
+# ===== 図形の計算 =====
 # ---------------------------------------------------------------- 幾何の道具
 # {
 #   "責務": {"slice_segments": "三角形群を平面で切った線分を求める"},
@@ -168,11 +186,13 @@ class VRM:
 def slice_segments(soup, axis, value):
     """三角形群を axis=value の面で切り、他の2軸の線分を返す"""
     d = soup[:, :, axis] - value
+    # 面をまたぐ三角形だけを残す
     hit = (d.min(1) < 0) & (d.max(1) >= 0)
     t, d = soup[hit], d[hit]
     if not len(t):
         return np.zeros((0, 2, 2))
     others = [a for a in range(3) if a != axis]
+    # 3辺のうち面と交わる2辺の交点を、線分の両端にする
     pts = np.full((len(t), 3, 2), np.nan)
     for k, (a, b) in enumerate(((0, 1), (1, 2), (2, 0))):
         cross = (d[:, a] < 0) != (d[:, b] < 0)
@@ -193,6 +213,7 @@ def ray_radius(segs, center, dirs, rmax):
     out = np.full(len(dirs), np.nan)
     if not len(segs):
         return out
+    # 光線と各線分の交点を解いて、一番遠いものを取る
     p = segs[:, 0] - center
     e = segs[:, 1] - segs[:, 0]
     for i, d in enumerate(dirs):
@@ -214,6 +235,7 @@ def ray_radius(segs, center, dirs, rmax):
 # }
 def fill_nan(a):
     a = np.array(a, float)
+    # 先に行方向、残った欠損を列方向に埋める
     for row in a:
         bad = np.isnan(row)
         if bad.all():
@@ -247,12 +269,14 @@ def weld(v, f):
 # }
 def boundary_loops(v, f):
     v, f = weld(v, f)
+    # 1つの面にしか属さない辺が穴の縁
     e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
     ue, c = np.unique(e, axis=0, return_counts=True)
     adj = {}
     for a, b in ue[c == 1]:
         adj.setdefault(a, []).append(b)
         adj.setdefault(b, []).append(a)
+    # つながっている縁をたどってまとめる
     seen, out = set(), []
     for s in adj:
         if s in seen:
@@ -278,6 +302,7 @@ def boundary_loops(v, f):
 # }
 def components(f, n):
     lab = np.arange(n)
+    # 隣の小さい番号を伝えていき、変化がなくなれば終わる
     while True:
         m = lab[f].min(1)
         new = lab.copy()
@@ -301,6 +326,7 @@ def painted(vrm, prim, mat, thresh=0.45, res=1600, window=0.25, u0=0.0):
     uv = vrm.acc(prim["attributes"]["TEXCOORD_0"]).astype(float)
     f = vrm.acc(prim["indices"]).reshape(-1, 3).astype(int)
     img, _ = vrm.image(mat)
+    # 三角形の中の点を重心座標で作り、UV から色を取る
     g = np.linspace(0, 1, 24)
     bc = np.array([(a, b, 1 - a - b) for a in g for b in g if a + b <= 1 + 1e-9])
     p = np.einsum("kc,tcd->tkd", bc, v[f]).reshape(-1, 3)
@@ -319,6 +345,7 @@ def painted(vrm, prim, mat, thresh=0.45, res=1600, window=0.25, u0=0.0):
 # }
 def column_curve(pts, cx, halfw, n=17):
     """右目 (x>0) 側の点群を幅方向 n 列に分け、列ごとの上端と下端を返す"""
+    # 列ごとに、外れ値を避けて上下 2% と 98% の位置を取る
     xs = np.linspace(-1, 1, n)
     top, bot = np.full(n, np.nan), np.full(n, np.nan)
     for i, s in enumerate(xs):
@@ -329,6 +356,7 @@ def column_curve(pts, cx, halfw, n=17):
     return xs, top, bot
 
 
+# ===== 頭と顔の測定 =====
 # ---------------------------------------------------------------- 1体の測定
 # {
 #   "責務": {"measure_head_grid": "高さと角度ごとの頭の半径を測る"},
@@ -355,6 +383,7 @@ def measure_head_grid(r, head_soup, chin, hh, f0):
 # }
 def measure_face_front(r, face_soup, chin, hh, f0):
     halfw, front = [], []
+    # 高さごとに顔を切り、幅と、横位置ごとの前面の奥行きを測る
     for t in HEAD_T:
         segs = slice_segments(face_soup, 2, chin + max(t, 0.008) * hh)
         w = float(np.abs(segs[:, :, 0]).max()) if len(segs) else np.nan
@@ -382,16 +411,19 @@ def measure_face_front(r, face_soup, chin, hh, f0):
 #   "戻り値": []
 # }
 def measure_profile(r, face_soup, chin, hh, f0, H):
+    # 高さごとに正面方向の距離を測り、突き出しが最大の所を鼻先にする
     prof = []
     for t in PROF_T:
         u = chin + max(t, 0.004) * hh
-        prof.append(ray_radius(slice_segments(face_soup, 2, u), np.array([0.0, f0]), [np.array([0.0, 1.0])], 0.2)[0] / hh)
+        prof.append(ray_radius(slice_segments(face_soup, 2, u), np.array([0.0, f0]), [np.array([0.0, 1.0])],
+                               0.2)[0] / hh)
     r["face_profile"] = np.array(prof)
     r["head_axis_f"] = f0 / H
     nose_i = int(np.nanargmax(np.where(np.array(PROF_T) > 0.15, prof, np.nan)))
     r["nose_t"] = PROF_T[nose_i]
 
 
+# ===== 目と口の測定 =====
 # {
 #   "責務": {"measure_eye_opening": "目の開口の輪郭を測る"},
 #   "処理": ["肌の穴から目の縁を選ぶ", "等角度に再標本化する", "位置と大きさを記録する"],
@@ -399,6 +431,7 @@ def measure_profile(r, face_soup, chin, hh, f0, H):
 #   "戻り値": {"loops": "穴の縁の列", "eye": "目の縁", "c": "開口の中心"}
 # }
 def measure_eye_opening(r, m, face_skin, chin, hh, f0):
+    # 肌の穴の縁のうち、右側で小さいものを目の開口にする
     skin_v, skin_f = m.tris(face_skin[0])
     loops = boundary_loops(skin_v, skin_f)
     eyes = [l for l in loops if len(l) >= 16 and l[:, 0].mean() > 0.02 and np.ptp(l[:, 0]) < 0.06]
@@ -412,6 +445,7 @@ def measure_eye_opening(r, m, face_skin, chin, hh, f0):
     ox = np.interp(grid_a, ang[order], eye[order, 0], period=2 * np.pi)
     ou = np.interp(grid_a, ang[order], eye[order, 2], period=2 * np.pi)
     of = np.interp(grid_a, ang[order], eye[order, 1], period=2 * np.pi)
+    # 中心・大きさと輪郭を、頭の高さとの比で記録する
     r["eye_cx"] = c[0] / hh
     r["eye_t"] = (c[1] - chin) / hh
     r["eye_w"] = 2 * ew / hh
@@ -428,6 +462,7 @@ def measure_eye_opening(r, m, face_skin, chin, hh, f0):
 #   "戻り値": []
 # }
 def measure_eye_plates(r, part, chin, hh, f0):
+    # 虹彩・ハイライト・白目の順に、右目側の外接範囲を取る
     for key, label in (("EyeIris", "iris"), ("EyeHighlight", "hilite"), ("EyeWhite", "white")):
         _, p, v = part(key)
         s = v[v[:, 0] > 0]
@@ -447,6 +482,7 @@ def measure_eye_plates(r, part, chin, hh, f0):
 # }
 def measure_glint(r, m, part, chin, hh):
     name, p, _ = part("EyeHighlight")
+    # 塗られたハイライトの中心と大きさを、虹彩との比にする
     pts, col = painted(m, p, name, 0.5)
     s = pts[:, 0] > 0
     if s.any():
@@ -469,6 +505,7 @@ def measure_iris_ear(r, m, face_skin, chin, hh, f0):
     pts = pts[pts[:, 0] > 0]
     r["iris_vis_w"] = np.ptp(pts[:, 0]) / hh
     r["iris_vis_h"] = np.ptp(pts[:, 2]) / hh
+    # 耳は顔肌の2番目の部品の頂点から範囲を取る
     ev, ef = m.tris(face_skin[1])
     ev = ev[np.unique(ef)]
     ev = ev[ev[:, 0] > 0]
@@ -483,6 +520,7 @@ def measure_iris_ear(r, m, face_skin, chin, hh, f0):
 #   "戻り値": []
 # }
 def measure_eye_lines(r, m, part, c, chin, hh):
+    # 二重線・まつ毛・眉を順に、列ごとの上端と下端にする
     for key, label in (("Eyeline", "line"), ("Eyelash", "lash"), ("Brow", "brow")):
         name, p, _ = part(key)
         pts, col = painted(m, p, name, 0.5)
@@ -509,6 +547,7 @@ def measure_eye_lines(r, m, part, c, chin, hh):
 #   "戻り値": {"lip": "唇の縁の点群"}
 # }
 def measure_mouth(r, loops, chin, hh, f0):
+    # 中央の小さい穴の縁のうち、一番大きいものを口にする
     mouth = [l for l in loops if abs(l[:, 0].mean()) < 0.005 and np.ptp(l[:, 0]) < 0.06]
     lip = max(mouth, key=len)
     r["mouth_w"] = np.ptp(lip[:, 0]) / hh
@@ -517,6 +556,7 @@ def measure_mouth(r, loops, chin, hh, f0):
     return lip
 
 
+# ===== 色と法線の測定 =====
 # {
 #   "責務": {"measure_colors": "肌の色と影と輪郭線の設定を読む"},
 #   "処理": ["テクスチャの中央値を取る", "MToon の値を読む"],
@@ -538,6 +578,7 @@ def measure_colors(r, m):
     r["shade_shift_body"] = bmp["floatProperties"]["_ShadeShift"]
 
 
+# 面の向きから頂点法線を計算し直し、元の法線との角度差を測る
 # {
 #   "責務": {"measure_normals": "顔の法線の編集量を測る"},
 #   "処理": ["面から法線を計算する", "元の法線との角度差を取る"],
@@ -565,6 +606,7 @@ def measure_normals(r, m, face_skin, f0):
     r["face_normal_dev_deg_p90"] = float(np.percentile(ang, 90))
 
 
+# ===== 体の測定 =====
 # {
 #   "責務": {"measure_bones": "人型の骨の位置を記録する"},
 #   "処理": ["主な骨を身長比にする"],
@@ -599,6 +641,7 @@ def measure_torso(r, m, body_soup, chin, H):
     r["crotch_u"] = crotch / H
     torso_dirs = [np.array([np.sin(np.radians(a)), np.cos(np.radians(a))]) for a in TORSO_A]
     shoulder_u = m.bone("leftUpperArm")[2]
+    # 高さごとに断面を切り、中心の前後位置と角度ごとの半径を取る
     # 胴の断面。肩の高さ付近は腕を除く
     levels = np.linspace(crotch + 0.012, neck_top, 34)
     rad, cen = [], []
@@ -632,6 +675,7 @@ def measure_legs(r, m, body_soup, crotch, H):
     limb_dirs = [np.array([np.cos(np.radians(a)), np.sin(np.radians(a))]) for a in LIMB_A]
     crad, ccen = [], []
     start = crotch - 0.01
+    # 脚は付け根→膝→足首の割合で高さを決めて断面を測る
     for s in LEG_S:
         u = start + (knee[2] - start) * s if s <= 1 else knee[2] + (ankle[2] - knee[2]) * (s - 1)
         segs = slice_segments(body_soup, 2, u)
@@ -657,6 +701,7 @@ def measure_legs(r, m, body_soup, crotch, H):
 def measure_arms(r, m, body_soup, limb_dirs, H):
     sh, el, wr = (m.bone(b) for b in ("leftUpperArm", "leftLowerArm", "leftHand"))
     arad, acen = [], []
+    # 腕は肩→肘→手首の割合で左右位置を決めて断面を測る
     for s in ARM_S:
         x = sh[0] + (el[0] - sh[0]) * s if s <= 1 else el[0] + (wr[0] - el[0]) * (s - 1)
         segs = slice_segments(body_soup, 0, x)  # (f, u)
@@ -678,6 +723,7 @@ def measure_arms(r, m, body_soup, limb_dirs, H):
 #   "戻り値": []
 # }
 def measure_hands_feet(r, body_soup, sh, wr, ankle, sign, H):
+    # 手は手首より外側、足は足首より下の頂点から大きさを取る
     bv = body_soup.reshape(-1, 3)
     hand = bv[(np.abs(bv[:, 0]) > abs(wr[0])) & (bv[:, 2] > sh[2] - 0.1)]
     r["hand_len"] = (np.abs(hand[:, 0]).max() - abs(wr[0])) / H
@@ -689,6 +735,7 @@ def measure_hands_feet(r, body_soup, sh, wr, ankle, sign, H):
     r["foot_cx"] = np.median(np.abs(foot[:, 0])) / H
 
 
+# ===== 髪・表情・部品の測定 =====
 # {
 #   "責務": {"measure_hair": "髪の房の分割と大きさを測る"},
 #   "処理": ["面のつながりで房に分ける", "列数・段数・長さを数える"],
@@ -697,6 +744,7 @@ def measure_hands_feet(r, body_soup, sh, wr, ankle, sign, H):
 # }
 def measure_hair(r, m, crown, hh):
     strands = []
+    # 髪の面を、つながった房ごとに数える
     for _, p in m.prims("Hair"):
         v, f = m.tris(p)
         uv = m.acc(p["attributes"]["TEXCOORD_0"])
@@ -720,6 +768,7 @@ def measure_hair(r, m, crown, hh):
     r["hair_halfw"] = np.abs(hv[:, 0]).max() / hh
 
 
+# 表情と骨
 # {
 #   "責務": {"measure_expressions": "表情キーと骨の階層を記録する"},
 #   "処理": ["モーフ名と表情グループと骨の一覧を読む"],
@@ -735,6 +784,7 @@ def measure_expressions(r, m):
     r["_bones"] = bone_tree(m)
 
 
+# 顔の部品
 # {
 #   "責務": {"measure_face_parts": "顔の材質ごとの部品構成を記録する"},
 #   "処理": ["頂点数・三角形数・描画順を取る"],
@@ -748,6 +798,7 @@ def measure_face_parts(r, m):
                    for nm, p in m.prims("Face")]
 
 
+# ===== 全体の測定 =====
 # {
 #   "責務": {"load_soups": "肌の三角形群を集める"},
 #   "処理": ["体と顔の肌を取り出す", "頭の高さより上の体を顔に足す"],
@@ -764,6 +815,7 @@ def load_soups(m):
     return body_soup, face_skin, face_soup, head_soup
 
 
+# 身長と頭の大きさ (以降の比の基準)
 # {
 #   "責務": {"measure_scale": "身長と頭の大きさを測る"},
 #   "処理": ["頭頂を身長にする", "顔の中央前面の下端をあご先にする", "頭身を記録する"],
@@ -791,6 +843,7 @@ def measure_scale(r, m, face_soup, head_soup):
     return crown, H, n, chin, hh, f0
 
 
+# ===== 部品ごとの呼び出し =====
 # {
 #   "責務": {"face_part": "顔の部品を1つ取り出す"},
 #   "処理": ["材質名で探して使う頂点だけにする"],
@@ -835,6 +888,7 @@ def measure_body(r, m, body_soup, n, chin, H):
     measure_hands_feet(r, body_soup, sh, wr, ankle, sign, H)
 
 
+# ===== 1体を測る =====
 # {
 #   "責務": {"measure": "VRM 1体の寸法を測る"},
 #   "処理": ["肌を集める", "頭を測る", "目と口を測る", "色と法線を測る", "体を測る", "髪と表情と部品を記録する"],
@@ -862,6 +916,7 @@ def measure(path):
     return r
 
 
+# ===== 骨の階層 =====
 # {
 #   "責務": {"bone_tree": "人型の骨の階層を字下げした文字列にする"},
 #   "処理": ["腰から子をたどる", "指と右側は省く"],
@@ -881,7 +936,8 @@ def bone_tree(m):
     def walk(i, depth):
         if i in human:
             b = human[i]
-            if not any(k in b for k in ("Thumb", "Index", "Middle", "Ring", "Little")) and not b.startswith("right"):
+            if not any(k in b for k in ("Thumb", "Index", "Middle", "Ring",
+                                        "Little")) and not b.startswith("right"):
                 lines.append("  " * depth + b)
             depth += 1
         for c in m.j["nodes"][i].get("children", []):
@@ -891,6 +947,7 @@ def bone_tree(m):
     return lines
 
 
+# ===== 複数体のまとめ =====
 # ---------------------------------------------------------------- まとめ
 # {
 #   "責務": {"summarize": "全モデルの測定値を平均と幅にまとめる"},
@@ -900,6 +957,7 @@ def bone_tree(m):
 # }
 def summarize(results):
     out, spread = {}, {}
+    # 全モデルの同じ項目を重ね、欠損を埋めてから平均する
     for k in results[0]:
         if k.startswith("_"):
             continue
@@ -918,6 +976,7 @@ def summarize(results):
     return out, spread
 
 
+# ===== Markdown の組み立て =====
 # {
 #   "責務": {"md_overview": "見出しと頭身の表を作る"},
 #   "処理": ["対象モデルと身長・骨の高さを並べる"],
@@ -934,7 +993,8 @@ def md_overview(s, names, row):
          row("股の高さ / 身長", "crotch_u"), row("手の長さ / 身長", "hand_len"),
          row("足の長さ / 身長", "foot_len"), row("足の幅 / 身長", "foot_width"), "",
          "骨の高さ (身長比): " + ", ".join(f"{k[5:]} {s[k][2]:.3f}" for k in s if k.startswith("bone_")
-                                     and not any(t in k for t in ("Thumb", "Index", "Middle", "Ring", "Little"))),
+                                     and not any(t in k for t in ("Thumb", "Index", "Middle", "Ring",
+                                             "Little"))),
          "", "## 体の周囲 (身長比の断面から計算, m は平均身長換算)", "| 高さ u/H | 幅 m | 奥行き m | 周囲 m |", "|---|---|---|---|"]
     return L
 
@@ -947,6 +1007,7 @@ def md_overview(s, names, row):
 # }
 def md_body(L, s, H):
     tr = np.array(s["torso_rad"])
+    # 胴の断面の半径は右半分だけなので、左右に写して周囲の長さを出す
     for i in range(0, len(s["torso_u"]), 3):
         rr = tr[i] * H
         a = np.radians(TORSO_A)
@@ -981,7 +1042,8 @@ def md_head(L, s):
 def md_face_parts(L, s, row):
     L += ["", "## 顔の部品 (長さは頭の高さ比、t はあご先からの高さ)", "| 項目 | 平均 | 幅 |", "|---|---|---|"]
     for label, key in (("目の中心 x", "eye_cx"), ("目の中心 t", "eye_t"), ("目の開口 幅", "eye_w"), ("目の開口 高さ", "eye_h"),
-                       ("虹彩の板 幅", "iris_w"), ("虹彩の板 高さ", "iris_h"), ("虹彩の塗り 幅", "iris_vis_w"), ("虹彩の塗り 高さ", "iris_vis_h"), ("虹彩の中心 t", "iris_t"),
+                       ("虹彩の板 幅", "iris_w"), ("虹彩の板 高さ", "iris_h"), ("虹彩の塗り 幅", "iris_vis_w"),
+                       ("虹彩の塗り 高さ", "iris_vis_h"), ("虹彩の中心 t", "iris_t"),
                        ("ハイライト 横位置 (虹彩半幅比)", "glint_dx"), ("ハイライト 縦位置 (虹彩半高比)", "glint_du"),
                        ("ハイライト 幅", "glint_w"), ("ハイライト 高さ", "glint_h"),
                        ("眉の中心 x", "brow_cx"), ("眉の半幅", "brow_halfw"), ("まつ毛の半幅", "lash_halfw"),
@@ -1015,7 +1077,8 @@ def md_eye_structure(L, s):
 #   "戻り値": []
 # }
 def md_mesh_normals(L, s, results):
-    L += ["", "## 顔メッシュの部品分けとエッジの流れ", f"開口の境界頂点: 目 {s['eye_loop_verts']:.0f}、口の切れ目 {s['mouth_loop_verts']:.0f}。"
+    L += ["", "## 顔メッシュの部品分けとエッジの流れ",
+          f"開口の境界頂点: 目 {s['eye_loop_verts']:.0f}、口の切れ目 {s['mouth_loop_verts']:.0f}。"
           "目と口は同心状のループで囲み、口は閉じた切れ目の奥に口腔 (歯・舌) の別面。耳と後頭部の肌は別プリミティブ。",
           "| 材質 | 頂点 | 三角形 | renderQueue | BlendMode (0不透明,1切抜,2半透明) |", "|---|---|---|---|---|"]
     for p in results[0]["_parts"]:
@@ -1038,7 +1101,8 @@ def md_shading(L, s):
           "- 髪 512×1024: 縦の筋を持つ明度テクスチャ × 材質色。根元と毛先が暗く中ほどが明るい。別にツヤ (加算球・発光) 画像。",
           "- 体 2048²: 肌と下着・靴下を同じ画像に描き込み。",
           "", "## 影と輪郭線 (MToon)",
-          f"- 影色の乗数: 顔 {np.round(s['skin_shade_mul'], 2).tolist()}、体 {np.round(s['body_shade_mul'], 2).tolist()}。",
+          f"- 影色の乗数: 顔 {np.round(s['skin_shade_mul'], 2).tolist()}、体 {np.round(s['body_shade_mul'],
+                  2).tolist()}。",
           f"- ShadeShift: 顔 {s['shade_shift_face']:.2f} (ほぼ影が出ない)、体 {s['shade_shift_body']:.2f}。",
           f"- 輪郭線の幅: 肌 {s['outline_skin_m'] * 1000:.2f}mm、髪(裏髪) {s['outline_hair_m'] * 1000:.2f}mm。房 (Hair001) は輪郭線なし。",
           f"- 肌テクスチャの中央色 (sRGB): {np.round(np.array(s['skin_rgb']) * 255).astype(int).tolist()}。",
@@ -1072,6 +1136,7 @@ def md_rig_expressions(L, s, results):
           "VRM の表情グループ: " + ", ".join(results[0]["_blend_groups"]) + "。", ""]
 
 
+# ===== 書き出し =====
 # {
 #   "責務": {"write_md": "解析結果の説明文書を書き出す"},
 #   "処理": ["各節を順に組み立てる", "ファイルに保存する"],
@@ -1092,6 +1157,7 @@ def write_md(path, s, sp, results, names):
         lo, hi = sp[key]
         return f"| {label} | {fmt.format(s[key] * unit)} | {fmt.format(lo * unit)}〜{fmt.format(hi * unit)} |"
 
+    # 節の順に行を足して、最後にファイルに書く
     L = md_overview(s, names, row)
     md_body(L, s, H)
     md_head(L, s)
@@ -1104,6 +1170,7 @@ def write_md(path, s, sp, results, names):
     Path(path).write_text("\n".join(L), encoding="utf-8")
 
 
+# ===== 実行 =====
 # {
 #   "責務": {"main": "全モデルを測って JSON と Markdown を出力する"},
 #   "処理": ["引数を読む", "各モデルを測る", "まとめて書き出す"],
@@ -1112,14 +1179,18 @@ def write_md(path, s, sp, results, names):
 # }
 def main():
     root, out_json, out_md = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+    # 素体ごとに測り、経過を表示する
     results = []
     for name in FEMALE:
         results.append(measure(root / (name + ".vrm")))
         r = results[-1]
         print(name, f"H={r['height_m']:.3f} heads={r['heads_tall']:.2f} eye=({r['eye_cx']:.3f},{r['eye_t']:.3f},"
-              f"{r['eye_w']:.3f}x{r['eye_h']:.3f}) mouth={r['mouth_t']:.3f} strands={r['hair_strands']}", flush=True)
+              f"{r['eye_w']:.3f}x{r['eye_h']:.3f}) mouth={r['mouth_t']:.3f} strands={r['hair_strands']}",
+              flush=True)
+    # 平均をまとめて、JSON と Markdown に書く
     s, sp = summarize(results)
-    meta = {"HEAD_T": HEAD_T, "HEAD_A": HEAD_A, "FRONT_S": FRONT_S, "PROF_T": PROF_T, "TORSO_A": TORSO_A, "LIMB_A": LIMB_A,
+    meta = {"HEAD_T": HEAD_T, "HEAD_A": HEAD_A, "FRONT_S": FRONT_S, "PROF_T": PROF_T, "TORSO_A": TORSO_A,
+            "LIMB_A": LIMB_A,
             "LEG_S": LEG_S, "ARM_S": ARM_S, "models": len(results)}
     out_json.parent.mkdir(parents=True, exist_ok=True)
     out_json.write_text(json.dumps({"meta": meta, "mean": s}), encoding="utf-8")

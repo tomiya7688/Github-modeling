@@ -1,10 +1,19 @@
+# ===== このファイルの地図 =====
+# 着せ替え画面の「キャラ」欄。実際の処理は chara_apply (A) が行う。
+# 登録   : register -> _props_class (_show_prop, _adjust_prop) / DU_OT_chara / DU_PT_chara
+# 描画   : DU_PT_chara.draw -> _draw_group -> _draw_colors, _draw_clusters
+# 値の操作: _choose, handle_hair, _get_color, _set_color
+# 解除   : unregister
+
 # 「着せ替え」タブのキャラ欄。キャラの切り替えと、耳・尻尾・髪飾りの付け外し・大きさ・位置・色を扱う。
 # 切り替えの中身は chara_apply.py が持つ。
 """dressup_ui.register() が register() を呼ぶ。"""
 # 分けたフォルダのモジュールを読めるようにする
+# ===== 読み込みと定数 =====
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair",
+        "legacy", "tests")) if p not in _sys.path]
 import bpy
 
 import chara_apply as A
@@ -12,6 +21,7 @@ import chara_apply as A
 AXES = ("大きさ", "左右 cm", "前後 cm", "上下 cm")
 
 
+# ===== 画面から呼ばれる値の操作 =====
 # {
 #   "責務": {"handle_hair": "dressup_ui.set_hair からキャラの髪の処理を受ける"},
 #   "処理": ["chara_apply.handle_hair に渡す"],
@@ -54,6 +64,7 @@ def _choose(arm, name):
         A.apply(arm, name)
 
 
+# ===== 入力欄を作る =====
 # {
 #   "責務": {"_adjust_prop": "仲間の大きさか位置の入力欄を作る"},
 #   "処理": ["取得・設定の関数を持つ FloatProperty を作る"],
@@ -83,6 +94,7 @@ def _adjust_prop(group, i):
         values[i] = v
         A.set_adjust(arm, group, values)
 
+    # 大きさは倍率、位置は cm なので、範囲と刻みを変える
     lo, hi = (0.3, 2.5) if i == 0 else (-20.0, 20.0)
     return bpy.props.FloatProperty(name=AXES[i], min=lo, max=hi, step=5 if i == 0 else 20, precision=2,
                                    get=get, set=set_)
@@ -116,6 +128,7 @@ def _show_prop(group):
     return bpy.props.BoolProperty(name=A.GROUPS[group], get=get, set=set_)
 
 
+# ===== 材質の色 =====
 # {
 #   "責務": {"_rgb_node": "単色の材質の色ノードを返す"},
 #   "処理": ["RGB ノードを探す"],
@@ -134,6 +147,7 @@ def _rgb_node(m):
 # }
 def _get_color(m):
     node = _rgb_node(m)
+    # ノードの値は線形色なので sRGB に直して返す
     lin = node.outputs[0].default_value[:3] if node else (0.0, 0.0, 0.0)
     return [v * 12.92 if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055 for v in lin]
 
@@ -145,6 +159,7 @@ def _get_color(m):
 #   "戻り値": []
 # }
 def _set_color(m, rgb):
+    # sRGB を線形色に直して、本体と輪郭線の材質の両方に入れる
     lin = A.du().maker().lin([v * 255 for v in rgb])
     for target in (m, m.get("chara_line")):
         node = _rgb_node(target) if target else None
@@ -152,6 +167,7 @@ def _set_color(m, rgb):
             node.outputs[0].default_value = (*lin, 1)
 
 
+# ===== 欄の値の型 =====
 # {
 #   "責務": {"_props_class": "キャラ欄の値 (キャラの選択、仲間の表示・大きさ・位置) の型を作る"},
 #   "処理": ["プロパティ定義を集めて PropertyGroup の型にする"],
@@ -160,6 +176,7 @@ def _set_color(m, rgb):
 # }
 def _props_class():
     d = A.du()
+    # キャラの選択と、仲間ごとの表示1つ・調整4つの項目を作る
     a = {"chara": d._enum("キャラ", "chara", _chara_items, _current, _choose)}
     for group in A.GROUPS:
         a["show_" + group] = _show_prop(group)
@@ -168,6 +185,7 @@ def _props_class():
     return type("DU_CharaProps", (bpy.types.PropertyGroup,), {"__annotations__": a})
 
 
+# ===== ボタン =====
 # {
 #   "責務": {"DU_OT_chara": "キャラ欄のボタン操作"},
 #   "フィールド": {"bl_idname": "操作 ID", "bl_label": "名前", "what": "clear か cluster", "index": "飾りの番号"},
@@ -187,14 +205,17 @@ class DU_OT_chara(bpy.types.Operator):
     #   "戻り値": {"status": "FINISHED"}
     # }
     def execute(self, context):
+        # clear はキャラを外す
         if self.what == "clear":
             A.clear(A.du()._ready(context))
             return {"FINISHED"}
+        # cluster は髪飾り1個の表示を反転する
         for o in A.clusters("deco").get(self.index, []):
             o.hide_viewport = o.hide_render = not o.hide_render
         return {"FINISHED"}
 
 
+# ===== パネルの部品 =====
 # {
 #   "責務": {"_draw_clusters": "髪飾りを 1 個ずつ付け外すボタンを描く"},
 #   "処理": ["まとまりごとに押し込み状態のボタンを並べる"],
@@ -204,6 +225,7 @@ class DU_OT_chara(bpy.types.Operator):
 def _draw_clusters(col):
     grid = col.grid_flow(columns=2, align=True)
     for i, objs in A.clusters("deco").items():
+        # まとまりごとに、代表の名前を付けたボタンを2列で置く
         stem = min(o.name for o in objs).split(".")[0]
         op = grid.operator("dressup.chara", text="%d: %s" % (i + 1, stem), depress=not objs[0].hide_render)
         op.what, op.index = "cluster", i
@@ -216,6 +238,7 @@ def _draw_clusters(col):
 #   "戻り値": []
 # }
 def _draw_colors(col, group):
+    # この仲間の材質のうち、輪郭線でなく色を変えられる物を集める
     mats = {m.name: m for objs in A.clusters(group).values() for o in objs for m in o.data.materials
             if m.get("chara_group") == group and "_line" not in m.name and _rgb_node(m)}
     row = col.grid_flow(columns=4, align=True)
@@ -231,9 +254,11 @@ def _draw_colors(col, group):
 # }
 def _draw_group(layout, p, group):
     box = layout.box()
+    # 仲間が無ければ「なし」とだけ出す
     if not A.clusters(group):
         box.label(text=A.GROUPS[group] + ": なし")
         return
+    # 表示のチェック、大きさと位置、色の順。髪飾りは個別のボタンも出す
     box.prop(p, "show_" + group)
     col = box.column(align=True)
     for i in range(4):
@@ -243,6 +268,7 @@ def _draw_group(layout, p, group):
         _draw_clusters(col)
 
 
+# ===== パネル本体 =====
 # {
 #   "責務": {"DU_PT_chara": "キャラの切り替えと飾りの調整のパネル"},
 #   "フィールド": {"bl_idname": "パネル ID", "bl_label": "見出し"},
@@ -272,6 +298,7 @@ class DU_PT_chara(bpy.types.Panel):
     #   "戻り値": []
     # }
     def draw(self, context):
+        # キャラの一覧、知らせ、外すボタン、仲間ごとの欄
         col, p = self.layout.column(), context.scene.dressup_chara
         col.prop(p, "chara")
         note = A.du()._ready(context).get("du_chara_note", "")
@@ -282,6 +309,7 @@ class DU_PT_chara(bpy.types.Panel):
             _draw_group(col, p, group)
 
 
+# ===== 登録と解除 =====
 # {
 #   "責務": {"register": "キャラ欄を登録する"},
 #   "処理": ["一度解除する", "型と操作とパネルと材質の色欄を登録する"],
@@ -289,10 +317,12 @@ class DU_PT_chara(bpy.types.Panel):
 #   "戻り値": []
 # }
 def register():
+    # 二重登録を避けるため、先に解除してから登録する
     unregister()
     props = _props_class()
     for c in (props, DU_OT_chara, DU_PT_chara):
         bpy.utils.register_class(c)
+    # シーンと材質に値を生やし、登録したクラスを覚えておく
     bpy.types.Scene.dressup_chara = bpy.props.PointerProperty(type=props)
     bpy.types.Material.chara_color = bpy.props.FloatVectorProperty(
         name="色", subtype="COLOR_GAMMA", size=3, min=0, max=1, get=_get_color, set=_set_color)
@@ -306,6 +336,7 @@ def register():
 #   "戻り値": []
 # }
 def unregister():
+    # 生やした値を消してから、クラスを逆順に解除する
     for owner, name in ((bpy.types.Scene, "dressup_chara"), (bpy.types.Material, "chara_color")):
         if hasattr(owner, name):
             delattr(owner, name)

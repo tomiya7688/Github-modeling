@@ -1,10 +1,17 @@
+# ===== このファイルの地図 =====
+# 衣装を着せ外ししても体の形が変わらないことを確かめる。
+# 素体ごとに: check_base (全衣装を着せ外し) と check_adjust (丈と体型の調整)
+# 道具: snapshot, same, remove
+
 # 分けたフォルダのモジュールを読めるようにする
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair",
+        "legacy", "tests")) if p not in _sys.path]
 # 衣装を着せても素体のメッシュを削らないことを確かめるテスト。
 # bases の素体ごとに、全衣装を着せる → 覆いを更新する → 外す を行い、体の頂点数・面数・座標が変わらないことを調べる。
 # 実行: blender -b --factory-startup -t 2 --python-exit-code 1 --python test_no_body_cut.py -- [素体名 ...]
+# ===== 読み込みと引数 =====
 import os
 import sys
 
@@ -20,6 +27,7 @@ import outfits
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 
 
+# ===== 道具 =====
 # {
 #   "責務": { "snapshot": "体の形を記録する" },
 #   "処理": ["頂点数・面数・頂点座標を取り出す"],
@@ -55,6 +63,7 @@ def remove(coll):
     outfits.update_cover()
 
 
+# ===== 全衣装の着せ外し =====
 # {
 #   "責務": { "check_base": "1 つの素体で全衣装を着せ外しする" },
 #   "処理": ["素体を読み込んで下着を着せる", "衣装ごとに着せて外し前後を比べる"],
@@ -68,6 +77,7 @@ def check_base(name):
     arm, body = parts["Armature"], parts["Body"]
     V.add_underwear(arm, body)
     fails = []
+    # 衣装ごとに、着る前・着用中・外した後の形を比べる
     for key in outfits.OUTFITS:
         before = snapshot(body)
         try:
@@ -90,6 +100,7 @@ def check_base(name):
     return fails
 
 
+# ===== 丈と体型の調整 =====
 # {
 #   "責務": { "check_adjust": "chara_black のスカート丈と体型の調整で体の数が変わらないことを調べる" },
 #   "処理": ["着せてスカート丈を変える", "身長を変える", "外して比べる"],
@@ -103,9 +114,11 @@ def check_adjust(name):
     arm, body = parts["Armature"], parts["Body"]
     V.add_underwear(arm, body)
     ctx = outfits.Ctx(V, arm, body)
+    # 丈を長くした場合と短くした場合の裾の高さを比べる
     before = snapshot(body)
     coll = outfits.build_outfit("chara_black", ctx)
-    hem = lambda: min(v.co.z for o in coll.objects if o.get("part") in ("skirt", "hem") for v in o.data.vertices)
+    hem = lambda: min(v.co.z for o in coll.objects if o.get("part") in ("skirt",
+            "hem") for v in o.data.vertices)
     fails = []
     base = hem()
     if not outfits.set_skirt("chara_black", ctx, length=0.9):
@@ -117,6 +130,7 @@ def check_adjust(name):
     print("SKIRT %s 裾の高さ 元=%.3f 長=%.3f 短=%.3f" % (name, base, long, short), flush=True)
     if not long < base < short:
         fails.append(("set_skirt", "丈が変わらない"))
+    # 身長を変えると服の上端も上がることを確かめる
     top = lambda: max(v.co.z for o in coll.objects for v in o.data.vertices)
     t0 = top()
     outfits.set_size(ctx, height=180)
@@ -129,7 +143,10 @@ def check_adjust(name):
     return fails
 
 
-names = ARGS or sorted(os.path.splitext(f)[0] for f in os.listdir(os.path.join(HERE, "bases")) if f.endswith(".vrm"))
+# ===== 実行 =====
+# 指定が無ければ bases の全素体を調べ、失敗があれば終了コード 1
+names = ARGS or sorted(os.path.splitext(f)[0] for f in os.listdir(os.path.join(HERE,
+        "bases")) if f.endswith(".vrm"))
 FAILS = []
 for n in names:
     FAILS += [(n,) + f for f in check_base(n) + check_adjust(n)]

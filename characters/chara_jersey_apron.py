@@ -1,10 +1,16 @@
+# ===== このファイルの地図 =====
+# ジャージとエプロンのキャラの定義。組み立ては chara_preset_run が行う。
+#   style (bangs, 横の房, tails -> tail_locks) / deco (髪留め・光の輪・舌など)
+
 # 水色の髪・金の瞳・猫耳ヘッドドレスの子を組み立てる Blender スクリプト。
 # ここは髪型の定義と飾りだけ。組み立ては chara_preset_run.py、服は templates/preset_jersey_apron.py。
+# ===== 読み込みの準備 =====
 """実行: blender -b -t 2 --factory-startup --python-exit-code 1 --python chara_jersey_apron.py -- [--quick]"""
 # 分けたフォルダのモジュールを読めるようにする
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair",
+        "legacy", "tests")) if p not in _sys.path]
 import math, os, random, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -13,6 +19,7 @@ import chara_preset_deco as D
 import maid_hair as MH
 
 
+# ===== 前髪 =====
 # {
 #   "責務": {"bangs": "中央の太い束が目の間へ落ちる前髪の定義を返す"},
 #   "処理": ["中央と左右の房を並べる"],
@@ -33,6 +40,7 @@ def bangs():
     ]
 
 
+# ===== 二つ結びの束 =====
 # {
 #   "責務": {"tail_locks": "高い位置で結んだ短い束の房の一覧を返す"},
 #   "処理": ["3つの毛先に分けて外から下へ流す"],
@@ -42,14 +50,17 @@ def bangs():
 def tail_locks(s, sk):
     rnd = random.Random(21 if s > 0 else 37)
     out = []
+    # 9本の房の角度・長さ・巻きを3本ごとに変える
     for i in range(9):
         g = i % 3
         out.append({"name": "tail%02d_%s" % (i, sk), "ang": 2 * math.pi * i / 9 + rnd.uniform(-0.1, 0.1),
-                    "rad": 0.6, "len": (1.0, 0.90, 0.80)[g] + rnd.uniform(-0.015, 0.0), "amp": 0.002, "ph": 0.0,
+                    "rad": 0.6, "len": (1.0, 0.90, 0.80)[g] + rnd.uniform(-0.015, 0.0), "amp": 0.002,
+                    "ph": 0.0,
                     "w": 0.030, "curl": (14.0, -16.0, 30.0)[g], "to": (g * 2.1, 0.65), "samples": 8})
     return out
 
 
+# 結び目からの通り道と太さ
 # {
 #   "責務": {"tails": "頭の上の横から生えて下へ垂れる小さな二つ結びの束を返す"},
 #   "処理": ["根元を髪の内側に置き、外へ出てから下がる芯と太さを指定する"],
@@ -63,6 +74,7 @@ def tails():
             "locks": tail_locks, "points": 18, "gather": 0.8, "curl_from": 0.6, "tip": 2.2}
 
 
+# ===== 髪型全体 =====
 # {
 #   "責務": {"style": "肩にかかる短い髪と高い小さな二つ結びの定義を返す"},
 #   "処理": ["地肌・前髪・横・短い幕・束を指定する"],
@@ -71,13 +83,15 @@ def tails():
 # }
 def style():
     side = {"name": "side", "w": 0.036, "th": 0.009, "prof": (0.65, 0.4, 1.8), "face": "head",
-            "pts": [(0.066, 0.052, 0.190), (0.100, 0.055, 0.110), (0.110, 0.056, 0.030), (0.106, 0.056, -0.045),
+            "pts": [(0.066, 0.052, 0.190), (0.100, 0.055, 0.110), (0.110, 0.056, 0.030),
+                    (0.106, 0.056, -0.045),
                     (0.086, 0.064, -0.100)]}
     return {"crown": MH.CROWN, "bangs": bangs(), "strands": [MH.FRAME[0], side],
             "curtain": {"az": list(range(62, 299, 12)), "end": -0.090, "w": 0.052}, "bundles": [tails()],
             "nape": -0.095}
 
 
+# ===== 飾り =====
 # {
 #   "責務": {"deco": "×の髪留め、横髪の白い編み紐、ハート、光の輪、跳ね毛、舌を付ける"},
 #   "処理": ["前髪の左右に飾り", "横髪に交差する紐", "頭上に輪と跳ね毛"],
@@ -85,18 +99,22 @@ def style():
 #   "戻り値": []
 # }
 def deco(d, head, face):
+    # 左右の前髪の髪留め
     D.cross_clip(d, 42, 30, (92, 62, 70), 0.034)
     D.heart_clip(d, -42, 26, (232, 70, 130), 0.019)
+    # 玉を3つ並べた飾りと、左右の横髪の留め具を2段ずつ
     for i in range(3):
         D.ball(d, "bead", d.spot(-44 - 3 * i, 14 - 1.5 * i, 0.006)[0], 0.0055, (248, 150, 180))
     for az in (68, -68):
         for el in (6, -14):
             D.cross_clip(d, az, el, (250, 250, 255), 0.026)
+    # 光の輪、アホ毛、結び目、舌
     D.halo(d, (255, 236, 150))
     D.ahoge(d, (184, 214, 252))
     D.tie(d, (0.122, -0.028, 0.180), (210, 110, 150), 0.0, head, 0.0)
     D.tongue(d, face)
 
 
+# ===== 直接実行 =====
 if __name__ == "__main__":
     R.run("jersey_apron", style(), deco)

@@ -1,10 +1,16 @@
+# ===== このファイルの地図 =====
+# 雨のゴシックのキャラの定義。組み立ては chara_preset_run が行う。
+#   style (bangs, front_items, back) / deco (大きいリボンと垂れ)
+
 # 黒紫の風になびく長い髪と青い目の子 (ヘッドドレスは衣装側、大きなリボンはここ)を組み立てる Blender スクリプト。
 # ここは髪型の定義と飾りだけ。組み立ては chara_preset_run.py、房の部品は chara_flow_hair.py。
+# ===== 読み込みの準備と色 =====
 """実行: blender -b -t 2 --factory-startup --python-exit-code 1 --python chara_rain_gothic.py -- [--quick]"""
 # 分けたフォルダのモジュールを読めるようにする
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair",
+        "legacy", "tests")) if p not in _sys.path]
 import os
 import sys
 
@@ -17,6 +23,7 @@ import maid_hair as MH
 # リボンの紺色
 NAVY = (68, 88, 150)
 
+# ===== 前髪 =====
 # {
 #   "責務": {"bangs": "目の間を斜めの毛が横切る長めの前髪の定義を返す"},
 #   "処理": ["束ごとの通る点を並べる"],
@@ -39,6 +46,7 @@ def bangs():
     ]
 
 
+# ===== 顔の横の房と風になびく房 =====
 # {
 #   "責務": {"front_items": "顔の横から流れて風になびく房の定義を返す"},
 #   "処理": ["もみあげ・胸の房・外へ流れる房を並べる"],
@@ -51,17 +59,24 @@ def front_items():
          "pts": [(0.040, 0.064, 0.202), (0.090, 0.072, 0.128), (0.102, 0.062, 0.045), (0.098, 0.064, -0.035),
                  ("clear", 0.086, 0.066, -0.100), ("clear", 0.092, 0.066, -0.170)]},
         {"name": "chest", "w": 0.028, "wave": (0.016, 1.6, 2.0), "coil": (0.012, 0.9, 0.78), "wisps": 3,
-         "pts": [(0.055, 0.045, 0.200), (0.104, 0.045, 0.100), (0.110, 0.048, 0.000), ("clear", 0.108, 0.050, -0.100),
-                 ("clear", 0.126, 0.048, -0.200), ("clear", 0.112, 0.045, -0.300), ("clear", 0.134, 0.040, -0.380)]},
-        {"name": "wind", "w": 0.014, "wave": (0.020, 1.3, 0.0), "coil": (0.016, 1.0, 0.75), "wisps": 3, "side": 1,
-         "pts": [(0.085, 0.000, 0.185), (0.135, -0.010, 0.060), (0.170, -0.020, -0.050), (0.230, -0.040, -0.130),
+         "pts": [(0.055, 0.045, 0.200), (0.104, 0.045, 0.100), (0.110, 0.048, 0.000),
+                 ("clear", 0.108, 0.050, -0.100),
+                 ("clear", 0.126, 0.048, -0.200), ("clear", 0.112, 0.045, -0.300),
+                 ("clear", 0.134, 0.040, -0.380)]},
+        {"name": "wind", "w": 0.014, "wave": (0.020, 1.3, 0.0), "coil": (0.016, 1.0, 0.75), "wisps": 3,
+         "side": 1,
+         "pts": [(0.085, 0.000, 0.185), (0.135, -0.010, 0.060), (0.170, -0.020, -0.050),
+                 (0.230, -0.040, -0.130),
                  (0.300, -0.060, -0.190), (0.370, -0.075, -0.270)]},
-        {"name": "wind2", "w": 0.012, "wave": (0.022, 1.5, 2.2), "coil": (0.018, 1.1, 0.72), "wisps": 2, "side": 1,
-         "pts": [(0.080, -0.030, 0.180), (0.130, -0.050, 0.060), (0.160, -0.070, -0.080), (0.190, -0.100, -0.220),
+        {"name": "wind2", "w": 0.012, "wave": (0.022, 1.5, 2.2), "coil": (0.018, 1.1, 0.72), "wisps": 2,
+         "side": 1,
+         "pts": [(0.080, -0.030, 0.180), (0.130, -0.050, 0.060), (0.160, -0.070, -0.080),
+                 (0.190, -0.100, -0.220),
                  (0.250, -0.120, -0.330), (0.300, -0.130, -0.430)]},
     ]
 
 
+# ===== 後ろ髪 =====
 # {
 #   "責務": {"back": "背中の長い髪を2層で作る"},
 #   "処理": ["太い下の層と波の強い細い層を重ねる"],
@@ -69,12 +84,16 @@ def front_items():
 #   "戻り値": []
 # }
 def back(B):
-    F.back_layer(B, "back_under", {"n": 15, "w": 0.064, "end": -0.62, "spread": 1.0, "depth": 0.0, "drift": 0.32,
+    # 内側は太い房、外側は細く巻きと後れ毛のある房。drift で横へ流す
+    F.back_layer(B, "back_under", {"n": 15, "w": 0.064, "end": -0.62, "spread": 1.0, "depth": 0.0,
+                                   "drift": 0.32,
                                    "amp": 0.024, "cycles": 1.0}, 41)
     F.back_layer(B, "back_over", {"n": 15, "w": 0.028, "end": -0.60, "spread": 1.3, "depth": 0.032,
-                                  "amp": 0.040, "cycles": 1.3, "wisps": 2, "drift": 0.52, "coil": 0.016, "half": 1.08}, 53)
+                                  "amp": 0.040, "cycles": 1.3, "wisps": 2, "drift": 0.52, "coil": 0.016,
+                                  "half": 1.08}, 53)
 
 
+# ===== 髪型全体 =====
 # {
 #   "責務": {"style": "風になびく長い髪の定義を返す"},
 #   "処理": ["地肌・前髪・横・背中を指定する"],
@@ -86,6 +105,7 @@ def style():
         F.crown_strands, lambda B: F.bangs(B, bangs()), lambda B: F.front_locks(B, front_items()), back]}
 
 
+# ===== 飾り =====
 # {
 #   "責務": {"deco": "ヘッドドレス (衣装側) の片側に大きな紺リボンと長い垂れを足す"},
 #   "処理": ["蝶結びを置く", "帯を2本流す"],
@@ -94,14 +114,17 @@ def style():
 # }
 def deco(d, head, face):
     from mathutils import Vector
+    # 頭の片側にリボンを置く
     p, n = d.spot(50, 44, 0.040)
     n = (n + Vector((0, 0.8, 0))).normalized()
     d.V.bow("hd_bow", p, n, 0.056, d.mat(NAVY), tail=1.5, roll=-0.25, group="J_Bip_C_Head", arm=d.arm)
+    # 長さの違う垂れを2本
     for dx, length in ((0.030, 0.30), (0.070, 0.24)):
         FD.strip(d, [p, p + Vector((dx * 0.7, 0.012, -0.07)), p + Vector((dx, 0.020, -length * 0.55)),
                      p + Vector((dx * 0.8, 0.045, -length * 0.8)), p + Vector((dx * 1.5, 0.035, -length))],
                  0.011, NAVY)
 
 
+# ===== 直接実行 =====
 if __name__ == "__main__":
     R.run("rain_gothic", style(), deco)

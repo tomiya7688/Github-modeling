@@ -1,12 +1,17 @@
+# ===== このファイルの地図 =====
+# 開いている .blend のメッシュの要約 (digest) をファイルに書き出す道具。
+
 # {
 #   "責務": { "mesh_digest": "開いている .blend の形状を要約し、分割前後で同じモデルかを比べる" }
 # }
 # 使い方: blender -b model.blend --python tools/mesh_digest.py -- 出力.txt   (2つの出力を diff する)
+# ===== 読み込み =====
 import sys
 
 import bpy
 
 
+# ===== 要約を作る =====
 # {
 #   "責務": { "digest": "全メッシュの名前・頂点数・面数・座標の合計・マテリアル名を行にする" },
 #   "処理": ["オブジェクトを名前順に並べる", "メッシュごとに数値を丸めて1行にする"],
@@ -15,6 +20,7 @@ import bpy
 # }
 def digest():
     lines = []
+    # 名前順に並べて、実行ごとに順番が変わらないようにする
     for o in sorted(bpy.data.objects, key=lambda o: o.name):
         if o.type != "MESH":
             continue
@@ -25,6 +31,7 @@ def digest():
     return lines
 
 
+# ===== 実行 =====
 if __name__ == "__main__":
     out = sys.argv[sys.argv.index("--") + 1]
     with open(out, "w", encoding="utf-8") as fh:

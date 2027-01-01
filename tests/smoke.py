@@ -1,5 +1,10 @@
+# ===== このファイルの地図 =====
+# 反映前の短い確認。main が step で順に実行する:
+#   登録 -> 準備 -> 衣装 -> 髪型 -> キャラ適用 -> 描画 (出力先の指定があるとき)
+
 # 公開しているモデルで着せ替えが一通り動くかを短時間で確かめる。
 # 使い方: blender -b models/base_v2.blend --python-exit-code 1 --python tests/smoke.py -- 画像.png
+# ===== 読み込みと準備 =====
 import math
 import os
 import sys
@@ -14,6 +19,7 @@ import dressup_ui as ui
 FAILED = []
 
 
+# ===== 確認の道具 =====
 # {
 #   "責務": {"step": "1項目を実行して合否を記録する"},
 #   "処理": ["実行する", "例外なら内容を表示して失敗に数える"],
@@ -40,6 +46,7 @@ def armature():
     return next(o for o in bpy.data.objects if o.type == "ARMATURE")
 
 
+# ===== 描画 =====
 # {
 #   "責務": {"render_front": "正面の全身を1枚描く"},
 #   "処理": ["カメラを用意する", "正面に置いて描画する"],
@@ -51,6 +58,7 @@ def render_front(path):
     if not scene.camera:
         scene.camera = bpy.data.objects.new("smoke_cam", bpy.data.cameras.new("smoke_cam"))
         scene.collection.objects.link(scene.camera)
+    # カメラが無ければ作る
     cam = scene.camera
     # GPU が無い環境でも描けるように Cycles (CPU) で少ないサンプルにする
     scene.render.engine, scene.cycles.samples = "CYCLES", 8
@@ -61,6 +69,7 @@ def render_front(path):
     bpy.ops.render.render(write_still=True)
 
 
+# ===== 確認する項目 =====
 # {
 #   "責務": {"main": "準備から描画までを順に確かめる"},
 #   "処理": ["登録と準備", "衣装・髪・キャラの切り替え", "描画", "失敗があれば終了コード1"],
@@ -68,6 +77,7 @@ def render_front(path):
 #   "戻り値": []
 # }
 def main():
+    # 順に実行し、失敗があっても最後まで進む
     step("register", ui.register)
     step("setup", ui.setup)
     step("outfit", lambda: ui.set_outfit(armature(), "preset_school"))

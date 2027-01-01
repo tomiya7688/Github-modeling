@@ -1,10 +1,16 @@
+# ===== このファイルの地図 =====
+# 雪の部屋着のキャラの定義。組み立ては chara_preset_run が行う。
+#   style (bangs, 横の房, 後ろ髪2層) / deco (髪飾り)
+
 # 銀の長い髪・青い瞳・雪豹の耳と尻尾の子を組み立てる Blender スクリプト。
 # ここは髪型の定義と飾りだけ。組み立ては chara_preset_run.py、服は templates/preset_snow_lounge.py。
+# ===== 読み込みの準備 =====
 """実行: blender -b -t 2 --factory-startup --python-exit-code 1 --python chara_snow_lounge.py -- [--quick]"""
 # 分けたフォルダのモジュールを読めるようにする
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair",
+        "legacy", "tests")) if p not in _sys.path]
 import os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -13,6 +19,7 @@ import chara_preset_deco as D
 import maid_hair as MH
 
 
+# ===== 前髪 =====
 # {
 #   "責務": {"bangs": "片側へ流れ、両目の上で止まる前髪の定義を返す"},
 #   "処理": ["眉間へ落ちる流れの束と左右の束を並べる"],
@@ -34,6 +41,7 @@ def bangs():
     ]
 
 
+# ===== 髪型全体 =====
 # {
 #   "責務": {"style": "腿まで届く銀の長い髪の定義を返す"},
 #   "処理": ["地肌・前髪・横・背中2層を指定する"],
@@ -41,16 +49,22 @@ def bangs():
 #   "戻り値": {"style": "髪型の定義"}
 # }
 def style():
+    # 横の房
     side = {"name": "side", "w": 0.034, "th": 0.008, "prof": (0.6, 0.35, 1.4), "gap": 0.018,
-            "pts": [(0.070, 0.036, 0.185), (0.110, 0.036, 0.085), (0.116, 0.040, -0.030), ("clear", 0.118, 0.045, -0.130),
-                    ("clear", 0.135, 0.045, -0.230), ("clear", 0.128, 0.040, -0.340), ("clear", 0.155, 0.035, -0.430)]}
-    back = dict(MH.BACK, n=19, half=0.104, end=-0.66, spread=1.10, amp=0.018, flick=0.25, ripple=0.8, ragged=0.8,
+            "pts": [(0.070, 0.036, 0.185), (0.110, 0.036, 0.085), (0.116, 0.040, -0.030),
+                    ("clear", 0.118, 0.045, -0.130),
+                    ("clear", 0.135, 0.045, -0.230), ("clear", 0.128, 0.040, -0.340),
+                    ("clear", 0.155, 0.035, -0.430)]}
+    # 共通の後ろ髪を元に長くし、内側にもう1層を足す
+    back = dict(MH.BACK, n=19, half=0.104, end=-0.66, spread=1.10, amp=0.018, flick=0.25, ripple=0.8,
+                ragged=0.8,
                 w=(0.052, 0.066), thin=0.75, curl=(-20, -12, 0, 12, 20), curl_from=0.80, prof=(0.5, 0.5, 2.6))
     inner = dict(back, name="inner", seed=29, n=12, half=0.096, end=-0.54, spread=0.8)
     return {"crown": MH.CROWN, "bangs": bangs(), "strands": [MH.FRAME[0], side], "sheets": [back, inner],
             "nape": -0.16}
 
 
+# ===== 飾り =====
 # {
 #   "責務": {"deco": "青い髪留め、左右の青い小リボン、真珠の耳飾りを付ける"},
 #   "処理": ["前髪に髪留め", "耳の下にリボンと真珠"],
@@ -58,12 +72,15 @@ def style():
 #   "戻り値": []
 # }
 def deco(d, head, face):
+    # 片側に2本のピン
     D.clip(d, 40, 24, (120, 150, 200), 24, 0.040, 0.0040)
     D.clip(d, 40, 19, (170, 196, 234), 24, 0.032, 0.0028)
+    # 左右に小リボンと真珠
     for s in (1, -1):
         D.ribbon(d, s * 74, 30, (132, 168, 224), 0.017, 0.7)
         D.ball(d, "pearl", d.spot(s * 70, 34, 0.020)[0], 0.0058, (255, 255, 255))
 
 
+# ===== 直接実行 =====
 if __name__ == "__main__":
     R.run("snow_lounge", style(), deco)

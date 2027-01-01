@@ -1,3 +1,13 @@
+# ===== このファイルの地図 =====
+# 髪型の定義から房を作る共通部分。
+# 流れ: Builder(...) -> build() -> materials() -> Locks.mesh()
+#   build の順: crown (つむじ) -> pull (結び目へ) -> curtain (ボブの幕) -> bangs (前髪)
+#               -> strands (横) -> bundles (束。bundle -> bundle_point) -> sheets (背中) -> cap (地肌の殻)
+#   房1本  : Locks.add (_ring, _vert, uv_at, _faces)
+#   位置計算: P, stretch, dome_y, front, on_dome, radial, facing, clear_front
+#   テクスチャ: paint (paint_streaks, stripe, paint_halo)
+#   形の関数: smooth, prof, curled
+#
 # 区分ごとの定義から髪の房のメッシュを組み立てる共通コード (髪型の生成エンジン)。
 # テクスチャの塗り、房の形状、地肌・前髪・横髪・束・背中の幕の配置を担当する。
 """髪型の定義 (区分ごとの塊) から髪を作る共通部分。作り方の考え方は docs/hair_guide.md。
@@ -11,18 +21,22 @@
 # 分けたフォルダのモジュールを読めるようにする
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair",
+        "legacy", "tests")) if p not in _sys.path]
+# ===== 読み込みと定数 =====
 import bpy, bmesh, math, random
 import numpy as np
 from mathutils import Vector, Matrix
 
 HEAD_BONE = "J_Bip_C_Head"
 # 頭の髪の外形 (楕円体): 中心の高さと半径 (幅 / 前 / 後ろ / 上)
+# 頭の楕円体の中心の高さと半径 (横, 前, 後ろ, 上下)
 CZ, RX, RYF, RYB, RZ = 0.085, 0.112, 0.108, 0.118, 0.132
 BANG_FLOOR = 0.052          # 前髪の下限 (目の間まで。これより下げると鼻と口にかかる)
 RING = 10                   # 房の断面の頂点数
 
 
+# ===== テクスチャ =====
 # {
 #   "責務": {"smooth": "0〜1 の値を滑らかな S 字に変換する"},
 #   "処理": ["0〜1 に切って3次式を掛ける"],
@@ -43,6 +57,7 @@ def smooth(t):
 # }
 def stripe(img, v, u, rnd, c, width, col, amount, lo, hi):
     wob = c + 0.06 * np.sin(v * rnd.uniform(5, 11) + rnd.uniform(0, 6))
+    # 筋を少し揺らし、上下の端はぼかして重ねる
     m = np.clip(1 - np.abs(u[None, :] - wob[:, None]) / width, 0, 1)
     fade = np.clip((v - lo) / 0.08, 0, 1) * np.clip((hi - v) / 0.12, 0, 1)
     m = (m * fade[:, None] * amount)[..., None]
@@ -56,11 +71,14 @@ def stripe(img, v, u, rnd, c, width, col, amount, lo, hi):
 #   "戻り値": []
 # }
 def paint_streaks(img, v, u, rnd, pal):
+    # 濃い筋2本と明るい筋2本を、位置を乱数でずらして描く
     dark = np.array(pal["dark"], np.float32) / 255
     light = np.array(pal["light"], np.float32) / 255
-    stripe(img, v, u, rnd, rnd.uniform(-0.6, -0.3), 0.10, dark, 0.75, rnd.uniform(0, 0.2), rnd.uniform(0.6, 1.1))
+    stripe(img, v, u, rnd, rnd.uniform(-0.6, -0.3), 0.10, dark, 0.75, rnd.uniform(0, 0.2),
+           rnd.uniform(0.6, 1.1))
     stripe(img, v, u, rnd, rnd.uniform(0.35, 0.65), 0.07, dark, 0.60, rnd.uniform(0.2, 0.5), 1.1)
-    stripe(img, v, u, rnd, rnd.uniform(-0.15, 0.25), 0.22, light, 0.55, rnd.uniform(0.0, 0.3), rnd.uniform(0.5, 0.9))
+    stripe(img, v, u, rnd, rnd.uniform(-0.15, 0.25), 0.22, light, 0.55, rnd.uniform(0.0, 0.3),
+           rnd.uniform(0.5, 0.9))
     stripe(img, v, u, rnd, rnd.uniform(0.1, 0.4), 0.05, light, 0.85, rnd.uniform(0.3, 0.6), 1.05)
 
 
@@ -73,6 +91,7 @@ def paint_streaks(img, v, u, rnd, pal):
 def paint_halo(img, v, u, rnd, n, ring_v, pal):
     # 天使の輪: 高さ一定の、縦にぎざぎざした光 (画像の行 = 高さ)
     rows = v[:, None]
+    # ぎざぎざの高さと、横で変わる太さを持つ帯にする
     zig = 0.009 * np.sin(u * 7 + n * 1.7) + 0.006 * np.sin(u * 17 + n)
     half = 0.016 * np.clip(1 - np.abs(u + rnd.uniform(-0.2, 0.2)) * 0.85, 0.15, 1)
     m = np.clip(1.4 - np.abs(rows - ring_v - zig[None, :]) / half[None, :], 0, 1)[..., None]
@@ -89,6 +108,7 @@ def paint(V, name, seed, ring_v, pal):
     """縦 = 高さ (上が画像の上)、横 = 房の幅。4 種類の筋を横に並べる。"""
     rnd = random.Random(seed)
     # 画像の高さ、1パターンの幅、パターン数
+    # 根元から毛先への階調を土台にして、4パターンを横に並べる
     h, w, nvar = 512, 96, 4
     v = np.linspace(0, 1, h)          # 0 = 上
     cols = np.array(pal["grad"], np.float32) / 255
@@ -102,6 +122,7 @@ def paint(V, name, seed, ring_v, pal):
     return V.new_img(name, a)
 
 
+# ===== 房の入れ物 =====
 # ---------------------------------------------------------------- 房
 # {
 #   "責務": {"Locks": "房を1つのメッシュにためる"},
@@ -192,6 +213,7 @@ class Locks:
         base = len(self.verts)
         var = self.rnd.randrange(4)
         prev_s = None
+        # 根元と先端を除く各点に、向きと太さに合わせた断面の輪を置く
         for i in range(1, n - 1):
             t = lens[i] / lens[-1]
             # T: 進行方向、N: 表の向き、S: 幅方向
@@ -205,6 +227,7 @@ class Locks:
             k = max(profile(t), 0.03)
             w, th = width * k / 2, thick * (0.35 + 0.65 * k) / 2 * min(1, k * 2.5)
             self._ring(path[i], S, N, w, th, cup, var)
+        # 両端を1点で閉じて、房の名前と頂点範囲を覚える
         r0 = len(self.verts)
         self._vert(path[0], var, 0)
         r1 = len(self.verts)
@@ -226,6 +249,7 @@ class Locks:
         for p in me.polygons:
             p.use_smooth = True
             for li in p.loop_indices:
+                # UV を設定してから法線をそろえる
                 uv.data[li].uv = self.uvs[me.loops[li].vertex_index]
         bm = bmesh.new()
         bm.from_mesh(me)
@@ -235,11 +259,13 @@ class Locks:
         me.materials.append(material)
         o = bpy.data.objects.new(name, me)
         bpy.context.collection.objects.link(o)
+        # 房ごとの頂点グループを付ける
         for gname, a, b in self.groups:
             o.vertex_groups.new(name="lock_" + gname).add(range(a, b), 1.0, "REPLACE")
         return o
 
 
+# ===== 形の関数 =====
 # {
 #   "責務": {"prof": "房の幅の変化を表す関数を作る"},
 #   "処理": ["根元・最大位置・先細りを持つ関数を返す"],
@@ -271,6 +297,7 @@ def curled(ctrl, start, angle):
     """毛先 (start より先) を正面から見た面内でゆるく曲げる。angle > 0 は +x の下向きを外上へ。"""
     n = len(ctrl)
     new = [ctrl[0]]
+    # start より先の区間を、先ほど大きく回して積み直す
     for i in range(1, n):
         f = max(0.0, (i / (n - 1) - start) / (1 - start))
         R = Matrix.Rotation(math.radians(-angle) * f ** 1.3, 3, "Y")
@@ -278,6 +305,7 @@ def curled(ctrl, start, angle):
     return new
 
 
+# ===== 組み立て役 =====
 # ---------------------------------------------------------------- 組み立て
 # {
 #   "責務": {"Builder": "髪型の定義から頭の髪と長い髪を組み立てる"},
@@ -292,6 +320,7 @@ class Builder:
     #   "戻り値": []
     # }
     def __init__(self, V, head, face, body, style, length=1.0, volume=1.0, spread=1.0, bang=1.0):
+        # 倍率と頭の位置を保持し、顔と体の当たり判定を作る
         self.V, self.style = V, style
         self.len, self.vol, self.spr, self.bang = length, volume, spread, bang
         self.wk = math.sqrt(volume)              # 房の幅と厚みの倍率
@@ -305,6 +334,7 @@ class Builder:
         self.A = Locks(V, self.z_top, self.z_bot, 5)     # 頭に付く髪
         self.B = Locks(V, self.z_top, self.z_bot, 9)     # 長く垂れる髪 (別オブジェクト)
 
+    # ===== 位置と向きの計算 =====
     # {
     #   "責務": {"P": "頭からの相対座標を世界座標にする"},
     #   "処理": ["原点に足す"],
@@ -335,6 +365,7 @@ class Builder:
         q = 1 - (x / (RX + pad)) ** 2 - ((z - CZ) / (RZ + pad)) ** 2
         return side * ((RYF if side > 0 else RYB) + pad) * math.sqrt(max(q, 0.0))
 
+    # ===== 顔や体を避ける点 =====
     # {
     #   "責務": {"front": "額の前を通る点を返す"},
     #   "処理": ["外形に浮きを足し、顔の面がより前なら合わせる"],
@@ -399,6 +430,7 @@ class Builder:
             y = max(y, hit[0].y - self.head.y + gap)
         return self.P(x, y, z)
 
+    # ===== 地肌の房 =====
     # ---- 地肌の流れ (1): つむじから放射
     # {
     #   "責務": {"crown": "つむじから放射する地肌の房を作る"},
@@ -411,6 +443,7 @@ class Builder:
         if not c:
             return
         od = self.on_dome
+        # 周囲の房。方位ごとに頭頂から生え際まで、少しねじりながら置く
         for i, (az, end) in enumerate(c["radial"]):
             tw = c["twist"] if az < 180 else -c["twist"]
             pad = 0.003 + 0.0025 * (i % 2)
@@ -418,9 +451,12 @@ class Builder:
                    od(az + tw, (30 + end) / 2, pad), od(az + tw * 1.4, end, pad - 0.004)]
             self.A.add("crown%02d" % i, pts, c["w"], 0.008, self.radial, prof(0.3, 0.55, 2.2), 8, cup=0.25)
         for i, az in enumerate(c["top"]):                  # 前頭部 (前髪の根元を覆う)
-            pts = [od(az * 0.3 + 6, 87, 0.002), od(az * 0.8, 66, 0.006), od(az, 46, 0.006), od(az * 1.12, 31, 0.004)]
-            self.A.add("top%d" % i, pts, c["w"] - 0.003, 0.007, self.radial, prof(0.35, 0.5, 2.4), 8, cup=0.25)
+            pts = [od(az * 0.3 + 6, 87, 0.002), od(az * 0.8, 66, 0.006), od(az, 46, 0.006),
+                   od(az * 1.12, 31, 0.004)]
+            self.A.add("top%d" % i, pts, c["w"] - 0.003, 0.007, self.radial, prof(0.35, 0.5, 2.4), 8,
+                       cup=0.25)
 
+    # ===== 結び目へ引き上げる房 =====
     # ---- 地肌の流れ (2): 生え際から結び目へ引き上げる
     # {
     #   "責務": {"pull": "生え際から結び目へ引き上げる房を作る"},
@@ -444,6 +480,7 @@ class Builder:
             return Vector((math.cos(e) * math.sin(a), math.cos(e) * math.cos(a), math.sin(e)))
 
         tie = unit(180, c["tie"])
+        # 生え際の点から結び目まで、球面をたどって5点を取る
         for i, (az, el) in enumerate(c["from"]):
             pts = []
             for k in range(5):
@@ -452,6 +489,7 @@ class Builder:
                                         0.003 + 0.0025 * (i % 2) + (0.002 if 0 < k < 4 else 0)))
             self.A.add("pull%02d" % i, pts, c["w"], 0.008, self.radial, prof(0.4, 0.45, 2.4), 8, cup=0.25)
 
+    # ===== ボブの幕 =====
     # ---- 短い幕: 頭をぐるりと下り、毛先は内へ (ボブ)
     # {
     #   "責務": {"curtain": "毛先が内へ向かう短い幕を作る"},
@@ -464,18 +502,22 @@ class Builder:
         if not c:
             return
         end = self.stretch(c["end"], 0.03)
+        # 方位ごとに頭に沿って下り、毛先を内側へ入れる
         for i, az in enumerate(c["az"]):
             a = math.radians(az)
             pad = (0.006 + 0.004 * (i % 2)) * self.vol
             z1 = end + (i % 3) * 0.006
-            r = lambda k, z: self.P(RX * k * math.sin(a), (RYF if math.cos(a) > 0 else RYB) * k * math.cos(a), z)
+            r = lambda k, z: self.P(RX * k * math.sin(a), (RYF if math.cos(a) > 0 else RYB) * k * math.cos(a),
+                                    z)
             k = 1 + 0.12 * (self.spr - 1) + 0.05 * (self.vol - 1)
-            pts = [self.on_dome(az, 70, pad * 0.3), self.on_dome(az, 38, pad), self.on_dome(az, 6, pad + 0.004),
+            pts = [self.on_dome(az, 70, pad * 0.3), self.on_dome(az, 38, pad),
+                   self.on_dome(az, 6, pad + 0.004),
                    r(1.14 * k, 0.085 + (z1 - 0.085) * 0.62), r(1.06 * k, 0.085 + (z1 - 0.085) * 0.90),
                    r(0.82 * k, z1)]
             self.A.add("curtain%02d" % i, pts, c["w"] * self.wk, 0.011 * self.wk, self.radial,
                        prof(0.35, 0.55, 2.6), 8, cup=0.3)
 
+    # ===== 前髪と横の房 =====
     # ---- 前髪 (名前, 根元 x, [(x, z) ...], 幅, 浮き)
     # {
     #   "責務": {"bangs": "前髪の房を作る"},
@@ -499,13 +541,15 @@ class Builder:
     #   "戻り値": []
     # }
     def strands(self):
+        # 右側の定義を左右に写して作る
         for st in self.style.get("strands", []):
             z0 = st.get("z0", -0.05)
             for s, k in ((1, "r"), (-1, "l")):
                 ctrl = []
                 for p in st["pts"]:
                     if p[0] == "clear":
-                        ctrl.append(self.clear_front(s * p[1], p[2], self.stretch(p[3], z0), st.get("gap", 0.012)))
+                        ctrl.append(self.clear_front(s * p[1], p[2], self.stretch(p[3], z0),
+                                                     st.get("gap", 0.012)))
                     else:
                         ctrl.append(self.P(s * p[0], p[1], self.stretch(p[2], z0)))
                 if st.get("face") == "head":
@@ -515,6 +559,7 @@ class Builder:
                 self.A.add(st["name"] + "_" + k, ctrl, st["w"] * self.wk, st["th"] * self.wk, out,
                            prof(*st["prof"]), 12)
 
+    # ===== 束 =====
     # ---- 束 (芯の線のまわりに房を置く塊: ツインテール・ポニーテール)
     # {
     #   "責務": {"bundles": "束の定義ごとに房の塊を作る"},
@@ -527,6 +572,7 @@ class Builder:
             for s, sk in (((1, "r"), (-1, "l")) if bd.get("mirror", True) else ((1, "c"),)):
                 self.bundle(bd, s, sk)
 
+    # 束の中の1点: 芯の位置に、太さ・寄せ・波・外はねを足す
     # {
     #   "責務": {"bundle_point": "束の房が通る1点を求める"},
     #   "処理": ["芯の位置と断面の向きを求める", "寄せ・波・外はねを足す"],
@@ -555,6 +601,7 @@ class Builder:
         p.z += abs(lk.get("flare", 0.0)) * 0.55 * end ** 2
         return p
 
+    # ===== 束を作る =====
     # {
     #   "責務": {"bundle": "束を1つ作る"},
     #   "処理": ["芯の曲線を作る", "房ごとに点を求め必要なら曲げて追加する"],
@@ -568,6 +615,7 @@ class Builder:
         path = self.V.bez(spine, 24)
         ts, rs = zip(*bd["radius"])
         N = bd.get("points", 13)
+        # 房ごとに点を求め、指定があれば毛先を曲げて追加する
         for lk in bd["locks"](s, sk):
             ang, length = lk["ang"], lk["len"]
             ctrl = [self.bundle_point(bd, lk, s, path, ts, rs, length * i / (N - 1)) for i in range(N)]
@@ -581,12 +629,14 @@ class Builder:
             #   "戻り値": {"direction": "向き"}
             # }
             def out(p, t, ang=ang, s=s):
-                return Vector((s * math.cos(ang) * 0.5 + s * bd.get("side", 0.15), bd.get("front", 0.8), 0.15))
+                return Vector((s * math.cos(ang) * 0.5 + s * bd.get("side", 0.15), bd.get("front", 0.8),
+                               0.15))
 
             w = lk["w"] * self.wk
             self.B.add(lk["name"], ctrl, w, max(0.0035, w * 0.28), out, prof(0.22, 0.42, bd.get("tip", 1.5)),
                        lk.get("samples", 5), cup=0.28)
 
+    # ===== 背中の幕 =====
     # ---- 背中を流れる幕
     # {
     #   "責務": {"sheets": "背中を流れる幕の房を作る"},
@@ -606,11 +656,13 @@ class Builder:
                 u = i / (n - 1) * 2 - 1
                 g = i % 3
                 x0 = u * sh["half"]
-                zend = sh["end"] - 0.07 * (g == 0) + 0.06 * (g == 2) + rnd.uniform(-0.03, 0.03) * sh.get("ragged", 1.0)
+                zend = sh["end"] - 0.07 * (g == 0) + 0.06 * (g == 2) + rnd.uniform(-0.03,
+                        0.03) * sh.get("ragged", 1.0)
                 zend = self.stretch(zend, 0.02)
                 ph = g * 0.8 + u * 1.3
                 ctrl = [self.P(x0 * 0.4, self.dome_y(x0 * 0.4, 0.19, -1, 0.004), 0.19),
                         self.P(x0, self.dome_y(x0, 0.085, -1, 0.006), 0.085)]
+                # 下へ行くほど広げて波打たせ、服の外を通る奥行きにする
                 for k in range(1, 9):
                     t = k / 8
                     z = 0.02 + (zend - 0.02) * t
@@ -621,15 +673,18 @@ class Builder:
                     y += -0.012 * g * self.vol + 0.012 * math.sin(t * 9 + ph) * t * sh.get("ripple", 1.0) \
                         + 0.035 * u * u * t
                     ctrl.append(Vector((x, min(y, head.y - 0.075), wz)))
-                ctrl[-1].x += math.copysign(0.03 + 0.02 * (g == 1), u if u else 1) * (1 if g != 2 else -0.6) * sh["flick"]
+                ctrl[-1].x += math.copysign(0.03 + 0.02 * (g == 1),
+                                            u if u else 1) * (1 if g != 2 else -0.6) * sh["flick"]
                 ctrl[-1].z += 0.02 * (g == 1) * min(1.0, sh["flick"])
                 if sh.get("curl"):                                # 大束 (隣り合う房) ごとに同じ向きへ
                     big = min(int((u + 1) / 2 * len(sh["curl"])), len(sh["curl"]) - 1)
                     ctrl = curled(ctrl, sh.get("curl_from", 0.72), sh["curl"][big])
                 w = rnd.uniform(*sh["w"]) * (sh["thin"] if g == 2 else 1) * self.wk
                 self.B.add("%s%02d" % (sh["name"], i), ctrl, w, 0.011 * self.wk,
-                           lambda p, t: Vector((p.x * 2, -1, 0.15)), prof(*sh.get("prof", (0.5, 0.45, 1.6))), 6, cup=0.3)
+                           lambda p, t: Vector((p.x * 2, -1, 0.15)), prof(*sh.get("prof", (0.5, 0.45, 1.6))),
+                           6, cup=0.3)
 
+    # ===== 地肌の殻 =====
     # ---- 頭皮の殻 (房の隙間を埋める)
     # {
     #   "責務": {"cap": "房の隙間を埋める頭皮の殻を作る"},
@@ -642,6 +697,7 @@ class Builder:
         # nu: 周方向、nv: 縦方向の分割数
         nu, nv = 48, 24
         cv, cf, cu = [], [], []
+        # 周方向と縦方向の格子点を頭の少し内側に置く
         for j in range(nv + 1):
             for i in range(nu):
                 az = 360 * i / nu
@@ -651,6 +707,7 @@ class Builder:
                 p = self.on_dome(az, el, -0.001)
                 cv.append(p)
                 cu.append(A.uv_at(p, 2, 0.83 * math.sin(math.radians(az) * 9)))
+        # 隣り合う点を四角の面でつなぎ、最後に房の入れ物へ足す
         for j in range(nv):
             for i in range(nu):
                 a, b = j * nu + i, j * nu + (i + 1) % nu
@@ -662,6 +719,7 @@ class Builder:
         A.faces += [tuple(base + i for i in f) for f in cf]
         A.groups.append(("cap", base, len(A.verts)))
 
+    # ===== 全体を作る順番 =====
     # {
     #   "責務": {"build": "全区分の房を作る"},
     #   "処理": ["地肌・幕・前髪・横・束・背中・殻の順に作る"],
@@ -679,6 +737,7 @@ class Builder:
         self.cap()
         return self.A, self.B
 
+    # ===== 材質 =====
     # {
     #   "責務": {"materials": "頭の髪と長い髪の材質を作る"},
     #   "処理": ["テクスチャを塗り影の違う2材質を作る"],
@@ -691,5 +750,6 @@ class Builder:
         ring_v = (self.z_top - (self.head.z + 0.153)) / (self.z_top - self.z_bot)
         img = paint(self.V, prefix + "hair_tex", seed, ring_v, pal)
         head = self.V.toon(prefix + "hair", img, shadow=pal["shadow"], rim=0.22, lit_range=(-0.1, 0.35))
-        back = self.V.toon(prefix + "back_hair", img, shadow=pal["shadow_back"], rim=0.3, lit_range=(0.0, 0.45))
+        back = self.V.toon(prefix + "back_hair", img, shadow=pal["shadow_back"], rim=0.3,
+                           lit_range=(0.0, 0.45))
         return head, back

@@ -1,3 +1,11 @@
+# ===== このファイルの地図 =====
+# vr_body と vr_pose のテストと比較画像。
+# 実行順: test (素体ごと) -> test_ui -> test_pose -> (--render の時) render, render_pose
+# test      : _test_ratios, _test_height, _test_shape_keys, _test_fit, _test_fill_skin
+# test_pose : _raw_penetration, _test_fixed_poses, _test_animation, _test_pose_after_resize
+# render    : _render_compare, _render_views, _render_filled
+# render_pose: _render_pose_sheet, _render_anim_sheet
+
 # vr_body の検査と比較画像の出力 (Blender 上で実行する)。
 # 体型調整、測定、UI、ポーズ時の突き抜けを確かめる。
 """vr_body の検査と比較画像。
@@ -6,7 +14,9 @@
 # 分けたフォルダのモジュールを読めるようにする
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair",
+        "legacy", "tests")) if p not in _sys.path]
+# ===== 読み込みと引数 =====
 import math
 import os
 import sys
@@ -23,6 +33,7 @@ OUT = os.path.join(HERE, "output", "vr_body")
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 
 
+# ===== 形の控えと比較 =====
 # {
 #   "責務": {"snapshot": "全メッシュと骨の座標を控える"},
 #   "処理": ["頂点・表情キー・骨の位置を辞書にする"],
@@ -51,6 +62,7 @@ def max_diff(a, b):
     return max(float(np.abs(a[k] - b[k]).max()) for k in a)
 
 
+# ===== 体型の検査 =====
 # {
 #   "責務": {"test": "1つの素体の体型調整を検査する"},
 #   "処理": ["読み込んで無変更を確かめる", "倍率・身長・表情・寸法合わせ・肌塗りを順に調べる"],
@@ -71,6 +83,7 @@ def test(base):
     _test_fill_skin(arm)
 
 
+# ===== 倍率と身長 =====
 # {
 #   "責務": {"_test_ratios": "各倍率で寸法が増減することを確かめる"},
 #   "処理": ["項目ごとに3つの値を適用して測る"],
@@ -107,6 +120,7 @@ def _test_height(arm, m0):
         assert abs(zmin) < 0.005, zmin
 
 
+# ===== 表情キー =====
 # {
 #   "責務": {"_test_shape_keys": "表情キーが頭の倍率に従うことを確かめる"},
 #   "処理": ["頭を拡大して差分の比を調べる", "元に戻ることを確かめる"],
@@ -128,6 +142,7 @@ def _test_shape_keys(arm, s0):
     assert max_diff(s0, snapshot(arm)) < 2e-5, "reset"
 
 
+# ===== cm 指定と肌塗り =====
 # {
 #   "責務": {"_test_fit": "cm 指定の合わせ込みを確かめる"},
 #   "処理": ["目標を作って fit し差を調べる"],
@@ -155,6 +170,7 @@ def _test_fill_skin(arm):
     assert max(vb.skin_holes(arm).values()) == 0, vb.skin_holes(arm)
 
 
+# ===== UI =====
 # {
 #   "責務": {"test_ui": "体型 UI の操作を検査する"},
 #   "処理": ["登録してプロパティとボタンを操作する", "解除する"],
@@ -165,6 +181,7 @@ def test_ui():
     vb.register()
     arm = vb.load()
     pr = bpy.context.scene.vrb
+    # 値を変えると保存されること、測定→合わせ込み→戻すが効くこと
     pr.hip = 1.3
     assert abs(arm["vrb_params"]["hip"] - 1.3) < 1e-6
     bpy.ops.vrb.action(mode="measure")
@@ -176,6 +193,7 @@ def test_ui():
     vb.unregister()
 
 
+# ===== ポーズ =====
 # {
 #   "責務": {"test_pose": "ポーズ時の突き抜けと追従を検査する"},
 #   "処理": ["対策前を測る", "スカート設定後にポーズ・アニメ・体型変更を調べる"],
@@ -196,6 +214,7 @@ def test_pose(base):
     _test_pose_after_resize(arm, base)
 
 
+# ===== 突き抜けの測定 =====
 # {
 #   "責務": {"_raw_penetration": "対策前の突き抜け点数を測る"},
 #   "処理": ["全ポーズをスカートなしで付けて測る"],
@@ -210,6 +229,7 @@ def _raw_penetration(arm):
     return raw
 
 
+# ===== 固定ポーズ =====
 # {
 #   "責務": {"_test_fixed_poses": "対策後の突き抜けを確かめる"},
 #   "処理": ["肌を隠して全ポーズを測る"],
@@ -222,10 +242,12 @@ def _test_fixed_poses(arm, base, raw):
     for name in vp.POSES:
         vp.pose(arm, name)
         fixed[name] = vp.penetration(arm)
-    print("PEN", base, "hidden", n_hidden, {n: (raw[n], fixed[n]["count"], fixed[n]["max_mm"]) for n in fixed})
+    print("PEN", base, "hidden", n_hidden, {n: (raw[n], fixed[n]["count"],
+                                                fixed[n]["max_mm"]) for n in fixed})
     assert fixed["stand"]["count"] <= 10, fixed["stand"]
 
 
+# ===== アニメーション =====
 # {
 #   "責務": {"_test_animation": "アニメーション中の突き抜けを測る"},
 #   "処理": ["3フレームおきに測って最悪を出す", "アニメとポーズを消す"],
@@ -245,6 +267,7 @@ def _test_animation(arm, base):
     vp.clear_pose(arm)
 
 
+# ===== 体型変更との併用 =====
 # {
 #   "責務": {"_test_pose_after_resize": "骨を追加した後も体型変更できることを確かめる"},
 #   "処理": ["肌の非表示を解く", "体型を変えて座標とポーズを調べる"],
@@ -261,6 +284,7 @@ def _test_pose_after_resize(arm, base):
     print("PEN_BIG", base, vp.penetration(arm))
 
 
+# ===== 描画の準備 =====
 # ---------------------------------------------------------------- 比較画像
 # {
 #   "責務": {"setup_scene": "比較画像用のシーンを用意する"},
@@ -276,6 +300,7 @@ def setup_scene():
     sc.render.threads_mode = "FIXED"
     sc.render.threads = 2
     sc.view_settings.view_transform = "Standard"
+    # 背景色と平行投影のカメラ
     w = bpy.data.worlds.new("w")
     sc.world = w
     w.use_nodes = True
@@ -290,6 +315,7 @@ def setup_scene():
             o.hide_render = True
 
 
+# ===== 撮影 =====
 # {
 #   "責務": {"shot": "指定の向きから1枚レンダリングする"},
 #   "処理": ["カメラを向きと高さに合わせて書き出す"],
@@ -311,6 +337,7 @@ def shot(path, view="front", height=1.9, res=(360, 700)):
     bpy.ops.render.render(write_still=True)
 
 
+# ===== 画像の結合 =====
 # {
 #   "責務": {"grid": "画像を格子状に並べて保存する"},
 #   "処理": ["画像を読んで左上から順に配置する"],
@@ -322,6 +349,7 @@ def grid(out, files, cols):
     for f in files:
         i = bpy.data.images.load(f)
         w, h = i.size
+        # 画像を読み込み、左上から順に格子へ並べる
         ims.append(np.array(i.pixels[:], np.float32).reshape(h, w, 4))
         bpy.data.images.remove(i)
     h, w = ims[0].shape[:2]
@@ -337,6 +365,7 @@ def grid(out, files, cols):
     o.save()
 
 
+# ===== 体型の比較画像 =====
 # {
 #   "責務": {"render": "体型の比較画像を出力する"},
 #   "処理": ["撮影関数を用意する", "項目比較・全方向・素体の画像を作る"],
@@ -369,6 +398,7 @@ def render():
         _render_filled(one, arm, mix)
 
 
+# ===== 項目ごとの比較 =====
 # {
 #   "責務": {"_render_compare": "項目ごとの小・標準・大の比較画像を作る"},
 #   "処理": ["2ページに分けて並べる"],
@@ -392,6 +422,7 @@ def _render_compare(one):
         grid(os.path.join(OUT, f"compare{page + 1}.png"), files, 6)
 
 
+# ===== 混合体型 =====
 # {
 #   "責務": {"_render_views": "標準と混合体型を4方向で並べる"},
 #   "処理": ["撮って格子にする"],
@@ -399,10 +430,12 @@ def _render_compare(one):
 #   "戻り値": []
 # }
 def _render_views(one, mix):
-    files = [one(t, v, **kw) for t, kw in (("std", {}), ("mix", mix)) for v in ("front", "angle", "side", "back")]
+    files = [one(t, v, **kw) for t, kw in (("std", {}), ("mix", mix)) for v in ("front", "angle", "side",
+            "back")]
     grid(os.path.join(OUT, "views.png"), files, 4)
 
 
+# ===== 肌塗り =====
 # {
 #   "責務": {"_render_filled": "肌を塗った素体の画像を作る"},
 #   "処理": ["肌を一色にして前後を撮る"],
@@ -416,6 +449,7 @@ def _render_filled(one, arm, mix):
     grid(os.path.join(OUT, "filled.png"), files, 4)
 
 
+# ===== ポーズの比較画像 =====
 # {
 #   "責務": {"render_pose": "ポーズの比較画像を出力する"},
 #   "処理": ["スカートと肌隠しを設定する", "ポーズ一覧とアニメの画像を作る"],
@@ -446,6 +480,7 @@ def render_pose():
         _render_anim_sheet(arm, one)
 
 
+# ===== ポーズ一覧 =====
 # {
 #   "責務": {"_render_pose_sheet": "ポーズ一覧の画像を作る"},
 #   "処理": ["横・見下ろし・大きい体型の3段を撮って並べる"],
@@ -474,6 +509,7 @@ def _render_pose_sheet(arm, one):
     grid(os.path.join(OUT, "poses.png"), files, len(names))
 
 
+# ===== アニメーション =====
 # {
 #   "責務": {"_render_anim_sheet": "アニメーションの画像を作る"},
 #   "処理": ["最大16フレームを撮って並べる"],
@@ -491,6 +527,7 @@ def _render_anim_sheet(arm, one):
     grid(os.path.join(OUT, "anim.png"), files, 8)
 
 
+# ===== 実行 =====
 for b in (["Sendagaya_Shino", "Vita", "Vivi", "Victoria_Rubin", "HairSample_Female",
            "Darkness_Shibu", "Sendagaya_Shibu"] if "--all-bases" in ARGS else ["Sendagaya_Shino"]):
     test(b)

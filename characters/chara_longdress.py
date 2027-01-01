@@ -1,10 +1,18 @@
+# ===== このファイルの地図 =====
+# ロングドレスのキャラの定義。組み立ては chara_common.run が行う。
+#   BANGS / SIDES / BACK (房の定義) -> style
+#   decorate (赤いリボン)
+# 直接実行のときは先に M.install() で extra を有効にする。
+
 # 付け襟ドレス (黒茶の乱れ髪ロング)の子を組み立てる。髪型と髪飾りを定義する。色・表情・服は chara_longdress.json。
 # 読み込み・着付け・描画の流れは chara_common.py。
+# ===== 読み込みの準備 =====
 """実行: blender -b -t 2 --factory-startup --python-exit-code 1 --python chara_longdress.py [-- --quick]"""
 # 分けたフォルダのモジュールを読めるようにする
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair",
+        "legacy", "tests")) if p not in _sys.path]
 import os
 import sys
 
@@ -15,6 +23,7 @@ import chara_hair_marked as M
 import chara_hairkit as K
 import maid_hair as MH
 
+# ===== 前髪の房 =====
 
 # 目の上で止め、目の外側だけ少し長くした前髪 (名前, 根元 x, [(x, z)...], 幅, 浮き)
 BANGS = [
@@ -27,15 +36,18 @@ BANGS = [
     ("b_l3", -0.046, [(-0.072, 0.142), (-0.084, 0.100), (-0.081, 0.058)], 0.020, 0.004),
 ]
 # 顔の横は輪郭の外を通して胸の上で止め、耳は後ろ寄りの幅広い束で覆う
+# ===== 横の房 =====
 SIDES = [
     {"name": "frame", "w": 0.038, "wave": (0.012, 1.3, 0.0),
      "pts": [(0.046, 0.062, 0.200), (0.093, 0.072, 0.140), (0.114, 0.052, 0.060), (0.114, 0.050, -0.010),
              (0.108, 0.056, -0.070), ("clear", 0.124, 0.048, -0.160)]},
-    {"name": "ear", "w": 0.066, "face": (0.45, 1.0, 0.05), "wave": (0.010, 1.2, 1.2), "coil": (0.020, 0.8, 0.80),
+    {"name": "ear", "w": 0.066, "face": (0.45, 1.0, 0.05), "wave": (0.010, 1.2, 1.2),
+     "coil": (0.020, 0.8, 0.80),
      "pts": [(0.028, 0.004, 0.203), (0.088, 0.010, 0.166), (0.108, 0.012, 0.085), (0.106, 0.016, 0.010),
              (0.110, 0.020, -0.070), ("clear", 0.140, 0.020, -0.150), ("clear", 0.150, 0.020, -0.230)]},
 ]
 # 背中の髪: 腰の前へ回り込まない広がりで、大きな束を同じうねりで波打たせる
+# ===== 後ろの束。手前に5束、その後ろに巻きのある6束 =====
 BACK = [
     {"u": u, "end": end, "w": 0.082, "spread": 0.50, "depth": 0.000, "wave": (0.022, 1.5, u * 1.3)}
     for u, end in ((-0.80, -0.52), (-0.40, -0.62), (0.0, -0.64), (0.40, -0.60), (0.80, -0.54))
@@ -49,6 +61,7 @@ BACK = [
 ]
 
 
+# ===== 髪型 =====
 # {
 #   "責務": {"style": "黒茶のゆるくうねる長い髪の定義を返す"},
 #   "処理": ["目にかからない前髪・背中の大きな束・顔の横の束を指定する"],
@@ -61,6 +74,7 @@ def style():
                       lambda B: H.side_clumps(B, SIDES)]}
 
 
+# ===== 髪飾り =====
 # {
 #   "責務": {"decorate": "右のこめかみの後ろに赤い細リボンを付ける"},
 #   "処理": ["目にかからない横の位置にリボンを置く"],
@@ -72,6 +86,7 @@ def decorate(d):
     d.bow(p, n, 0.042, (170, 48, 66), 0.9)
 
 
+# ===== 直接実行 =====
 if __name__ == "__main__":
     M.install()
     C.run("longdress", style, decorate)

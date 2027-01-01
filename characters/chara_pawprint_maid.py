@@ -1,10 +1,16 @@
+# ===== このファイルの地図 =====
+# 肉球のメイドのキャラの定義。組み立ては chara_preset_run が行う。
+#   style (bangs, 横の房, 後ろ髪) / deco (髪飾り)
+
 # 銀の長い髪・青い瞳・黒い猫耳と尻尾・肉球の髪飾りの子を組み立てる Blender スクリプト。
 # ここは髪型の定義と飾りだけ。組み立ては chara_preset_run.py、服は templates/preset_pawprint_maid.py。
+# ===== 読み込みの準備 =====
 """実行: blender -b -t 2 --factory-startup --python-exit-code 1 --python chara_pawprint_maid.py -- [--quick]"""
 # 分けたフォルダのモジュールを読めるようにする
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair",
+        "legacy", "tests")) if p not in _sys.path]
 import os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -13,6 +19,7 @@ import chara_preset_deco as D
 import maid_hair as MH
 
 
+# ===== 前髪 =====
 # {
 #   "責務": {"bangs": "眉間で交差し、両目の上で止まる細めの前髪の定義を返す"},
 #   "処理": ["交差する房と左右の房を並べる"],
@@ -35,6 +42,7 @@ def bangs():
     ]
 
 
+# ===== 髪型全体 =====
 # {
 #   "責務": {"style": "腰まで届く銀の長い髪の定義を返す"},
 #   "処理": ["地肌・前髪・内へ巻く横髪・背中の髪を指定する"],
@@ -42,14 +50,20 @@ def bangs():
 #   "戻り値": {"style": "髪型の定義"}
 # }
 def style():
+    # 横の房
     side = {"name": "side", "w": 0.040, "th": 0.010, "prof": (0.65, 0.45, 1.8), "face": "head",
-            "pts": [(0.064, 0.050, 0.190), (0.102, 0.052, 0.115), (0.116, 0.054, 0.030), (0.110, 0.058, -0.045),
+            "pts": [(0.064, 0.050, 0.190), (0.102, 0.052, 0.115), (0.116, 0.054, 0.030),
+                    (0.110, 0.058, -0.045),
                     (0.080, 0.070, -0.095)]}
-    back = dict(MH.BACK, n=19, half=0.104, end=-0.50, spread=1.25, amp=0.010, flick=0.3, ripple=0.5, ragged=0.6,
+    # 共通の後ろ髪を元に、長さと広がりを変える
+    back = dict(MH.BACK, n=19, half=0.104, end=-0.50, spread=1.25, amp=0.010, flick=0.3, ripple=0.5,
+                ragged=0.6,
                 w=(0.052, 0.066), thin=0.8, curl=(-14, -8, 0, 8, 14), curl_from=0.82, prof=(0.5, 0.5, 2.6))
-    return {"crown": MH.CROWN, "bangs": bangs(), "strands": [MH.FRAME[0], side], "sheets": [back], "nape": -0.16}
+    return {"crown": MH.CROWN, "bangs": bangs(), "strands": [MH.FRAME[0], side], "sheets": [back],
+            "nape": -0.16}
 
 
+# ===== 髪飾り =====
 # {
 #   "責務": {"deco": "肉球の髪飾り、黒いリボンと×の留め、垂れる黒いひもを付ける"},
 #   "処理": ["前髪の片側に肉球と留め", "反対側にリボンと留め"],
@@ -58,13 +72,16 @@ def style():
 # }
 def deco(d, head, face):
     black = (58, 52, 64)
+    # 片側に肉球の飾りと2本のピン
     D.paw(d, 44, 27, (130, 172, 232))
     for el in (21, 16):
         D.clip(d, 40, el, black, -20, 0.036, 0.0024)
+    # 反対側にリボンと×の留め、ひもを垂らす
     D.ribbon(d, -46, 24, black, 0.022, 0.6)
     D.cross_clip(d, -46, 12, black, 0.032)
     D.streamers(d, 66, 42, black, 0.17)
 
 
+# ===== 直接実行 =====
 if __name__ == "__main__":
     R.run("pawprint_maid", style(), deco)

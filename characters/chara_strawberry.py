@@ -1,10 +1,16 @@
+# ===== このファイルの地図 =====
+# いちごのキャラの定義。組み立ては chara_preset_run が行う。
+#   style (bangs, sides, 後ろ髪, ツインテール, 差し色) / deco (髪飾り)
+
 # 金髪に桃色の毛先のツインテール・青い瞳・猫耳と尻尾の子を組み立てる Blender スクリプト。
 # ここは髪型の定義と飾りだけ。組み立ては chara_preset_run.py、服は templates/preset_strawberry.py。
+# ===== 読み込みの準備 =====
 """実行: blender -b -t 2 --factory-startup --python-exit-code 1 --python chara_strawberry.py -- [--quick] [--views=front]"""
 # 分けたフォルダのモジュールを読めるようにする
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair",
+        "legacy", "tests")) if p not in _sys.path]
 import os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -14,6 +20,7 @@ import chara_preset_deco as D
 import maid_hair as MH
 
 
+# ===== 前髪 =====
 # {
 #   "責務": {"bangs": "目の間に束が落ちる軽い前髪の定義を返す"},
 #   "処理": ["中央と左右の房を並べる"],
@@ -35,6 +42,7 @@ def bangs():
     ]
 
 
+# ===== 横の房 =====
 # {
 #   "責務": {"sides": "顔の横から胸の前へ下りる房の定義を返す"},
 #   "処理": ["もみあげと長い横髪を指定する"],
@@ -44,10 +52,12 @@ def bangs():
 def sides():
     return [MH.FRAME[0],
             {"name": "side", "w": 0.032, "th": 0.008, "prof": (0.6, 0.35, 1.4), "gap": 0.016,
-             "pts": [(0.070, 0.040, 0.185), (0.108, 0.038, 0.085), (0.111, 0.044, -0.020), ("clear", 0.104, 0.050, -0.110),
+             "pts": [(0.070, 0.040, 0.185), (0.108, 0.038, 0.085), (0.111, 0.044, -0.020),
+                     ("clear", 0.104, 0.050, -0.110),
                      ("clear", 0.116, 0.050, -0.200), ("clear", 0.104, 0.045, -0.290)]}]
 
 
+# ===== 髪型全体 =====
 # {
 #   "責務": {"style": "高い位置のツインテールと背中の長い髪の定義を返す"},
 #   "処理": ["地肌・前髪・横・束・背中を指定する"],
@@ -55,21 +65,29 @@ def sides():
 #   "戻り値": {"style": "髪型の定義"}
 # }
 def style():
-    back = dict(MH.BACK, n=15, half=0.100, end=-0.50, spread=0.75, amp=0.010, flick=0.2, ripple=0.5, ragged=0.6,
+    # 背中の髪
+    back = dict(MH.BACK, n=15, half=0.100, end=-0.50, spread=0.75, amp=0.010, flick=0.2, ripple=0.5,
+                ragged=0.6,
                 w=(0.050, 0.064), thin=0.8)
-    tails = {"spine": [(0.085, -0.020, 0.165), (0.150, -0.035, 0.170), (0.198, -0.045, 0.090), (0.205, -0.055, -0.040),
+    # 結び目から垂れる束の通り道と太さ
+    tails = {"spine": [(0.085, -0.020, 0.165), (0.150, -0.035, 0.170), (0.198, -0.045, 0.090),
+                       (0.205, -0.055, -0.040),
                        (0.235, -0.060, -0.170), (0.265, -0.060, -0.290), (0.250, -0.055, -0.390)],
              "radius": [(0, 0.008), (0.12, 0.028), (0.4, 0.044), (0.7, 0.040), (1.0, 0.030)],
              "locks": H.tail_locks("tail", 12, 0.027, (35.0, -25.0, 45.0)), "points": 22, "gather": 0.7,
              "curl_from": 0.75, "tip": 2.0}
-    accent = {"bangs": [("a_bang", 0.020, [(0.026, 0.162), (0.030, 0.128), (0.028, 0.104), (0.019, 0.082)], 0.012, 0.0100)],
+    # 差し色の細い房
+    accent = {"bangs": [("a_bang", 0.020, [(0.026, 0.162), (0.030, 0.128), (0.028, 0.104), (0.019, 0.082)],
+                         0.012, 0.0100)],
               "strands": [{"name": "a_side", "w": 0.014, "th": 0.005, "prof": (0.6, 0.35, 1.4), "gap": 0.022,
                            "pts": [(0.082, 0.056, 0.140), (0.108, 0.058, 0.040), (0.102, 0.062, -0.045),
                                    ("clear", 0.092, 0.060, -0.130), ("clear", 0.108, 0.055, -0.240)]}]}
+    # 全部をまとめる
     return {"crown": MH.CROWN, "bangs": bangs(), "strands": sides(), "sheets": [back], "bundles": [tails],
             "nape": -0.14, "accent": accent}
 
 
+# ===== 飾り =====
 # {
 #   "責務": {"deco": "衣装に無い髪飾り (桃色の髪留め・黄色の小リボン・結び目のリボン) を付ける"},
 #   "処理": ["前髪の横に髪留め", "反対側と束の結び目にリボン"],
@@ -78,10 +96,12 @@ def style():
 # }
 def deco(d, head, face):
     R_PINK = (240, 120, 165)
+    # ピン、小リボン、結び目のリボン
     D.clip(d, -40, 17, R_PINK, -12, 0.038, 0.0042)
     D.ribbon(d, 58, -6, (250, 214, 130), 0.014, 1.0)
     D.tie(d, (0.140, -0.018, 0.170), R_PINK, 0.026, head)
 
 
+# ===== 直接実行 =====
 if __name__ == "__main__":
     R.run("strawberry", style(), deco)

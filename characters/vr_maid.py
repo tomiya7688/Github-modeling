@@ -1,3 +1,21 @@
+# ===== このファイルの地図 =====
+# 猫耳メイドを作る本体。画像・材質・形の部品・撮影は他のキャラからも V.◯◯ で使う。
+# 全体の順番は build:
+#   load_bases -> reshape_base_clothes -> shape_legs -> maid_textures -> apply_body_face_materials
+#   -> build_head_hair -> enlarge_eyes, shape_brows, set_expression, enlarge_bust
+#   -> dress_body (下着と服) -> finish_face -> pose -> props
+#
+# ファイル内の並び (上から):
+#   色と画像 / 服・脚・靴・顔・目・髪の絵の塗り替え
+#   トゥーン材質 (toon と toon_◯◯)
+#   顔の輪郭・横髪・あごの線・口・まつ毛・輪郭線
+#   形の部品 (mesh_obj, frill, tube, heart, bow)
+#   別の土台の部品の移植・下着
+#   元の服の加工・テクスチャ・目や眉の調整・build
+#   脚と胸の形・後ろ髪・ツインテールと猫耳
+#   メイド服の部品 (dress_◯◯。dress がまとめて呼ぶ)
+#   ポーズ・小物・撮影
+#
 # CC0 の VRoid 素体から猫耳メイドのキャラクターを作る Blender 用コード。
 # 素体の読み込み、テクスチャ加工、トゥーン材質、顔と体の造形、服の部品、ポーズ、撮影を担当する。
 """CC0 VRoid 素体を改造して猫耳メイドの女の子を作る。
@@ -5,29 +23,36 @@
       + bases/Sendagaya_Shino.vrm (後ろの長い髪)
 実行: blender -b --factory-startup --python-exit-code 1 --python vr_maid.py -- [--quick]
 """
+# ===== 読み込みの準備と定数 =====
 # 分けたフォルダのモジュールを読めるようにする
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair",
+        "legacy", "tests")) if p not in _sys.path]
 import bpy, bmesh, math, os, sys, shutil, tempfile, random
 import numpy as np
 from mathutils import Vector, Matrix, Quaternion
 from mathutils.bvhtree import BVHTree
 
+# 出力先は環境変数 MAID_OUT があればそこにする
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.environ.get("MAID_OUT") or os.path.join(ROOT, "output", "vr_maid")
 # 目の形: a=つり目寄り (従来) / b=丸いたれ目 / c=b に大きい瞳と光
 EYE = os.environ.get("MAID_EYE", "a")
 # 素顔モード: "1" = Victoria_Rubin / "4" = Sendagaya_Shino の顔を形を変えずに使う (変えるのは色だけ)。空なら従来の改造顔
+# 顔の指定 (MAID_FACE)。"1" と "4" は指定の素体の顔をそのまま使う
 RAW = os.environ.get("MAID_FACE", "")
 RAW_OWNER = {"1": "Victoria_Rubin", "4": "Sendagaya_Shino"}.get(RAW)
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+# --quick で軽い描画にする。乱数は固定する
 QUICK = "--quick" in ARGS
 random.seed(7)
 
+# 光の向き、靴下の上端の高さ
 LIGHT = Vector((0.55, 0.62, 0.55)).normalized()
 SOCK_Z = 0.712
 
+# ===== 色・読み込み・画像 =====
 
 # {
 #   "責務": {"lin": "sRGB の色を線形の色に変換する"},
@@ -38,6 +63,7 @@ SOCK_Z = 0.712
 def lin(c):
     """sRGB (0-255) -> linear"""
     r = []
+    # sRGB の逆ガンマで線形に直す
     for v in c:
         v /= 255
         r.append(v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4)
@@ -52,12 +78,14 @@ def lin(c):
 #   "戻り値": {"r": "名前 → オブジェクトの辞書。_all は全部"}
 # }
 def import_vrm(name):
+    # 拡張子を .glb に変えた一時コピーを作って読み込む
     d = tempfile.mkdtemp()
     p = os.path.join(d, name + ".glb")
     shutil.copy(os.path.join(ROOT, "bases", name + ".vrm"), p)
     before = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=p)
     shutil.rmtree(d, ignore_errors=True)
+    # 今回増えたオブジェクトを、名前 (番号を除く) で引けるようにする
     new = [o for o in bpy.data.objects if o not in before]
     r = {o.name.split(".")[0]: o for o in new}
     r["_all"] = new
@@ -71,6 +99,7 @@ def import_vrm(name):
 #   "戻り値": {"image": "画像。無ければ None"}
 # }
 def tex_of(mat):
+    # 最初に見つかった画像ノードの画像を返す
     for n in mat.node_tree.nodes:
         if n.type == "TEX_IMAGE" and n.image:
             return n.image
@@ -84,6 +113,7 @@ def tex_of(mat):
 #   "戻り値": {"a": "(高さ, 幅, 4) の配列"}
 # }
 def get_px(img):
+    # Blender の画素は下の行からなので、上下を反転して返す
     w, h = img.size
     a = np.empty(w * h * 4, np.float32)
     img.pixels.foreach_get(a)
@@ -97,6 +127,7 @@ def get_px(img):
 #   "戻り値": {"img": "作った画像"}
 # }
 def new_img(name, a):
+    # 上下を戻して書き込み、ファイルに埋め込む
     h, w = a.shape[:2]
     img = bpy.data.images.new(name, w, h, alpha=True)
     img.pixels.foreach_set(np.ascontiguousarray(np.clip(a, 0, 1)[::-1], np.float32).ravel())
@@ -123,6 +154,7 @@ def luma(a):
 # }
 def ramp(t, stops):
     xs = [s[0] for s in stops]
+    # 各色成分を階調の点の間で補間する
     out = np.empty(t.shape + (3,), np.float32)
     for c in range(3):
         out[..., c] = np.interp(t, xs, [s[1][c] / 255 for s in stops])
@@ -138,6 +170,7 @@ def ramp(t, stops):
 def hue_sat(a):
     r, g, b = a[..., 0], a[..., 1], a[..., 2]
     mx = np.maximum(np.maximum(r, g), b)
+    # 最大と最小の差から、色相 (度) と彩度を求める
     mn = np.minimum(np.minimum(r, g), b)
     d = mx - mn
     dd = np.where(d == 0, 1, d)
@@ -152,10 +185,12 @@ def hue_sat(a):
 #   "戻り値": []
 # }
 def blend(a, mask, rgb):
+    # マスクの値を混ぜる割合にする
     m = mask[..., None]
     a[..., :3] = a[..., :3] * (1 - m) + rgb * m
 
 
+# ===== 服の絵の塗り替え =====
 # {
 #   "責務": {"paint_chest_ornaments": "胸元の金の飾り・紐・アスコットを塗り替える"},
 #   "処理": ["金色を水色にする", "アスコットを白にする"],
@@ -164,10 +199,15 @@ def blend(a, mask, rgb):
 # }
 def paint_chest_ornaments(a, xx, yy, hue, sat, lum, top):
     # 金の飾りと紐 -> 水色
+    # 上半身の、金色の色相を持つ画素を選んで水色にする
     gold = top & (hue > 18) & (hue < 55) & (sat > 0.42)
-    blend(a, gold.astype(np.float32), ramp(lum, [(0.3, (110, 170, 205)), (0.8, (185, 232, 244)), (1, (240, 252, 255))]))
+    blend(a, gold.astype(np.float32), ramp(lum, [(0.3, (110, 170, 205)), (0.8, (185, 232, 244)), (1, (240,
+            252, 255))]))
+    # 胸元のアスコットは範囲と彩度で選んで、別の色にする
     asc = top & (xx > 930) & (xx < 1118) & (yy > 585) & (yy < 915) & (sat > 0.13)
-    blend(a, asc.astype(np.float32), ramp(lum, [(0.4, (222, 208, 232)), (0.75, (250, 244, 250)), (1, (255, 255, 255))]))
+    blend(a, asc.astype(np.float32), ramp(lum, [(0.4, (222, 208, 232)), (0.75, (250, 244, 250)), (1, (255,
+            255, 255))]))
+    # アスコットに含まれる分は金の扱いから外す
     gold &= ~asc
     return gold
 
@@ -183,6 +223,7 @@ def paint_underbust(a, xx, yy, hue, sat, lum, top, gold):
     cream = top & (yy > 930) & (xx > 530) & (xx < 1520) & (hue > 15) & (hue < 50) & (sat > 0.08) & ~gold
     blend(a, cream.astype(np.float32), ramp(lum, [(0.65, (150, 200, 226)), (0.92, (196, 232, 244))]))
 
+# ===== 胸下と袖口 =====
 
 # {
 #   "責務": {"paint_cuffs": "袖口の桃色レースを水色にする"},
@@ -194,9 +235,11 @@ def paint_cuffs(a, xx, yy, sat, lum, top):
     # 袖口の桃色レース -> 水色
     cuff = top & ((xx < 535) | (xx > 1515)) & (yy > 780)
     pink = cuff & (sat > 0.10)
-    blend(a, pink.astype(np.float32), ramp(lum, [(0.5, (140, 195, 225)), (0.85, (198, 234, 246)), (1, (255, 255, 255))]))
+    blend(a, pink.astype(np.float32), ramp(lum, [(0.5, (140, 195, 225)), (0.85, (198, 234, 246)), (1, (255,
+            255, 255))]))
 
 
+# ===== 身頃の白 =====
 # {
 #   "責務": {"paint_bodice_white": "身頃の下側と白い部分を明るくする"},
 #   "処理": ["身頃の下側を白の階調にする", "白は紫の影を弱める"],
@@ -204,6 +247,7 @@ def paint_cuffs(a, xx, yy, sat, lum, top):
 #   "戻り値": []
 # }
 def paint_bodice_white(a, xx, yy, sat, lum, top):
+    # 下側は薄い藤色がかった白にする
     low = top & (xx > 535) & (xx < 1515) & (yy > 880)
     blend(a, low.astype(np.float32), ramp(lum, [(0.6, (232, 224, 242)), (0.95, (255, 253, 255))]))
     # 上半身の白は少し明るくして紫の影を弱める
@@ -211,6 +255,7 @@ def paint_bodice_white(a, xx, yy, sat, lum, top):
     a[..., :3][wh] = a[..., :3][wh] * 0.7 + 0.3 * np.array([1.0, 0.985, 0.99], np.float32)
 
 
+# ===== スカート =====
 # {
 #   "責務": {"paint_skirt": "スカートを桃色のひだと白線にする"},
 #   "処理": ["ひだの陰影と階調を作る", "白線を引いて裾より上に塗る"],
@@ -219,18 +264,24 @@ def paint_bodice_white(a, xx, yy, sat, lum, top):
 # }
 def paint_skirt(a, xx, yy, sk, edge):
     # スカート: 上側を桃色に塗り替え (ひだの陰影と白線つき)
+    # 横位置から、ひだの陰影を波で作る
     u = xx / 2048
     pleat = 0.5 + 0.5 * np.sin(u * 2 * math.pi * 22 + np.sin(u * 2 * math.pi * 5) * 1.2)
-    grad = ramp(yy, [(1068, (214, 104, 150)), (1180, (244, 132, 174)), (1500, (255, 158, 194)), (1750, (255, 188, 212))])
+    # 上から下への桃色の階調にひだの影を掛ける
+    grad = ramp(yy, [(1068, (214, 104, 150)), (1180, (244, 132, 174)), (1500, (255, 158, 194)),
+                     (1750, (255, 188, 212))])
     shade = (1 - 0.3 * np.clip((0.45 - pleat) * 3, 0, 1) * np.clip((yy - 1100) / 300, 0, 1))[..., None]
     col = grad * shade + (1 - shade) * np.array([0.55, 0.3, 0.55], np.float32)
+    # 裾の近くに白い線を2本入れる
     stripe = (np.abs(yy - 1668) < 11) | (np.abs(yy - 1704) < 4)
     col[stripe] = (1.0, 0.97, 0.98)
+    # 波線より上を塗り、不透明にする
     body = sk & (yy < edge)
     a[..., :3][body] = col[body]
     a[..., 3][body] = np.where(yy[body] < 1900, 1.0, a[..., 3][body])
 
 
+# ===== 裾のフリル =====
 # {
 #   "責務": {"paint_hem_frill": "裾の下を白フリルにする"},
 #   "処理": ["明るさで白の階調にする", "金飾りを白くし下端は透明にする", "境目に線を引く"],
@@ -239,17 +290,21 @@ def paint_skirt(a, xx, yy, sk, edge):
 # }
 def paint_hem_frill(a, yy, hue, sat, lum, sk, edge):
     # 裾の下は白フリル
+    # 波線より下を、明るさに応じた白にする
     fr = sk & (yy >= edge)
     g = np.clip((lum - 0.6) / 0.4, 0, 1)
     fcol = ramp(g, [(0, (214, 196, 226)), (0.6, (244, 236, 248)), (1, (255, 254, 255))])
     a[..., :3][fr] = fcol[fr]
+    # 金飾りは白くし、いちばん下の部分は透明にする
     deco = fr & (hue > 18) & (hue < 55) & (sat > 0.3)  # 裾の金飾り
     a[..., :3][deco] = (0.97, 0.94, 0.98)
     a[..., 3][deco & (yy > 1850)] = 0.0
+    # 境目に桃色の線を引く
     line = sk & (yy >= edge) & (yy < edge + 9)
     a[..., :3][line] = (0.86, 0.62, 0.76)
 
 
+# ===== 服全体の塗り替え =====
 # {
 #   "責務": {"paint_onepiece": "服のテクスチャをメイド服の配色に塗り替える"},
 #   "処理": ["色相と明るさを求める", "上半身の飾りと白を塗る", "スカートと裾を塗る"],
@@ -258,12 +313,14 @@ def paint_hem_frill(a, yy, hue, sat, lum, sk, edge):
 # }
 def paint_onepiece(a):
     a = a.copy()
+    # 絵の幅 2048 を基準にした座標を作る
     h, w = a.shape[:2]
     s = w / 2048
     yy, xx = np.mgrid[0:h, 0:w] / s
     # 以降の塗り分けは塗り替え前の色で判定する
     hue, sat = hue_sat(a)
     lum = luma(a)
+    # 上半身を先に塗り、次にスカートと裾を塗る
     top = yy < 1068                                      # 上半身の範囲
     gold = paint_chest_ornaments(a, xx, yy, hue, sat, lum, top)
     paint_underbust(a, xx, yy, hue, sat, lum, top, gold)
@@ -276,6 +333,7 @@ def paint_onepiece(a):
     return a
 
 
+# ===== 脚・靴の絵 =====
 # {
 #   "責務": {"paint_body_tex": "脚の金色の飾りを白にする"},
 #   "処理": ["脚の範囲の金色を白に混ぜる"],
@@ -294,6 +352,7 @@ def paint_body_tex(a):
     return a
 
 
+# ===== 靴 =====
 # {
 #   "責務": {"paint_shoes": "靴の金色を水色にする"},
 #   "処理": ["金色の画素を水色の階調にする"],
@@ -304,10 +363,12 @@ def paint_shoes(a):
     a = a.copy()
     hue, sat = hue_sat(a)
     gold = (hue > 18) & (hue < 55) & (sat > 0.3)
-    blend(a, gold.astype(np.float32), ramp(luma(a), [(0.3, (110, 170, 205)), (0.8, (185, 232, 244)), (1, (240, 252, 255))]))
+    blend(a, gold.astype(np.float32), ramp(luma(a), [(0.3, (110, 170, 205)), (0.8, (185, 232, 244)), (1, (240,
+            252, 255))]))
     return a
 
 
+# ===== 顔の絵 =====
 # {
 #   "責務": {"paint_face": "目のまわりの影を肌色で埋めて頬紅を描き直す"},
 #   "処理": ["目のくぼみを肌色にして周囲の色を拡散する", "縁の暗さを持ち上げる", "淡い頬紅を描く"],
@@ -317,12 +378,15 @@ def paint_shoes(a):
 def paint_face(a):
     """目のくぼみの描き込みと目の下の赤茶色を周囲の肌色で埋め、頬紅は下に淡く描き直す"""
     a = a.copy()
+    # 絵の幅 1024 を基準にした座標
     h, w = a.shape[:2]
     s = w / 1024
     yy, xx = np.mgrid[0:h, 0:w] / s
+    # 左右の目の下側の楕円を、塗り直す範囲にする
     mask = np.zeros((h, w), bool)
     for cx in (355, 669):
         mask |= (((xx - cx) / 118.0) ** 2 + ((yy - 585) / 92.0) ** 2 < 1) & (yy > 548)
+    # 頬の肌色の中央値で埋める
     skin = np.median(a[int(690 * s):int(720 * s), int(480 * s):int(545 * s), :3].reshape(-1, 3), axis=0)
     rgb = a[..., :3].copy()
     rgb[mask] = skin
@@ -335,6 +399,7 @@ def paint_face(a):
         r = np.sqrt(((xx - cx) / 150.0) ** 2 + ((yy - 600) / 110.0) ** 2)
         near = np.maximum(near, np.clip((1.15 - r) / 0.35, 0, 1) * np.clip((yy - 545) / 25, 0, 1))
     rgb = rgb + (np.maximum(rgb, skin) - rgb) * near[..., None]
+    # 左右の下の位置に頬紅を重ねる
     for cx in (325, 699):
         r = ((xx - cx) / 62.0) ** 2 + ((yy - 668) / 26.0) ** 2
         k = (np.clip(1 - r, 0, 1) ** 1.5 * 0.55)[..., None]
@@ -343,6 +408,7 @@ def paint_face(a):
     return a
 
 
+# ===== 目の線 =====
 # {
 #   "責務": {"paint_eyeline": "目の線の下まぶた側の帯を消す"},
 #   "処理": ["下側の透明度を 0 にする"],
@@ -357,6 +423,7 @@ def paint_eyeline(a):
     return a
 
 
+# ===== 瞳 =====
 # {
 #   "責務": {"paint_iris": "瞳を水色にして桃色のハートを描く"},
 #   "処理": ["明るさで水色の階調にする", "下側にハートを描く", "EYE が c なら白い光を足す"],
@@ -366,12 +433,14 @@ def paint_eyeline(a):
 def paint_iris(a):
     a = a.copy()
     h, w = a.shape[:2]
+    # 明るさを水色の濃淡に置き換える
     lum = luma(a)
     c = ramp(lum, [(0.12, (20, 40, 110)), (0.3, (30, 80, 170)), (0.5, (38, 150, 214)),
                    (0.68, (80, 205, 238)), (0.85, (180, 244, 250))])
     a[..., :3] = c
     s = w / 1024
     yy, xx = np.mgrid[0:h, 0:w] / s
+    # 左右の瞳それぞれに描く
     for cx in (256, 768):
         # 下側に桃色のハート
         x = (xx - cx) / 30.0
@@ -379,6 +448,7 @@ def paint_iris(a):
         heart = ((x * x + y * y - 1) ** 3 - x * x * y ** 3) < 0
         heart &= a[..., 3] > 0.5
         a[..., :3][heart] = (1.0, 0.55, 0.78)
+        # EYE が "c" のときは光の点を3つ足す
         if EYE == "c":
             for hx, hy, rx, ry in ((cx - 34, 222, 30, 36), (cx + 34, 286, 12, 12), (cx + 20, 305, 6, 6)):
                 dot = ((xx - hx) / rx) ** 2 + ((yy - hy) / ry) ** 2 < 1
@@ -386,6 +456,7 @@ def paint_iris(a):
     return a
 
 
+# ===== 髪の色 =====
 # {
 #   "責務": {"paint_hair": "髪を根元から毛先へ色が変わる藤色にする"},
 #   "処理": ["明るさを正規化する", "根元・中間・毛先の階調を高さで混ぜる"],
@@ -396,18 +467,25 @@ def paint_hair(a):
     a = a.copy()
     h, w = a.shape[:2]
     lum = luma(a)
+    # 明るさの幅を 0..1 に広げる
     lo, hi = np.percentile(lum, 2), np.percentile(lum, 99.5)
     t = np.clip((lum - lo) / max(hi - lo, 1e-3), 0, 1)
     v = np.linspace(0, 1, h)[:, None] * np.ones((1, w))
-    root = ramp(t, [(0, (180, 134, 216)), (0.35, (214, 168, 238)), (0.7, (238, 204, 250)), (1, (254, 240, 255))])
-    mid = ramp(t, [(0, (192, 146, 224)), (0.35, (224, 182, 244)), (0.7, (244, 214, 252)), (1, (255, 246, 255))])
-    tip = ramp(t, [(0, (158, 156, 228)), (0.35, (188, 188, 244)), (0.7, (218, 218, 252)), (1, (244, 245, 255))])
+    # 根元・中間・毛先の3つの配色を作る
+    root = ramp(t, [(0, (180, 134, 216)), (0.35, (214, 168, 238)), (0.7, (238, 204, 250)),
+                    (1, (254, 240, 255))])
+    mid = ramp(t, [(0, (192, 146, 224)), (0.35, (224, 182, 244)), (0.7, (244, 214, 252)),
+                   (1, (255, 246, 255))])
+    tip = ramp(t, [(0, (158, 156, 228)), (0.35, (188, 188, 244)), (0.7, (218, 218, 252)),
+                   (1, (244, 245, 255))])
+    # 縦の位置で3色をつなぐ
     k1 = np.clip((v - 0.15) / 0.3, 0, 1)[..., None]
     k2 = np.clip((v - 0.6) / 0.35, 0, 1)[..., None]
     a[..., :3] = (root * (1 - k1) + mid * k1) * (1 - k2) + tip * k2
     return a
 
 
+# ===== 材質ノードの部品 =====
 # ---------------------------------------------------------------- マテリアル
 # {
 #   "責務": {"node_math": "数式ノードを追加する"},
@@ -428,6 +506,7 @@ def node_math(nt, op, a, b=None, clamp=False):
             nt.links.new(v, n.inputs[i])
     return n.outputs[0]
 
+# 数値は直接入れ、出力ソケットはつなぐ
 
 # {
 #   "責務": {"node_mix": "色の混合ノードを追加する"},
@@ -439,6 +518,7 @@ def node_mix(nt, f, a, b, kind="MIX"):
     n = nt.nodes.new("ShaderNodeMix")
     n.data_type = "RGBA"
     n.blend_type = kind
+    # 入力の番号は 0=割合、6=色A、7=色B
     for idx, v in ((0, f), (6, a), (7, b)):
         if isinstance(v, (int, float)):
             n.inputs[idx].default_value = v
@@ -464,6 +544,7 @@ def node_smooth(nt, v, lo, hi):
     return n.outputs["Result"]
 
 
+# ===== 材質の各段 =====
 # {
 #   "責務": {"node_rest_z": "rest_z 属性を読むノードを追加する"},
 #   "処理": ["Attribute ノードを作る"],
@@ -483,6 +564,7 @@ def node_rest_z(nt):
 #   "戻り値": {"tex": "画像ノード。単色なら None", "base": "色の出力"}
 # }
 def toon_base(nt, img, color, tint):
+    # 画像があれば画像を元の色にして、指定の色を掛ける
     if img:
         tex = nt.nodes.new("ShaderNodeTexImage")
         tex.image = img
@@ -490,6 +572,7 @@ def toon_base(nt, img, color, tint):
         if tint != (1, 1, 1):
             base = node_mix(nt, 1.0, base, tint, "MULTIPLY")
         return tex, base
+    # 画像が無ければ単色
     rgb = nt.nodes.new("ShaderNodeRGB")
     rgb.outputs[0].default_value = (*color, 1)
     return None, rgb.outputs[0]
@@ -508,6 +591,7 @@ def toon_shade(nt, geo, base, shadow, ao, lit_range):
     nt.links.new(geo.outputs["Normal"], dot.inputs[0])
     dot.inputs[1].default_value = LIGHT
     lit = node_smooth(nt, dot.outputs["Value"], *lit_range)
+    # 距離の指定があれば、くぼみの暗さ (AO) も影にする
     if ao:
         an = nt.nodes.new("ShaderNodeAmbientOcclusion")
         an.inputs["Distance"].default_value = ao
@@ -516,6 +600,7 @@ def toon_shade(nt, geo, base, shadow, ao, lit_range):
     return lit, node_mix(nt, lit, node_mix(nt, 1.0, base, shadow, "MULTIPLY"), base)
 
 
+# ===== 靴下の塗り分け =====
 # {
 #   "責務": {"toon_sock": "脚の下側を靴下の色にする"},
 #   "処理": ["rest_z が sock より下を白くする", "口ゴムの帯を重ねる"],
@@ -525,6 +610,7 @@ def toon_shade(nt, geo, base, shadow, ao, lit_range):
 def toon_sock(nt, col, lit, sock):
     # 脚の素の高さ (rest_z) より下を靴下にする。UV に依らないので縁がまっすぐになる
     z = node_rest_z(nt)
+    # 靴下の白と影色を作って、下側だけ差し替える
     white_ = lin((255, 251, 253))
     sc_ = node_mix(nt, lit, node_mix(nt, 1.0, white_, lin((212, 196, 232)), "MULTIPLY"), white_)
     col = node_mix(nt, node_math(nt, "LESS_THAN", z, sock), col, sc_)
@@ -534,6 +620,7 @@ def toon_sock(nt, col, lit, sock):
     return node_mix(nt, band, col, node_mix(nt, lit, lin((182, 160, 212)), lin((232, 214, 244))))
 
 
+# ===== 天使の輪 =====
 # {
 #   "責務": {"toon_hair_halo": "髪に天使の輪の光を重ねる"},
 #   "処理": ["方位で波打つ一定の高さの帯を作って混ぜる"],
@@ -543,16 +630,21 @@ def toon_sock(nt, col, lit, sock):
 def toon_hair_halo(nt, geo, sep, col, hair_z):
     # 天使の輪: 頭部の一定の高さに細い毛束状の光
     nt.links.new(geo.outputs["Position"], sep.inputs[0])
+    # 周の角度で高さを波打たせて、毛束のように見せる
     ang = node_math(nt, "ARCTAN2", sep.outputs["X"], sep.outputs["Y"])
     wave = node_math(nt, "ADD",
-                     node_math(nt, "MULTIPLY", node_math(nt, "SINE", node_math(nt, "MULTIPLY", ang, 30)), 0.004),
-                     node_math(nt, "MULTIPLY", node_math(nt, "SINE", node_math(nt, "MULTIPLY", ang, 13)), 0.005))
+                     node_math(nt, "MULTIPLY", node_math(nt, "SINE", node_math(nt, "MULTIPLY", ang, 30)),
+                               0.004),
+                     node_math(nt, "MULTIPLY", node_math(nt, "SINE", node_math(nt, "MULTIPLY", ang, 13)),
+                               0.005))
+    # 指定の高さに近いほど明るくする
     d = node_math(nt, "ABSOLUTE",
                   node_math(nt, "SUBTRACT", node_math(nt, "ADD", sep.outputs["Z"], wave), hair_z))
     band = node_math(nt, "SUBTRACT", 1.0, node_smooth(nt, d, 0.002, 0.014), True)
     return node_mix(nt, node_math(nt, "MULTIPLY", band, 0.4), col, (1.0, 0.93, 1.0))
 
 
+# ===== 縁の光 =====
 # {
 #   "責務": {"toon_rim": "縁の光を重ねる"},
 #   "処理": ["見る角度が浅いほど明るい色を混ぜる"],
@@ -566,6 +658,7 @@ def toon_rim(nt, col, rim):
     return node_mix(nt, node_math(nt, "MULTIPLY", edge, rim), col, (1.0, 0.9, 1.0))
 
 
+# ===== 光沢 =====
 # {
 #   "責務": {"toon_gloss": "光沢を重ねる"},
 #   "処理": ["光と正面の中間の向きの面を白くする"],
@@ -573,6 +666,7 @@ def toon_rim(nt, col, rim):
 #   "戻り値": {"col": "色の出力"}
 # }
 def toon_gloss(nt, geo, col, gloss):
+    # 光と正面の中間の向きを向く面を光らせる
     h = (LIGHT + Vector((0, 1, 0))).normalized()
     d2 = nt.nodes.new("ShaderNodeVectorMath")
     d2.operation = "DOT_PRODUCT"
@@ -582,6 +676,7 @@ def toon_gloss(nt, geo, col, gloss):
     return node_mix(nt, node_math(nt, "MULTIPLY", spot, gloss), col, (1.0, 1.0, 1.0))
 
 
+# ===== あご下の影 =====
 # {
 #   "責務": {"toon_chin_shadow": "あご下の影を付ける"},
 #   "処理": ["rest_z があご先より少し下の範囲を暗くする"],
@@ -594,6 +689,7 @@ def toon_chin_shadow(nt, col, neck):
     return node_mix(nt, f, col, node_mix(nt, 1.0, col, lin((236, 188, 190)), "MULTIPLY"))
 
 
+# ===== 材質の出力 =====
 # {
 #   "責務": {"toon_output": "透明の扱いを決めて材質の出力を作る"},
 #   "処理": ["画像の透明度を使う", "輪郭線と cull は裏表で描き分ける", "透明と発光を混ぜて出力する"],
@@ -602,6 +698,7 @@ def toon_chin_shadow(nt, col, neck):
 # }
 def toon_output(nt, geo, tex, col, alpha, outline, cull):
     # 発光と透明を透明度で混ぜて出力する
+    # 色は発光で出し、透明度で透明と混ぜる
     N, L = nt.nodes.new, nt.links.new
     em = N("ShaderNodeEmission")
     L(col, em.inputs["Color"])
@@ -631,6 +728,7 @@ def toon_output(nt, geo, tex, col, alpha, outline, cull):
     L(ms.outputs[0], o.inputs["Surface"])
 
 
+# ===== トゥーン材質の組み立て =====
 # {
 #   "責務": {"toon": "発光ノードで組むトゥーン材質を作る"},
 #   "処理": ["元の色を用意する", "輪郭線は暗くし、それ以外は影と各効果を重ねる", "出力を作る"],
@@ -644,9 +742,11 @@ def toon(name, img=None, color=None, tint=(1, 1, 1), alpha="CLIP", shadow=(0.70,
     m.use_nodes = True
     nt = m.node_tree
     nt.nodes.clear()
+    # 元の色を作る
     tex, base = toon_base(nt, img, color, tint)
     geo = nt.nodes.new("ShaderNodeNewGeometry")
     sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    # 輪郭線は元の色を暗くするだけ。本体は影を付けて効果を順に重ねる
     if outline:
         col = node_mix(nt, 1.0, base, (0.22, 0.11, 0.22), "MULTIPLY")
     else:
@@ -659,14 +759,17 @@ def toon(name, img=None, color=None, tint=(1, 1, 1), alpha="CLIP", shadow=(0.70,
             col = toon_rim(nt, col, rim)
         if gloss:
             col = toon_gloss(nt, geo, col, gloss)
+    # あご下の影と、靴下部分の輪郭線の色
     if neck is not None and not outline:
         col = toon_chin_shadow(nt, col, neck)
     if outline and sock is not None:
         col = node_mix(nt, node_math(nt, "LESS_THAN", node_rest_z(nt), sock), col, lin((132, 104, 148)))
+    # 透明の扱いを決めて出力する
     toon_output(nt, geo, tex, col, alpha, outline, cull)
     return m
 
 
+# ===== 顔の輪郭を測る =====
 # {
 #   "責務": {"chin_z": "あご先の高さを返す"},
 #   "処理": ["顔の肌の中央付近の頂点の最小の高さを取る"],
@@ -688,6 +791,7 @@ def chin_z(face):
 # }
 def jaw_half_width(base, edges, z):
     best = 0.012
+    # 高さ z の水平面と交わる辺の中で、いちばん外側の x を取る
     for a, b in edges:
         p, q = base[a], base[b]
         if (p.z - z) * (q.z - z) <= 0 and p.z != q.z:
@@ -696,6 +800,7 @@ def jaw_half_width(base, edges, z):
     return best
 
 
+# ===== 輪郭の幅を直す =====
 # {
 #   "責務": {"reshape_jaw_outline": "顔の輪郭の幅を目標の曲線に合わせる"},
 #   "処理": ["今の半幅を測る", "目標の曲線をならして作る", "全シェイプキーの左右位置を変える"],
@@ -711,9 +816,11 @@ def reshape_jaw_outline(keys, base, edges, z0):
     want_z = [-0.004, 0.0, 0.003, 0.008, 0.016, 0.026, 0.038, 0.052, 0.070, 0.092, 0.101]
     want_w = [0.005, 0.009, 0.017, 0.029, 0.048, 0.064, 0.078, 0.090, 0.101,
               float(np.interp(0.092, zs, now)), float(now[-1])]
+    # 目標の折れ線を 1mm 刻みにして、ならす
     fine = np.arange(-0.012, 0.112, 0.001)
     k_ = np.exp(-0.5 * (np.arange(-6, 7) / 2.5) ** 2)            # ならし用のガウス核
     curve = np.convolve(np.pad(np.interp(fine, want_z, want_w), 6, mode="edge"), k_ / k_.sum(), mode="valid")
+    # あごの範囲の頂点を、目標の幅との比だけ横へ動かす
     for i in range(len(base)):
         co = base[i]
         h = co.z - z0
@@ -724,10 +831,12 @@ def reshape_jaw_outline(keys, base, edges, z0):
         t = t * t * (3 - 2 * t)
         ratio = float(np.interp(h, fine, curve)) / w
         dx = co.x * (ratio - 1) * t
+        # 表情キーすべてに同じ移動を足す
         for k in keys:
             k.data[i].co.x += dx
 
 
+# ===== 頬をならす =====
 # {
 #   "責務": {"smooth_cheeks": "頬からあごの面をならす"},
 #   "処理": ["Taubin 法で対象の頂点を平滑化する", "移動量を全シェイプキーに足す"],
@@ -736,23 +845,28 @@ def reshape_jaw_outline(keys, base, edges, z0):
 # }
 def smooth_cheeks(keys, base, edges, skin, z0):
     # 頬からあごの面をならす (段や凹みを消す)。全シェイプキーに同じ移動量を足す
+    # 頂点の隣り合いを調べる
     nb = {i: set() for i in skin}
     for a, b in edges:
         nb[a].add(b)
         nb[b].add(a)
+    # 正面中央を除いた、頬からあごの頂点を対象にする
     region = [i for i in skin if -0.004 < base[i].z - z0 < 0.085 and abs(base[i].x) > 0.022 and nb[i]]
     before = {i: keys[0].data[i].co.copy() for i in skin}
     cur = {i: c.copy() for i, c in before.items()}
+    # 縮ませる回と戻す回を交互に繰り返す
     for it in range(24):
         f = 0.55 if it % 2 == 0 else -0.57      # Taubin: 縮ませずにならす
         new = {i: cur[i] + (sum((cur[j] for j in nb[i]), Vector()) / len(nb[i]) - cur[i]) * f for i in region}
         cur.update(new)
+    # ならした分の移動量を、全表情キーに足す
     for i in region:
         d = cur[i] - before[i]
         for k in keys:
             k.data[i].co += d
 
 
+# ===== 顔の輪郭の整形 =====
 # {
 #   "責務": {"shape_jaw": "顔の輪郭を丸い形に整える"},
 #   "処理": ["肌の頂点と辺を集める", "輪郭の幅を合わせる", "頬をならして頂点へ反映する"],
@@ -764,16 +878,20 @@ def shape_jaw(face):
     me = face.data
     keys = me.shape_keys.key_blocks
     base = [k.co.copy() for k in keys[0].data]
+    # 肌の面の頂点と辺を集める
     skin = {v for p in me.polygons if "Face_00_SKIN" in me.materials[p.material_index].name for v in p.vertices}
     z0 = chin_z(face)
     edges = [(a, b) for p in me.polygons if "Face_00_SKIN" in me.materials[p.material_index].name
              for a, b in p.edge_keys]
+    # 幅を合わせてから、面をならす
     reshape_jaw_outline(keys, base, edges, z0)
     smooth_cheeks(keys, base, edges, skin, z0)
+    # 基本の形をメッシュの頂点にも反映する
     for i, v in enumerate(me.vertices):
         v.co = keys[0].data[i].co
 
 
+# ===== 横髪を開く =====
 # {
 #   "責務": {"open_side_hair": "目より下の横髪を外へ逃がす"},
 #   "処理": ["前側の横髪を下ほど外へ動かす"],
@@ -785,12 +903,14 @@ def open_side_hair(hair, face):
     z0 = chin_z(face)
     for v in hair.data.vertices:
         co = v.co
+        # 顔の前側にある、目より下の横髪の頂点だけを動かす
         if co.y <= 0.0 or not 0.035 < abs(co.x) < 0.13 or co.z > z0 + 0.085:
             continue
         t = min((z0 + 0.085 - co.z) / 0.045, 1.0)
         co.x += math.copysign(0.022 * t * t * (3 - 2 * t), co.x)
 
 
+# ===== あごの輪郭線 =====
 # {
 #   "責務": {"add_jawline": "あごと頬の輪郭線を別オブジェクトで作る"},
 #   "処理": ["顔を複製して下側の肌だけ残す", "法線方向へ押し出して面を裏返す", "輪郭線の材質を付ける"],
@@ -802,6 +922,7 @@ def add_jawline(face, thickness, arm=None):
     顔本体に Solidify を掛けると厚み 0 の面が重なって目の周りが壊れるので、別オブジェクトにする。"""
     z0 = chin_z(face)
     idx = {i for i, m in enumerate(face.data.materials) if "Face_00_SKIN" in m.name}
+    # 顔を複製して、あごの周りの肌の面だけを残す
     ob = face.copy()
     ob.data = face.data.copy()
     ob.name = "Jawline"
@@ -814,11 +935,13 @@ def add_jawline(face, thickness, arm=None):
     bm.to_mesh(ob.data)
     bm.free()
     me = ob.data
+    # 法線の方向へ押し出して、面を裏返す
     push = [v.normal * thickness for v in me.vertices]
     for k in me.shape_keys.key_blocks:
         for i, d in enumerate(push):
             k.data[i].co += d
     me.flip_normals()
+    # 輪郭線の材質だけにする
     line = toon("jawline", color=lin((168, 104, 104)), outline=True)
     me.materials.clear()
     me.materials.append(line)
@@ -827,9 +950,11 @@ def add_jawline(face, thickness, arm=None):
     return ob
 
 
+# 口を小さくする割合の既定値
 MOUTH_SHRINK = 0.24
 
 
+# ===== 口を小さくする =====
 # {
 #   "責務": {"shape_mouth": "口を小さくして口からあご先を詰める"},
 #   "処理": ["口の高さと前面の位置を測る", "全シェイプキーに幅の縮小と高さの詰めを掛ける"],
@@ -841,10 +966,12 @@ def shape_mouth(face, shrink=0.30, lift=0.14):
     me = face.data
     keys = me.shape_keys.key_blocks
     base = [k.co.copy() for k in keys[0].data]
+    # 口の面の高さと、いちばん前の位置を調べる
     mouth = {v for p in me.polygons if "Mouth" in me.materials[p.material_index].name for v in p.vertices}
     mz = float(np.median([base[i].z for i in mouth]))
     front = max(base[i].y for i in range(len(base)) if abs(base[i].x) < 0.01 and abs(base[i].z - mz) < 0.006)
     z0 = chin_z(face)
+    # 口の周りは横に縮め、口より下は上へ詰める
     for i, co in enumerate(base):
         r2 = (co.x / 0.030) ** 2 + ((co.z - mz) / 0.018) ** 2
         near = math.exp(-r2 * r2) * min(max((co.y - front + 0.045) / 0.02, 0.0), 1.0)
@@ -858,9 +985,11 @@ def shape_mouth(face, shrink=0.30, lift=0.14):
         v.co = keys[0].data[i].co
 
 
+# まつ毛の絵。面の材質番号 → 画像
 LASH_TEX = {}
 
 
+# ===== まつ毛の根元の点 =====
 # {
 #   "責務": {"lash_surface_points": "まつ毛の絵が描かれた面上の点を集める"},
 #   "処理": ["三角形を格子状に調べ、不透明な位置と近い頂点を記録する"],
@@ -871,6 +1000,7 @@ def lash_surface_points(me, base):
     # まつ毛と目の線の「絵が描かれている場所」を面上で拾う (頂点だけだと二重の線に根元が付く)
     uv = me.uv_layers.active.data
     pts = []   # (位置, 近い頂点)
+    # 三角形の中を細かく区切った位置を調べる
     grid = [(i / 8, j / 8) for i in range(9) for j in range(9 - i)]
     me.calc_loop_triangles()
     cache = {}
@@ -880,6 +1010,7 @@ def lash_surface_points(me, base):
             continue
         if tri.material_index not in cache:
             cache[tri.material_index] = get_px(img)[..., 3]
+        # 画像の不透明な場所だけを拾う
         al = cache[tri.material_index]
         h, w = al.shape
         for u_, v_ in grid:
@@ -892,6 +1023,7 @@ def lash_surface_points(me, base):
     return pts
 
 
+# ===== まぶたの位置 =====
 # {
 #   "責務": {"lash_lid_point": "まぶたの指定位置でのまつ毛の線の上端を返す"},
 #   "処理": ["左右位置の近い点を高さでまとめる", "一番点の多いまとまりの上端を返す"],
@@ -900,9 +1032,11 @@ def lash_surface_points(me, base):
 # }
 def lash_lid_point(q, x0, x1, t):
     x = x0 + (x1 - x0) * t
+    # 指定の x に近い点を低い順に並べる
     near = sorted((e for e in q if abs(abs(e[0].x) - x) < 0.0018), key=lambda e: e[0].z)
     if not near:
         return None
+    # 高さが離れた所で、別の線として分ける
     groups = [[near[0]]]
     for e in near[1:]:
         if e[0].z - groups[-1][-1][0].z > 0.0012:
@@ -911,6 +1045,7 @@ def lash_lid_point(q, x0, x1, t):
     return max(groups, key=len)[-1]   # いちばん太い線 (まつ毛) の上端
 
 
+# ===== 房1本の形 =====
 # {
 #   "責務": {"lash_tuft": "まつ毛の房1本の頂点と面を作る"},
 #   "処理": ["向きと幅を決めて先の細い5点を置く"],
@@ -919,6 +1054,7 @@ def lash_lid_point(q, x0, x1, t):
 # }
 def lash_tuft(p, s_, t, ln, wd, n0):
     p = p + Vector((0, 0.0012, -0.0008))
+    # 目尻に近いほど外へ倒す
     tip_dir = Vector((s_ * (0.25 + 0.85 * t), 0.30, 1.0 - 0.35 * t)).normalized()
     side = Vector((s_ * 1.0, 0, -0.15)).normalized() * wd * 0.5
     mid = p + tip_dir * ln * 0.55
@@ -926,10 +1062,12 @@ def lash_tuft(p, s_, t, ln, wd, n0):
         ln *= 0.6
         mid = p + tip_dir * ln * 0.55
     tip = p + tip_dir * ln + Vector((s_ * ln * 0.30, 0, -ln * 0.05))
+    # 根元の2点、中間の2点、先端の5頂点にする
     verts = [p - side, p + side, mid + side * 0.45, mid - side * 0.45, tip]
     return verts, [(n0, n0 + 1, n0 + 2, n0 + 3), (n0 + 3, n0 + 2, n0 + 4)]
 
 
+# ===== 両目の房 =====
 # {
 #   "責務": {"lash_geometry": "両目のまつ毛の房の形を作る"},
 #   "処理": ["瞳の範囲を求める", "位置ごとに線の上端を探して房を置く"],
@@ -937,6 +1075,7 @@ def lash_tuft(p, s_, t, ln, wd, n0):
 #   "戻り値": {"verts": "頂点", "faces": "面", "roots": "根元の顔の頂点番号"}
 # }
 def lash_geometry(me, base, pts):
+    # 瞳の外端より少し内側までを対象にする
     iris = {v for p in me.polygons if "EyeIris" in me.materials[p.material_index].name for v in p.vertices}
     xmax = max(abs(base[i].x) for i in iris) + 0.006   # これより外の線は髪の下なので房を付けない
     verts, faces, roots = [], [], []
@@ -944,6 +1083,7 @@ def lash_geometry(me, base, pts):
         zc = sum(base[i].z for i in iris) / len(iris)
         q = [(p, r) for p, r in pts if p.x * s_ > 0 and abs(p.x) < xmax and p.z > zc]
         x0, x1 = min(abs(p.x) for p, _ in q), max(abs(p.x) for p, _ in q)
+        # まぶたの位置ごとに長さと幅を変えて房を置く
         # (まぶた上の位置 0=目頭 1=目尻, 長さ, 根元の幅)
         for t, ln, wd in ((0.42, 0.0045, 0.0022), (0.55, 0.0060, 0.0028), (0.67, 0.0075, 0.0034),
                           (0.78, 0.0092, 0.0040), (0.88, 0.0105, 0.0046), (0.96, 0.0100, 0.0042)):
@@ -958,6 +1098,7 @@ def lash_geometry(me, base, pts):
     return verts, faces, roots
 
 
+# ===== 表情への追従 =====
 # {
 #   "責務": {"copy_lash_shapes": "表情キーをまつ毛に写す"},
 #   "処理": ["根元の頂点の移動量を各キーに足す"],
@@ -974,6 +1115,7 @@ def copy_lash_shapes(face, ob, verts, roots, base):
             sk.value = k.value
 
 
+# ===== ウェイトと変形 =====
 # {
 #   "責務": {"copy_lash_weights": "まつ毛に顔のウェイトと変形を写す"},
 #   "処理": ["根元の頂点のウェイトを写す", "親とアーマチュアを合わせる"],
@@ -983,10 +1125,12 @@ def copy_lash_shapes(face, ob, verts, roots, base):
 def copy_lash_weights(face, ob, roots):
     for g in face.vertex_groups:
         nv = ob.vertex_groups.new(name=g.name)
+        # 同じ名前の頂点グループを作り、根元の頂点の重みを写す
         for i, r in enumerate(roots):
             for ge in face.data.vertices[r].groups:
                 if ge.group == g.index:
                     nv.add([i], ge.weight, "REPLACE")
+    # 顔と同じ親とアーマチュアを使う
     ob.parent = face.parent
     for m in face.modifiers:
         if m.type == "ARMATURE":
@@ -1008,6 +1152,7 @@ def add_lashes(face):
     # メッシュにして表情キーとウェイトを写す
     lm = bpy.data.meshes.new("Lashes")
     lm.from_pydata([tuple(v) for v in verts], [], faces)
+    # 顔と同じ位置に置き、濃い紫の材質にする
     ob = bpy.data.objects.new("Lashes", lm)
     bpy.context.scene.collection.objects.link(ob)
     ob.matrix_world = face.matrix_world.copy()
@@ -1017,6 +1162,7 @@ def add_lashes(face):
     return ob
 
 
+# ===== 輪郭線と、形を作る基本部品 =====
 # {
 #   "責務": {"add_outline": "反転ハルの輪郭線を付ける"},
 #   "処理": ["材質ごとに輪郭線用の材質を足す", "SOLIDIFY を付ける", "only があればその面の頂点だけに厚みを持たせる"],
@@ -1027,18 +1173,21 @@ def add_outline(obj, thickness, only=None):
     """反転ハルの輪郭線。only: 輪郭を付ける元材質番号の集合"""
     me = obj.data
     n = len(me.materials)
+    # 材質ごとに輪郭線用の材質を末尾へ足す。画像が無い材質は色を引き継ぐ
     for i in range(n):
         src = me.materials[i]
         img = tex_of(src)
         col = None if img else tuple(next(nd for nd in src.node_tree.nodes if nd.type == "RGB").outputs[0].default_value)[:3]
         sock = None                             # 靴下は outfits の別オブジェクト
         me.materials.append(toon(src.name + "_line", img=img, color=col, outline=True, sock=sock))
+    # 厚み付けを裏返して使い、材質番号を n だけずらす
     mod = obj.modifiers.new("outline", "SOLIDIFY")
     mod.thickness = thickness
     mod.offset = 1
     mod.use_flip_normals = True
     mod.material_offset = n
     mod.use_rim = False
+    # only の指定があれば、その面の頂点にだけ太さを効かせる
     if only is not None:
         vg = obj.vertex_groups.new(name="line_w")
         vs = {v for p in me.polygons if p.material_index in only for v in p.vertices}
@@ -1048,6 +1197,7 @@ def add_outline(obj, thickness, only=None):
 
 
 # ---------------------------------------------------------------- 形の部品
+# 作った材質の置き場。同じ key は使い回す
 MATS = {}
 
 
@@ -1076,6 +1226,7 @@ def mesh_obj(name, verts, faces, m, smooth=True, line=0.0007, group=None, arm=No
     o = bpy.data.objects.new(name, me)
     bpy.context.collection.objects.link(o)
     me.materials.append(m)
+    # 面の滑らかさを指定し、group があれば骨に追従させる
     for p in me.polygons:
         p.use_smooth = smooth
     if group:
@@ -1088,6 +1239,7 @@ def mesh_obj(name, verts, faces, m, smooth=True, line=0.0007, group=None, arm=No
     return o
 
 
+# ===== 格子と経路 =====
 # {
 #   "責務": {"grid_faces": "格子状の頂点の面を作る"},
 #   "処理": ["隣り合う列と行を四角面にする"],
@@ -1111,11 +1263,13 @@ def grid_faces(nu, nv, base=0, loop=False):
 # }
 def resample(pts, n, loop=False):
     p = list(pts) + ([pts[0]] if loop else [])
+    # 折れ線の長さを積算する
     d = [0.0]
     for a, b in zip(p, p[1:]):
         d.append(d[-1] + (b - a).length)
     out = []
     k = 0
+    # 等間隔の位置ごとに、含まれる区間を見つけて補間する
     for i in range(n):
         s = d[-1] * i / (n if loop else n - 1)
         while k < len(d) - 2 and d[k + 1] < s:
@@ -1125,15 +1279,18 @@ def resample(pts, n, loop=False):
     return out
 
 
+# ===== ひだ飾り =====
 # {
 #   "責務": {"frill": "経路に沿ったひだ飾りを作る"},
 #   "処理": ["経路と向きを取り直す", "波打ちと裾の扇形を付けた格子を作る"],
 #   "引数": {"name": "名前", "path": "付け根の経路", "outdirs": "広がる向き", "normals": "ひだが前後する向き", "width": "幅", "pleats": "ひだの数", "amp": "波の深さ", "m": "材質", "loop": "閉じるかどうか", "group": "全頂点を付ける骨名 (None で無し)", "arm": "追従先のアーマチュア", "per": "ひだ1つの分割数", "edge_m": "未使用"},
 #   "戻り値": {"obj": "作ったオブジェクト"}
 # }
-def frill(name, path, outdirs, normals, width, pleats, amp, m, loop=False, group=None, arm=None, per=10, edge_m=None):
+def frill(name, path, outdirs, normals, width, pleats, amp, m, loop=False, group=None, arm=None, per=10,
+          edge_m=None):
     """path に沿ったひだ飾り。outdirs: 広がる向き, normals: ひだが前後する向き"""
     n = pleats * per
+    # 経路・広がる向き・前後の向きを同じ数に取り直す
     P = resample(path, n, loop)
     O = resample(outdirs, n, loop)
     Nn = resample(normals, n, loop)
@@ -1141,6 +1298,7 @@ def frill(name, path, outdirs, normals, width, pleats, amp, m, loop=False, group
     nv = 5
     total = n + (1 if loop else 0)
     for i in range(n):
+        # 先端は波形に縁を丸め、外へ行くほど大きく前後に揺らす
         ph = 2 * math.pi * i / per
         o, nn = O[i].normalized(), Nn[i].normalized()
         for j in range(nv):
@@ -1151,6 +1309,7 @@ def frill(name, path, outdirs, normals, width, pleats, amp, m, loop=False, group
     return obj
 
 
+# ===== 幅の変わるひだ飾り =====
 # {
 #   "責務": {"frill_taper": "場所で幅が変わるひだ飾りを作る"},
 #   "処理": ["経路と向きを取り直す", "outdirs の長さを幅の比にして格子を作る", "surf があれば表面より手前に出す"],
@@ -1167,6 +1326,7 @@ def frill_taper(name, path, outdirs, normals, width, pleats, amp, m, per=8, surf
         for j in range(nv):
             t = j / (nv - 1)
             q = P[i] + O[i] * (width * t) + Nn[i] * (math.sin(ph) * amp * t * O[i].length)
+            # 根元以外は、服の表面より奥にならないようにする
             if surf and j:  # 服の表面より手前に出す
                 hit = surf.ray_cast(Vector((q.x, 0.8, q.z)), Vector((0, -1, 0)))
                 if hit[0] is not None and q.y > -0.02:
@@ -1175,6 +1335,7 @@ def frill_taper(name, path, outdirs, normals, width, pleats, amp, m, per=8, surf
     return mesh_obj(name, verts, grid_faces(n, nv), m, line=0.0006)
 
 
+# ===== 管 =====
 # {
 #   "責務": {"tube": "経路に沿った管を作る"},
 #   "処理": ["各点で向きを引き継いだ断面の輪を作る", "側面と両端の面を張る"],
@@ -1185,6 +1346,7 @@ def tube(name, pts, radii, m, seg=12, group=None, arm=None, line=0.0007, cap=Tru
     verts = []
     prev = None
     for i, p in enumerate(pts):
+        # 進行方向に直交する2軸を、前の点からねじれないように引き継ぐ
         d = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
         if prev is None:
             ref = Vector((0, 0, 1)) if abs(d.z) < 0.9 else Vector((1, 0, 0))
@@ -1194,11 +1356,13 @@ def tube(name, pts, radii, m, seg=12, group=None, arm=None, line=0.0007, cap=Tru
         prev = u
         v = d.cross(u)
         r = radii[i] if isinstance(radii, list) else radii
+        # 断面の円を並べる
         for k in range(seg):
             a = 2 * math.pi * k / seg
             verts.append(p + (u * math.cos(a) + v * math.sin(a)) * r)
     n = len(pts)
     faces = []
+    # 輪どうしを四角の面でつなぎ、cap なら両端をふさぐ
     for i in range(n - 1):
         for k in range(seg):
             a, b = i * seg + k, i * seg + (k + 1) % seg
@@ -1209,6 +1373,7 @@ def tube(name, pts, radii, m, seg=12, group=None, arm=None, line=0.0007, cap=Tru
     return mesh_obj(name, verts, faces, m, group=group, arm=arm, line=line)
 
 
+# ===== 向きの軸 =====
 # {
 #   "責務": {"frame_of": "法線から右・上・正面の直交軸を作る"},
 #   "処理": ["上方向との外積で右を求め上を決める"],
@@ -1225,6 +1390,7 @@ def frame_of(normal, up=Vector((0, 0, 1))):
     return r, u, n
 
 
+# ===== ハート =====
 # {
 #   "責務": {"heart": "ふくらみのあるハート形を作る"},
 #   "処理": ["ハート曲線の輪郭を作る", "表裏に輪を重ねて面を張る", "重複頂点をまとめて法線をそろえる"],
@@ -1233,14 +1399,17 @@ def frame_of(normal, up=Vector((0, 0, 1))):
 # }
 def heart(name, center, normal, size, m, depth=0.45, roll=0.0, group=None, arm=None):
     r, u, n = frame_of(normal)
+    # roll の分だけ右と上の軸を回す
     r, u = r * math.cos(roll) + u * math.sin(roll), u * math.cos(roll) - r * math.sin(roll)
     N = 40
+    # ハート曲線で外形の点を作る
     outline = []
     for i in range(N):
         t = 2 * math.pi * i / N
         x = 16 * math.sin(t) ** 3 / 17
         y = (13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t) + 2.5) / 17
         outline.append((x, y))
+    # (外形に対する縮尺, 厚み方向の位置) の輪を重ねて膨らみを作る
     rings = [(1.0, 0.0), (0.93, 0.55), (0.75, 0.85), (0.45, 1.0)]
     verts, faces = [], []
     for side in (1, -1):
@@ -1255,12 +1424,14 @@ def heart(name, center, normal, size, m, depth=0.45, roll=0.0, group=None, arm=N
                 b = base + k * N + (i + 1) % N
                 q = (a, b, b + N, a + N)
                 faces.append(q if side < 0 else q[::-1])
+        # 中央の点と内側の輪を三角の面でふさぐ
         c = len(verts) - 1
         last = base + (len(rings) - 1) * N
         for i in range(N):
             t = (last + i, last + (i + 1) % N, c)
             faces.append(t if side < 0 else t[::-1])
     o = mesh_obj(name, verts, faces, m, group=group, arm=arm, line=0.0008)
+    # 表と裏の重なった縁を結合して、法線をそろえる
     bm = bmesh.new()
     bm.from_mesh(o.data)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
@@ -1270,6 +1441,7 @@ def heart(name, center, normal, size, m, depth=0.45, roll=0.0, group=None, arm=N
     return o
 
 
+# ===== リボンの部品 =====
 # {
 #   "責務": {"bow_loop": "リボンの輪を1つ作る"},
 #   "処理": ["輪の形の格子を作る"],
@@ -1279,6 +1451,7 @@ def heart(name, center, normal, size, m, depth=0.45, roll=0.0, group=None, arm=N
 def bow_loop(name, P, s, m, group, arm):
     nu, nv = 14, 9
     verts = []
+    # 根元から外へ向かって幅を変えながら、中央に溝としわを付ける
     for i in range(nu):
         t = i / (nu - 1)
         x = 0.05 + 0.95 * math.sin(t * math.pi / 2) ** 0.9
@@ -1290,6 +1463,7 @@ def bow_loop(name, P, s, m, group, arm):
     mesh_obj(name + "_loop", verts, grid_faces(nu, nv), m, group=group, arm=arm)
 
 
+# ===== リボンの垂れ =====
 # {
 #   "責務": {"bow_tail": "リボンの垂れを1本作る"},
 #   "処理": ["先に切れ込みのある帯を作る"],
@@ -1303,6 +1477,7 @@ def bow_tail(name, P, s, tail, m, group, arm):
         t = i / (nu - 1)
         for j in range(nv):
             q = j / (nv - 1) * 2 - 1
+            # 下へ伸びながら外へ広げ、先端に切れ込みを入れる
             notch = 0.14 * (1 - abs(q)) if i == nu - 1 else 0      # 先端の切れ込み
             x = s * (0.08 + 0.48 * t + q * (0.07 + 0.1 * t))
             y = -0.08 - tail * 0.95 * t + notch * tail
@@ -1311,6 +1486,7 @@ def bow_tail(name, P, s, tail, m, group, arm):
     mesh_obj(name + "_tail", verts, grid_faces(nu, nv), m, group=group, arm=arm)
 
 
+# ===== 蝶結び =====
 # {
 #   "責務": {"bow": "蝶結びのリボンを作る"},
 #   "処理": ["左右の輪と垂れを作る", "結び目 (ハートか管) を作る"],
@@ -1344,6 +1520,7 @@ def bow(name, center, normal, w, m, tail=1.0, roll=0.0, group=None, arm=None, kn
                  [w * 0.09, w * 0.15, w * 0.15, w * 0.09], m, group=group, arm=arm)
 
 
+# ===== 部品の移植 =====
 # ---------------------------------------------------------------- 本体
 # {
 #   "責務": {"owner_part": "別の土台の部品を頭の位置を合わせて持ってくる"},
@@ -1355,14 +1532,17 @@ def owner_part(arm, owner, part):
     """別の土台の部品を、頭の位置を合わせて持ってくる。"""
     S = import_vrm(owner)
     sarm, ob = S["Armature"], S[part]
+    # 頭の骨の位置の差を求める
     d = (arm.matrix_world @ arm.data.bones["J_Bip_C_Head"].head_local
          - sarm.matrix_world @ sarm.data.bones["J_Bip_C_Head"].head_local)
+    # 親とモディファイアを外し、差の分だけ形そのものを移動する
     mw = ob.matrix_world.copy()
     ob.parent = None
     ob.modifiers.clear()
     ob.matrix_world = Matrix.Identity(4)
     for_keys = ob.data.shape_keys.key_blocks if ob.data.shape_keys else []
     ob.data.transform(Matrix.Translation(d) @ mw, shape_keys=bool(for_keys))
+    # 読み込んだ残りのオブジェクトは消す
     for o in S["_all"]:
         try:
             if o != ob:
@@ -1374,6 +1554,7 @@ def owner_part(arm, owner, part):
     return ob
 
 
+# ===== 顔と前髪の差し替え =====
 # {
 #   "責務": {"swap_face": "顔を別の土台の顔に差し替える"},
 #   "処理": ["顔を持ってきて古い顔を消し骨に追従させる"],
@@ -1396,6 +1577,7 @@ def swap_face(arm, old, owner):
 # }
 def front_bang_verts(me, head):
     out = []
+    # 頭より前で、中央寄りの、高い位置まである塊を前髪とみなす
     for c in components(me):
         co = [me.vertices[i].co for i in c]
         cy = sum(p.y for p in co) / len(co) - head.y
@@ -1405,6 +1587,7 @@ def front_bang_verts(me, head):
     return set().union(*out) if out else set()
 
 
+# ===== 頂点の削除 =====
 # {
 #   "責務": {"delete_verts_by_set": "集合の内か外の頂点を削除する"},
 #   "処理": ["invert に応じて頂点を消す"],
@@ -1421,6 +1604,7 @@ def delete_verts_by_set(ob, verts, invert):
     bm.free()
 
 
+# ===== 前髪の取り付け =====
 # {
 #   "責務": {"attach_bangs": "前髪の材質・追従・輪郭線を設定する"},
 #   "処理": ["材質を差し替える", "頭の骨だけに追従させる", "輪郭線を付ける"],
@@ -1428,12 +1612,14 @@ def delete_verts_by_set(ob, verts, invert):
 #   "戻り値": []
 # }
 def attach_bangs(arm, bangs, material):
+    # 材質を1つにする
     bangs.data.materials.clear()
     bangs.data.materials.append(material)
     for p in bangs.data.polygons:
         p.material_index = 0
     bangs.name = "Bangs"
     bangs.parent = arm
+    # 頂点グループは頭の骨だけにする
     vg = bangs.vertex_groups.get("J_Bip_C_Head") or bangs.vertex_groups.new(name="J_Bip_C_Head")
     for g in list(bangs.vertex_groups):
         if g.name != "J_Bip_C_Head":
@@ -1444,6 +1630,7 @@ def attach_bangs(arm, bangs, material):
     add_outline(bangs, 0.0009)
 
 
+# ===== 前髪の差し替え =====
 # {
 #   "責務": {"swap_bangs": "前髪を素顔の持ち主の前髪に差し替える"},
 #   "処理": ["今の髪から前髪を消す", "持ち主の髪から前髪だけ残す", "材質と追従を設定する"],
@@ -1458,6 +1645,7 @@ def swap_bangs(arm, hair, head, material):
     attach_bangs(arm, bangs, material)
 
 
+# ===== 下着 =====
 # {
 #   "責務": {"add_underwear": "服の下の下着を着せる"},
 #   "処理": ["着せる側 (inner_wear) を呼ぶ"],
@@ -1470,6 +1658,7 @@ def add_underwear(arm, body):
     return inner_wear.wear(sys.modules[__name__], arm, body)
 
 
+# ===== 土台の読み込み =====
 # {
 #   "責務": {"load_bases": "土台を読み込んで髪を移植する"},
 #   "処理": ["体と髪の土台を読む", "素顔モードは顔を差し替える", "髪を移植する"],
@@ -1481,8 +1670,10 @@ def load_bases():
     V = import_vrm("Victoria_Rubin")
     H = import_vrm("HairSample_Female")
     arm, face, body = V["Armature"], V["Face"], V["Body"]
+    # 顔の指定が別の土台なら差し替える
     if RAW_OWNER and RAW_OWNER != "Victoria_Rubin":
         face = swap_face(arm, face, RAW_OWNER)
+    # 髪の土台との頭の位置の差を求めて、髪を移す
     harm, hair = H["Armature"], H["Hair001"]
     bone = lambda a, n: a.matrix_world @ a.data.bones[n].head_local
     off = bone(arm, "J_Bip_C_Head") - bone(harm, "J_Bip_C_Head")
@@ -1490,6 +1681,7 @@ def load_bases():
     return arm, face, body, hair, off
 
 
+# ===== 髪の移植 =====
 # {
 #   "責務": {"transplant_hair": "髪の土台の髪をメイドの頭へ移す"},
 #   "処理": ["移動を焼き込む", "不要なオブジェクトを消してリンクする"],
@@ -1497,12 +1689,14 @@ def load_bases():
 #   "戻り値": []
 # }
 def transplant_hair(V, H, hair, off):
+    # 髪の形を世界座標にしてから、頭の差だけずらす
     mw = hair.matrix_world.copy()
     hair.parent = None
     hair.modifiers.clear()
     hair.matrix_world = Matrix.Identity(4)
     hair.data.transform(mw)
     hair.data.transform(Matrix.Translation(off))
+    # 元の髪と、髪の土台の残りと、不要な球を消す
     bpy.data.objects.remove(V["Hair001"])
     for o in H["_all"]:
         try:
@@ -1517,6 +1711,7 @@ def transplant_hair(V, H, hair, off):
         bpy.context.collection.objects.link(hair)
 
 
+# ===== 元の服の加工 =====
 # {
 #   "責務": {"cut_arm_openings": "後ろ髪の面と袖ぐりから先の袖を削除する"},
 #   "処理": ["袖ぐりを平面で切る", "外側の面と後ろ髪を消す"],
@@ -1526,11 +1721,13 @@ def transplant_hair(V, H, hair, off):
 def cut_arm_openings(bm, hb, tops):
     # 後ろ髪と長袖の中間を削除する
     cut = 0.112 + 0.22 * 1.34  # 袖ぐりの面: |x| + 0.22 z = cut
+    # 袖ぐりの斜めの平面で面を分割する
     for sx_ in (1, -1):  # 平面で切ってまっすぐな縁にする
         fs = [f for f in bm.faces if f.material_index == tops and f.calc_center_median().z > 1.24
               and f.calc_center_median().x * sx_ > 0.05]
         geom = fs + list({e for f in fs for e in f.edges}) + list({v for f in fs for v in f.verts})
         bmesh.ops.bisect_plane(bm, geom=geom, plane_co=(sx_ * 0.112, 0, 1.34), plane_no=(sx_, 0, 0.22))
+    # 後ろ髪の面と、袖ぐりより先の袖を消す
     dele = [f for f in bm.faces if f.material_index == hb or
             (f.material_index == tops and f.calc_center_median().z > 1.24
              and abs(f.calc_center_median().x) + 0.22 * f.calc_center_median().z > cut)]
@@ -1546,6 +1743,7 @@ def cut_arm_openings(bm, hb, tops):
 def puff_torso(bm, tops):
     # 脇で肌が服を抜けないように身頃をわずかに外へ
     bm.normal_update()
+    # 先に法線を控えてから、胸より上の服の頂点を押し出す
     moves = [(v, v.normal.copy()) for v in bm.verts
              if v.co.z > 1.15 and any(f.material_index == tops for f in v.link_faces)]
     for v, n_ in moves:
@@ -1563,6 +1761,7 @@ def flare_skirt(bm, tops):
     for v in bm.verts:
         if not any(f.material_index == tops for f in v.link_faces):
             continue
+        # 裾寄りの頂点ほど外へ広げ、少し持ち上げる
         if v.co.z < 1.03 and abs(v.co.x) < 0.45:
             t = min(1.0, (1.03 - v.co.z) / 0.3)
             k = 1 + 0.24 * t ** 0.8
@@ -1583,6 +1782,7 @@ def reshape_base_clothes(body):
     names = [m.name for m in body.data.materials]
     hb = next(i for i, n in enumerate(names) if "HairBack" in n)
     tops = next(i for i, n in enumerate(names) if "Tops" in n)
+    # 袖を切り、身頃を膨らませ、スカートを広げる
     cut_arm_openings(bm, hb, tops)
     puff_torso(bm, tops)
     flare_skirt(bm, tops)
@@ -1600,6 +1800,7 @@ def subdivide_leg_skin(body):
     # 脚の輪郭が角ばらないよう肌の脚だけ細分化
     bm = bmesh.new()
     bm.from_mesh(body.data)
+    # 膝下から上の肌の辺だけを分割する
     sk_i = next(i for i, m in enumerate(body.data.materials) if "Body_00_SKIN" in m.name)
     le = [e for e in bm.edges if all(0.1 < v.co.z < 0.93 for v in e.verts)
           and all(f.material_index == sk_i for f in e.link_faces)]
@@ -1608,6 +1809,7 @@ def subdivide_leg_skin(body):
     bm.free()
 
 
+# ===== 脚 =====
 # {
 #   "責務": {"shape_legs": "脚の形を整える"},
 #   "処理": ["細分化する", "加工前の高さを rest_z に残す", "肉付きを付ける"],
@@ -1622,6 +1824,7 @@ def shape_legs(body):
     sculpt_legs(body)
 
 
+# ===== テクスチャ一式 =====
 # {
 #   "責務": {"img_named": "指定の名前の材質が使う画像を返す"},
 #   "処理": ["材質名に一致する材質の画像を取り出す"],
@@ -1641,6 +1844,7 @@ def img_named(o, key):
 #   "戻り値": {"ear_in": "内側の画像", "ear_out": "外側の画像"}
 # }
 def ear_textures(hair):
+    # 髪の絵を元に、桃色と濃い紫の階調にする
     ear_in = get_px(img_named(hair, "HAIR_02"))
     ear_in[..., :3] = ramp(luma(ear_in), [(0.75, (232, 148, 180)), (0.97, (255, 210, 226))])
     ear_in = new_img("ear_inner", ear_in)
@@ -1658,6 +1862,7 @@ def ear_textures(hair):
 # }
 def maid_textures(body, face, hair):
     tex = {}
+    # 部品ごとに塗り直した画像を作る
     tex["one"] = new_img("onepiece_maid", paint_onepiece(get_px(img_named(body, "Tops"))))
     tex["skin"] = new_img("body_maid", paint_body_tex(get_px(img_named(body, "Body_00_SKIN"))))
     tex["shoe"] = new_img("shoes_maid", paint_shoes(get_px(img_named(body, "Shoes"))))
@@ -1669,6 +1874,7 @@ def maid_textures(body, face, hair):
     return tex
 
 
+# ===== 材質の割り当て =====
 # {
 #   "責務": {"face_part_material": "顔と頭の部品の材質を名前で選んで作る"},
 #   "処理": ["肌・瞳・眉・まつ毛などに応じた設定で toon を呼ぶ"],
@@ -1686,7 +1892,8 @@ def face_part_material(n, img, tex):
     if "Eyelash" in n:
         return toon(n, img, tint=lin((96, 54, 112)), ao=0, alpha="BLEND", shadow=(1, 1, 1))
     if "Eyeline" in n:
-        return toon(n, img if RAW else tex["liner"], tint=lin((100, 58, 110)), ao=0, alpha="BLEND", shadow=(1, 1, 1))
+        return toon(n, img if RAW else tex["liner"], tint=lin((100, 58, 110)), ao=0, alpha="BLEND",
+                    shadow=(1, 1, 1))
     if "Highlight" in n or "Extra" in n:
         return toon(n, img, ao=0, alpha="BLEND", shadow=(1, 1, 1))
     return toon(n, img, ao=0, shadow=(1, 1, 1), cull=True)
@@ -1703,10 +1910,12 @@ def apply_body_face_materials(body, face, tex):
         for i, m in enumerate(o.data.materials):
             n = m.name
             img = tex_of(m)
+            # 服・体の肌・靴はここで作り、残りは顔の部品として名前で選ぶ
             if "Tops" in n:
                 nm = toon(n, tex["one"], shadow=(0.66, 0.52, 0.76), rim=0.1)
             elif "Body_00_SKIN" in n:
-                nm = toon(n, tex["skin"], shadow=(0.82, 0.55, 0.55), lit_range=(-0.05, 0.4), neck=chin_z(face))
+                nm = toon(n, tex["skin"], shadow=(0.82, 0.55, 0.55), lit_range=(-0.05, 0.4),
+                          neck=chin_z(face))
             elif "Shoes" in n:
                 nm = toon(n, tex["shoe"], gloss=0.5)
             elif "HairBack" in n:
@@ -1723,12 +1932,14 @@ def apply_body_face_materials(body, face, tex):
 #   "戻り値": []
 # }
 def apply_hair_materials(hair, head, tex):
+    # 髪は天使の輪を付け、猫耳の内側と外側は別の材質にする
     main = toon("hair", tex["hair"], shadow=(0.72, 0.58, 0.84), rim=0.3, hair_z=head.z + 0.175)
     hair.data.materials[0] = main
     hair.data.materials[1] = toon("ear_in", tex["ear_in"])
     hair.data.materials.append(toon("ear_out", tex["ear_out"], rim=0.4))
 
 
+# ===== 髪の追従 =====
 # {
 #   "責務": {"attach_head_hair": "髪を頭の骨に追従させる"},
 #   "処理": ["頂点グループを頭だけにしてアーマチュアを付ける"],
@@ -1739,6 +1950,7 @@ def attach_head_hair(arm, hair):
     # 髪は頭の骨に追従
     hair.parent = arm
     vg = hair.vertex_groups.get("J_Bip_C_Head") or hair.vertex_groups.new(name="J_Bip_C_Head")
+    # 頂点グループは頭の骨だけにする
     for g in list(hair.vertex_groups):
         if g != vg:
             hair.vertex_groups.remove(g)
@@ -1747,6 +1959,7 @@ def attach_head_hair(arm, hair):
     hair.modifiers.new("arm", "ARMATURE").object = arm
 
 
+# ===== 目を大きく =====
 # {
 #   "責務": {"enlarge_eye_area": "片目とその周りの肌を大きくする"},
 #   "処理": ["中心からの距離で弱めながら全シェイプキーを拡大する"],
@@ -1758,6 +1971,7 @@ def enlarge_eye_area(face, s_, c, skipv):
     for k in keys:
         for i in range(len(face.data.vertices)):
             b = keys[0].data[i].co
+            # 眉と口、反対側、顔の後ろは動かさない
             if i in skipv or b.x * s_ <= 0 or b.y < 0.03:
                 continue
             r = math.hypot((b.x - c.x) / 1.2, b.z - c.z)
@@ -1765,6 +1979,7 @@ def enlarge_eye_area(face, s_, c, skipv):
             w = 1 - t * t * (3 - 2 * t)                          # 瞳の中心から離れるほど弱める
             if w <= 0:
                 continue
+            # 瞳の中心から外へ広げる
             co = k.data[i].co
             co.x += (co.x - c.x) * 0.13 * w
             co.z += (co.z - c.z) * 0.16 * w
@@ -1774,6 +1989,7 @@ def enlarge_eye_area(face, s_, c, skipv):
                 co.z -= 0.0025 * w                               # 少し下げて幼い配置に
 
 
+# ===== 瞳の拡大 =====
 # {
 #   "責務": {"enlarge_iris": "片目の瞳をさらに大きくする"},
 #   "処理": ["中心から拡大する"],
@@ -1790,6 +2006,7 @@ def enlarge_iris(face, s_, c, iv):
                 co.z = c.z - 0.0025 + (co.z - c.z + 0.0025) * 1.10
 
 
+# ===== 両目 =====
 # {
 #   "責務": {"enlarge_eyes": "目を一回り大きくする"},
 #   "処理": ["瞳と動かさない頂点を集める", "左右ごとに拡大する"],
@@ -1804,6 +2021,7 @@ def enlarge_eyes(face):
     skipv = {v for p in face.data.polygons if p.material_index in skip for v in p.vertices}
     iv = {v for p in face.data.polygons if p.material_index == ii for v in p.vertices}
     keys = face.data.shape_keys.key_blocks
+    # 素の顔 (RAW) を使うときは変えない
     for s_ in (() if RAW else (1, -1)):
         q = [keys[0].data[i].co for i in iv if keys[0].data[i].co.x * s_ > 0]
         c = sum(q, Vector()) / len(q)
@@ -1812,6 +2030,7 @@ def enlarge_eyes(face):
             enlarge_iris(face, s_, c, iv)
 
 
+# ===== 眉 =====
 # {
 #   "責務": {"shape_brows": "眉を細く短くする"},
 #   "処理": ["左右ごとに中心へ縮める"],
@@ -1824,6 +2043,7 @@ def shape_brows(face):
     bv = sorted({v for p in face.data.polygons if p.material_index == bi for v in p.vertices})
     keys = face.data.shape_keys.key_blocks
     for s_ in (() if RAW else (1, -1)):
+        # 片側ずつ、中心に向けて縮める
         side = [i for i in bv if keys[0].data[i].co.x * s_ > 0]
         c = sum((keys[0].data[i].co for i in side), Vector()) / len(side)
         for k in keys:
@@ -1833,6 +2053,7 @@ def shape_brows(face):
                 co.x = c.x + (co.x - c.x) * 0.9
 
 
+# ===== 表情 =====
 # {
 #   "責務": {"set_expression": "口角を少し上げた表情にする"},
 #   "処理": ["表情キーの値を設定する"],
@@ -1846,6 +2067,7 @@ def set_expression(face):
     keys["target_7"].value = 0.0 if RAW else 0.2    # Fcl_BRW_Joy
 
 
+# ===== 元の服を外す =====
 # {
 #   "責務": {"remove_base_clothes": "素体に元から入っている服と靴の面を取り除く (衣装は outfits が寸法から作る)"},
 #   "処理": ["服と靴の材質の面を選ぶ", "面を削除する"],
@@ -1861,6 +2083,7 @@ def remove_base_clothes(body):
     bm.free()
 
 
+# ===== 服を着せる =====
 # {
 #   "責務": {"dress_body": "下着と服を着せる"},
 #   "処理": ["下着を着せる", "素体の服を取り除く", "メイド服を outfits で作る"],
@@ -1874,6 +2097,7 @@ def dress_body(arm, body, head, hair, off):
     outfits.build_outfit("maid", outfits.Ctx(sys.modules[__name__], arm, body, head, hair, off))
 
 
+# ===== 顔の仕上げ =====
 # {
 #   "責務": {"finish_face": "顔の形を仕上げる"},
 #   "処理": ["素顔は口だけ小さくする", "改造顔は口・輪郭・横髪・輪郭線・まつ毛を整える"],
@@ -1884,6 +2108,7 @@ def finish_face(face, hair):
     if RAW:
         shape_mouth(face, shrink=MOUTH_SHRINK, lift=0.0)     # 依頼者指定: 口は少し小さく (顔の他の形は素のまま)
         return
+    # 口、輪郭、横髪、あごの線、まつ毛の順に整える
     shape_mouth(face)
     shape_jaw(face)
     open_side_hair(hair, face)
@@ -1893,6 +2118,7 @@ def finish_face(face, hair):
     add_lashes(face)
 
 
+# ===== 頭の髪 =====
 # {
 #   "責務": {"build_head_hair": "頭の髪を作る"},
 #   "処理": ["材質を付ける", "ツインテールの形にする", "頭に付けて maid_hair の房に差し替える"],
@@ -1908,6 +2134,7 @@ def build_head_hair(arm, hair, face, body, head, off, tex):
     return maid_hair.build(sys.modules[__name__], arm, hair, face, body, head)
 
 
+# ===== 全体の組み立て =====
 # {
 #   "責務": {"build": "メイドのキャラクター全体を組み立てる"},
 #   "処理": ["土台を読み服と脚を加工する", "材質と髪を作る", "目・眉・表情・胸を整える", "服を着せて顔を仕上げる", "ポーズと髪と小物を仕上げる"],
@@ -1917,17 +2144,21 @@ def build_head_hair(arm, hair, face, body, head, off, tex):
 def build():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     arm, face, body, hair, off = load_bases()
+    # 元の服と脚の形を直す
     reshape_base_clothes(body)
     shape_legs(body)
     head = arm.matrix_world @ arm.data.bones["J_Bip_C_Head"].head_local
+    # 絵を塗り直して材質を差し替え、髪を作る
     tex = maid_textures(body, face, hair)
     apply_body_face_materials(body, face, tex)
     back_hair = build_head_hair(arm, hair, face, body, head, off, tex)
+    # 目・眉・表情・胸を整えてから服を着せる
     enlarge_eyes(face)
     shape_brows(face)
     set_expression(face)
     enlarge_bust(body)
     dress_body(arm, body, head, hair, off)
+    # 輪郭線、顔の仕上げ、ポーズ、小物の順
     add_outline(body, 0.00105)
     finish_face(face, hair)
     add_outline(hair, 0.0009)
@@ -1939,6 +2170,7 @@ def build():
     return arm
 
 
+# ===== 塊に分ける =====
 # {
 #   "責務": {"components": "メッシュをつながった塊に分ける"},
 #   "処理": ["同じ位置の頂点と辺でつながる頂点をまとめる"],
@@ -1959,6 +2191,7 @@ def components(me):
             par[i] = par[par[i]]
             i = par[i]
         return i
+    # 同じ位置の頂点は同じ塊にする
     seen = {}
     for v in me.vertices:
         k = tuple(round(c, 5) for c in v.co)
@@ -1966,6 +2199,7 @@ def components(me):
             par[fd(v.index)] = fd(seen[k])
         else:
             seen[k] = v.index
+    # 辺でつながる頂点もまとめる
     for e in me.edges:
         par[fd(e.vertices[0])] = fd(e.vertices[1])
     comp = {}
@@ -1974,6 +2208,7 @@ def components(me):
     return list(comp.values())
 
 
+# ===== 脚の形 =====
 # {
 #   "責務": {"leg_centers": "高さごとの脚の断面の中心を測る"},
 #   "処理": ["左右ごとに範囲の中央を取る"],
@@ -2004,12 +2239,14 @@ def sculpt_legs(body):
     skin = {v for p in me.polygons if "Body_00_SKIN" in me.materials[p.material_index].name for v in p.vertices}
     legs = [me.vertices[i] for i in skin if me.vertices[i].co.z < 0.93]
     zs = np.linspace(0.14, 0.93, 40)
+    # 高さ40段で、左右の脚の中心を求める
     centers = leg_centers(legs, zs)
     # 腿から膝へはなだらかに細くする (膝の上をくびれさせない)
     prof_z = [0.15, 0.21, 0.30, 0.43, 0.49, 0.545, 0.59, 0.65, 0.74, 0.84, 0.93]
     wide = [1.0, 0.91, 0.94, 1.03, 1.04, 1.05, 1.07, 1.11, 1.13, 1.10, 1.0]
     deep = [1.0, 0.93, 0.95, 1.02, 1.02, 1.02, 1.04, 1.06, 1.08, 1.06, 1.0]
     gauss = lambda z, m, w: math.exp(-((z - m) / w) ** 2)
+    # 中心からの距離を、高さごとの倍率で変える
     for v in me.vertices:
         z = v.co.z
         if v.index not in skin or not 0.14 < z < 0.93:
@@ -2022,6 +2259,7 @@ def sculpt_legs(body):
         y = cy + dy * float(np.interp(z, prof_z, deep))
         back = min(1.0, max(0.0, -dy / 0.03))
         front = min(1.0, max(0.0, dy / 0.03))
+        # 前後に少し出して、ふくらはぎと膝の形を作る
         # ふくらはぎは後ろへ、膝は前へ少し出す
         y += -0.008 * gauss(z, 0.455, 0.085) * back + 0.004 * gauss(z, 0.585, 0.03) * front
         x += s_ * 0.003 * gauss(z, 0.45, 0.08) * (1 if dx * s_ > 0 else 0)
@@ -2032,6 +2270,7 @@ def sculpt_legs(body):
 BUST = 0.030          # 胸の前への盛り (m)。元絵のシルエットに合わせる
 
 
+# ===== 胸の形 =====
 # {
 #   "責務": {"enlarge_bust": "服を着せる前に胸の前側を盛る"},
 #   "処理": ["胸の範囲の頂点を滑らかな減衰で前へ出す"],
@@ -2050,6 +2289,7 @@ def enlarge_bust(body):
         t = min(max(t, 0.0), 1.0)
         return (1 - t * t) ** 2
 
+    # 胸の中心からの距離で重みを付けて、前へ出す
     for v in body.data.vertices:
         co = v.co
         if co.y <= 0.0 or abs(co.x) > 0.16:
@@ -2062,6 +2302,7 @@ def enlarge_bust(body):
         co.z -= 0.006 * k
 
 
+# ===== 後ろ髪の移植 =====
 # {
 #   "責務": {"load_back_hair": "別の土台の後ろ髪を頭の位置に合わせて読み込む"},
 #   "処理": ["髪に移動を焼き込んで他を消す"],
@@ -2072,6 +2313,7 @@ def load_back_hair(head):
     S = import_vrm("Sendagaya_Shino")
     sarm, hair = S["Armature"], S["Hair001"]
     shead = sarm.matrix_world @ sarm.data.bones["J_Bip_C_Head"].head_local
+    # 世界座標の形にしてから、頭の位置の差だけ移動する
     mw = hair.matrix_world.copy()
     hair.parent = None
     hair.modifiers.clear()
@@ -2087,6 +2329,7 @@ def load_back_hair(head):
     return hair
 
 
+# ===== 後ろ髪の整理 =====
 # {
 #   "責務": {"trim_back_hair": "後ろ髪の長い塊だけ残して細分化する"},
 #   "処理": ["下まで伸びる後ろ側の塊を選ぶ", "他を消して長い辺を分割する"],
@@ -2100,6 +2343,7 @@ def trim_back_hair(me, head):
         co = [me.vertices[i].co for i in c]
         if min(p.z for p in co) - head.z < -0.12 and (min(p.y for p in co) + max(p.y for p in co)) / 2 < head.y - 0.005:
             keep |= set(c)
+    # 残さない頂点を消して、縦に長い辺を分割する
     bm = bmesh.new()
     bm.from_mesh(me)
     bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.index not in keep], context="VERTS")
@@ -2109,6 +2353,7 @@ def trim_back_hair(me, head):
     bm.free()
 
 
+# ===== 後ろ髪の波 =====
 # {
 #   "責務": {"wave_back_hair": "後ろ髪を伸ばして波打たせる"},
 #   "処理": ["塊ごとに乱数で長さ・波・広がりを決める", "服より後ろを通す"],
@@ -2119,23 +2364,27 @@ def wave_back_hair(me, z_h):
     rnd = random.Random(11)
     z0 = z_h - 0.02                                   # ここより下を伸ばす
     for c in components(me):
+        # 塊ごとに伸びる量と波を変える
         K, ph, amp = rnd.uniform(1.8, 2.45), rnd.uniform(0, 6.3), rnd.uniform(0.02, 0.045)
         jit = rnd.uniform(-0.035, 0.0)
         fan = rnd.uniform(0.3, 0.9)
         for i in c:
             v = me.vertices[i]
             d = v.co.z - z0
+            # 基準の高さより下だけを伸ばして波打たせる
             if d >= 0:
                 continue
             t = min(1.0, -d / 0.34)
             z = z0 + d * (1 + (K - 1) * min(1.0, t * 1.5))
             x = v.co.x * (1 + fan * t) + amp * math.sin(t * 9 + ph) * t
             # 服とスカートより後ろを通す
-            ymax = float(np.interp(z, [0.6, 0.75, 0.9, 1.05, 1.15, 1.32, 1.45], [-0.27, -0.29, -0.23, -0.15, -0.13, -0.12, -0.06]))
+            ymax = float(np.interp(z, [0.6, 0.75, 0.9, 1.05, 1.15, 1.32, 1.45],
+                                   [-0.27, -0.29, -0.23, -0.15, -0.13, -0.12, -0.06]))
             y = min(v.co.y - 0.02 * t, ymax + jit * t + amp * 0.6 * math.sin(t * 7 + ph) * t)
             v.co = (x, y, z)
 
 
+# ===== 後ろ髪の仕上げ =====
 # {
 #   "責務": {"finish_back_hair": "後ろ髪の材質と追従を設定する"},
 #   "処理": ["藤色の材質にする", "頭の骨に付ける"],
@@ -2151,6 +2400,7 @@ def finish_back_hair(arm, hair):
     if hair.name not in bpy.context.collection.all_objects:
         bpy.context.collection.objects.link(hair)
     hair.name = "back_hair"
+    # 頭の骨だけに追従させる
     for g in list(hair.vertex_groups):
         hair.vertex_groups.remove(g)
     hair.vertex_groups.new(name="J_Bip_C_Head").add(range(len(me.vertices)), 1.0, "REPLACE")
@@ -2158,6 +2408,7 @@ def finish_back_hair(arm, hair):
     hair.modifiers.new("arm", "ARMATURE").object = arm
 
 
+# ===== 後ろ髪一式 =====
 # {
 #   "責務": {"back_hair_object": "別の土台の後ろ髪を移植して腰まで伸ばす"},
 #   "処理": ["読み込む", "長い塊を残す", "波打たせて仕上げる"],
@@ -2173,6 +2424,7 @@ def back_hair_object(arm, head):
     return hair
 
 
+# ===== ツインテールの判定 =====
 # {
 #   "責務": {"tail_side": "塊がツインテールかを判定する"},
 #   "処理": ["下端の高さと左右の位置を調べる"],
@@ -2189,6 +2441,7 @@ def tail_side(me, c, zH):
     return 0
 
 
+# ===== 塊の分類 =====
 # {
 #   "責務": {"classify_hair": "髪の塊をツインテールと猫耳に分ける"},
 #   "処理": ["高さと左右位置で分類する"],
@@ -2209,6 +2462,7 @@ def classify_hair(me, zH):
     return tails, ears
 
 
+# ===== 猫耳 =====
 # {
 #   "責務": {"shape_cat_ears": "猫耳を濃色にして大きくする"},
 #   "処理": ["耳の面の材質番号を変える", "根元を中心に拡大する"],
@@ -2225,6 +2479,7 @@ def shape_cat_ears(me, ears, off):
     for p in me.polygons:
         if p.material_index == 0 and p.vertices[0] in earset:
             p.material_index = 2
+    # 左右それぞれ、根元を中心に 1.22 倍にする
     for s in (1, -1):
         vs = [i for i in earset | inner if me.vertices[i].co.x * s > 0]
         base = Vector((s * 0.07, off.y + 0.0, 1.61 + zH))
@@ -2233,6 +2488,7 @@ def shape_cat_ears(me, ears, off):
             v.co = base + (v.co - base) * 1.22 + Vector((s * 0.004, 0, 0.004))
 
 
+# ===== 房の細分化 =====
 # {
 #   "責務": {"subdivide_tails": "ツインテールの長い辺を細分化する"},
 #   "処理": ["塊ごとに辺を分割する"],
@@ -2254,6 +2510,7 @@ def subdivide_tails(me, tails):
     bm.free()
 
 
+# ===== ツインテールの点の移動 =====
 # {
 #   "責務": {"deform_tail_point": "ツインテールの1点を長く波打つ形に移す"},
 #   "処理": ["結び目より下を伸ばして太らせ、波と広がりを足す"],
@@ -2265,14 +2522,17 @@ def deform_tail_point(p, s, zH, K, ph, spread, back, amp):
     d = p - tie
     if d.z > 0:
         return p.copy()
+    # 結び目より下の点を、伸ばしながら外と後ろへ流して波打たせる
     t = min(1.0, -d.z / 0.29)
     z = tie.z + d.z * (1 + (K - 1) * min(1.0, t * 1.6)) + 0.16 * max(0.0, t - 0.8) ** 1.3
     fat = 1 + 0.85 * math.sin(min(t * 1.15, 1) * math.pi)
-    x = tie.x + d.x * fat + s * (spread * t ** 1.3 + amp * math.sin(t * 8.5 + ph) * t + 0.11 * max(0.0, t - 0.72) ** 1.2)
+    x = tie.x + d.x * fat + s * (spread * t ** 1.3 + amp * math.sin(t * 8.5 + ph) * t + 0.11 * max(0.0,
+            t - 0.72) ** 1.2)
     y = tie.y + d.y * fat - back * t + amp * 1.1 * math.sin(t * 7.0 + ph * 1.7) * t
     return Vector((x, y, z))
 
 
+# ===== 房の複製 =====
 # {
 #   "責務": {"wave_tail_copies": "房を複製して別々の波で変形する"},
 #   "処理": ["2つ複製する", "元と複製に乱数の形を当てる"],
@@ -2296,6 +2556,7 @@ def wave_tail_copies(bm, verts, s, zH, rnd):
             v.co = deform_tail_point(v.co, s, zH, K, ph, spread, back, amp)
 
 
+# ===== 全部の房 =====
 # {
 #   "責務": {"wave_tails": "全てのツインテールの房を変形して増やす"},
 #   "処理": ["房を拾い直す", "房ごとに wave_tail_copies を呼ぶ"],
@@ -2320,6 +2581,7 @@ def wave_tails(me, zH):
     me.update()
 
 
+# ===== 髪の形 =====
 # {
 #   "責務": {"shape_hair": "ツインテールと猫耳の形を作る"},
 #   "処理": ["塊を分類する", "猫耳を整える", "房を細分化して波打たせる"],
@@ -2335,6 +2597,7 @@ def shape_hair(hair, off):
     wave_tails(me, off.z)
 
 
+# ===== 表面を探す道具 =====
 # {
 #   "責務": {"bvh_of": "条件に合う面の当たり判定木を作る"},
 #   "処理": ["材質番号と頂点条件で面を選んで BVH にする"],
@@ -2354,6 +2617,7 @@ def bvh_of(obj, pred=None, mats=None):
     return BVHTree.FromPolygons(vs, polys)
 
 
+# 中心軸へ向かって外からレイを飛ばす
 # {
 #   "責務": {"surface_radial": "中心軸から指定方位の表面の点を返す"},
 #   "処理": ["外から中心へ光線を当てる"],
@@ -2368,6 +2632,7 @@ def surface_radial(tree, z, th, off_=0.0):
     return hit[0] + d * off_, d
 
 
+# 胴に当たらなければ、体全体で探す
 # {
 #   "責務": {"surface_front": "正面から見た胴の表面の点を返す"},
 #   "処理": ["胴に光線を当て、外れたら体全体に当てる"],
@@ -2383,6 +2648,7 @@ def surface_front(torso, anyb, x, z, off_=0.006):
     return hit[0] + Vector((0, off_, 0))
 
 
+# ===== 帯の位置 =====
 # {
 #   "責務": {"band_point": "胴に沿う帯の点を返す"},
 #   "処理": ["表面の半径を基準の高さの半径で抑える"],
@@ -2397,6 +2663,7 @@ def band_point(torso, z, th, o_):
     return Vector((0, 0, z)) + d * (r + o_)
 
 
+# ===== 服の材質 =====
 # {
 #   "責務": {"dress_materials": "メイド服の部品の材質を用意する"},
 #   "処理": ["白・水色・桃色・濃い桃色・青緑を登録する"],
@@ -2411,6 +2678,7 @@ def dress_materials():
             "aqua": mat("aqua", (120, 205, 228), gloss=0.6)}
 
 
+# ===== コルセット =====
 # {
 #   "責務": {"dress_corset": "コルセット (腰帯) を作る"},
 #   "処理": ["胴に沿う帯と上下の縁を作る", "ハートの飾りを置く"],
@@ -2420,6 +2688,7 @@ def dress_materials():
 def dress_corset(torso, anyb, m):
     # コルセット (胸下〜腰)
     z0, z1 = 1.072, 1.19
+    # 胴の周りに帯の面を張る
     nu, nv = 72, 7
     ring = []
     for i in range(nu):
@@ -2428,9 +2697,11 @@ def dress_corset(torso, anyb, m):
             z = z0 + (z1 - z0) * j / (nv - 1)
             ring.append(band_point(torso, z, th, 0.0065))
     mesh_obj("corset", ring, grid_faces(nu, nv, loop=True), m["blue"])
+    # 上下の縁に白い線
     for z in (z0, z1):
         pts = [band_point(torso, z, 2 * math.pi * i / nu, 0.0064) for i in range(nu + 1)]
         tube("corset_edge", pts, 0.0017, m["white"], seg=8, cap=False, line=0)
+    # 前に並ぶハートのボタン
     for sx in (-0.036, 0.036):
         for z in (1.155, 1.1):
             p = surface_front(torso, anyb, sx, z, 0.012)
@@ -2438,6 +2709,7 @@ def dress_corset(torso, anyb, m):
                 heart("corset_btn", p, Vector((sx * 3, 1, 0)), 0.0105, m["hotpink"])
 
 
+# ===== 肩ひも =====
 # {
 #   "責務": {"strap_path": "肩ひもの通り道を求める"},
 #   "処理": ["胸下から肩まで表面をたどり肩の上の点を足す"],
@@ -2447,6 +2719,7 @@ def dress_corset(torso, anyb, m):
 def strap_path(torso, anyb, s):
     # 胸下から肩の上を回る肩ひもの通り道
     pts = []
+    # 前側は胴の表面に沿わせる
     for k in range(16):
         t = k / 15
         z = 1.185 + (1.365 - 1.185) * t
@@ -2455,6 +2728,7 @@ def strap_path(torso, anyb, s):
         if p is None:
             continue
         pts.append(p)
+    # 肩の上の高さを上からのレイで調べて、背中側へ回す2点を足す
     hit = anyb.ray_cast(Vector((s * 0.076, -0.005, 1.42)), Vector((0, 0, -1)))
     topz = hit[0].z if hit[0] else 1.4
     pts.append(Vector((s * 0.076, pts[-1].y * 0.55, min(topz, 1.41) + 0.004)))
@@ -2462,6 +2736,7 @@ def strap_path(torso, anyb, s):
     return pts
 
 
+# ===== 肩ひものフリル =====
 # {
 #   "責務": {"strap_frill": "肩ひもの外側のフリルを作る"},
 #   "処理": ["中ほどが広い幅のフリルを付ける"],
@@ -2479,6 +2754,7 @@ def strap_frill(anyb, pts, s):
                 mat("frill_w", (244, 236, 250), shadow=(0.62, 0.50, 0.82)), surf=anyb)
 
 
+# 左右の帯とフリル
 # {
 #   "責務": {"dress_shoulder_straps": "左右の肩ひもを作る"},
 #   "処理": ["帯とフリルを作る"],
@@ -2496,6 +2772,7 @@ def dress_shoulder_straps(torso, anyb, m):
         strap_frill(anyb, pts, s)
 
 
+# ===== エプロンの土台 =====
 # {
 #   "責務": {"apron_point": "スカートの手前のエプロンの点を返す"},
 #   "処理": ["正面から光線を当てて少し浮かせる"],
@@ -2531,6 +2808,7 @@ def apron_grid(skirtb, nu, nv):
     ztop, zbot = 1.072, 0.80
     grid = [[None] * nv for _ in range(nu)]
     for i in range(nu):
+        # 横は -1..1、縦は上から下へ。下の辺は中央を少し下げる
         q = i / (nu - 1) * 2 - 1
         for j in range(nv):
             t = j / (nv - 1)
@@ -2546,6 +2824,7 @@ def apron_grid(skirtb, nu, nv):
     return grid
 
 
+# ===== エプロンの縁 =====
 # {
 #   "責務": {"apron_trim": "エプロンの縁のフリルと線を作る"},
 #   "処理": ["外周の点に沿って付ける"],
@@ -2553,7 +2832,9 @@ def apron_grid(skirtb, nu, nv):
 #   "戻り値": []
 # }
 def apron_trim(grid, nu, nv, white):
-    border = [grid[0][j] for j in range(1, nv)] + [grid[i][nv - 1] for i in range(1, nu)] + [grid[nu - 1][j] for j in range(nv - 2, 0, -1)]
+    # 左辺・下辺・右辺をつないだ線に、フリルとレースの線を付ける
+    border = [grid[0][j] for j in range(1, nv)] + [grid[i][nv - 1] for i in range(1,
+            nu)] + [grid[nu - 1][j] for j in range(nv - 2, 0, -1)]
     cen = Vector((0, 0, 0.99))
     outd = []
     for p in border:
@@ -2561,9 +2842,11 @@ def apron_trim(grid, nu, nv, white):
         outd.append(d)
     frill("apron_frill", [p + Vector((0, 0.002, 0)) for p in border], outd, [Vector((0, 1, 0))] * len(border),
           0.04, 30, 0.009, white)
-    tube("apron_line", [p + Vector((0, 0.004, 0)) for p in border], 0.0022, mat("lace", (232, 206, 232)), seg=6, line=0)
+    tube("apron_line", [p + Vector((0, 0.004, 0)) for p in border], 0.0022, mat("lace", (232, 206, 232)),
+         seg=6, line=0)
 
 
+# ===== エプロン =====
 # {
 #   "責務": {"dress_apron": "エプロンを作る"},
 #   "処理": ["布を作る", "縁飾りを付ける", "ハートを置く"],
@@ -2580,6 +2863,7 @@ def dress_apron(skirtb, m):
     heart("apron_heart", p, Vector((0.25, 1, 0.05)), 0.033, m["hotpink"], roll=0.12)
 
 
+# ===== 胸元 =====
 # {
 #   "責務": {"dress_chest_ribbon": "胸元の大きなリボンとボタンを作る"},
 #   "処理": ["リボンを置く", "ハート形のボタンを並べる"],
@@ -2596,6 +2880,7 @@ def dress_chest_ribbon(torso, anyb, m):
             heart("button", q, Vector((0, 1, 0)), 0.0065, m["aqua"])
 
 
+# ===== 背中 =====
 # {
 #   "責務": {"dress_back_ribbon": "背中の大きなリボンを作る"},
 #   "処理": ["背面の表面にリボンを置く"],
@@ -2607,6 +2892,7 @@ def dress_back_ribbon(torso, m):
     bow("back_bow", p, Vector((0, -1, 0)), 0.14, m["white"], tail=1.3)
 
 
+# ===== スカートの裾を測る =====
 # {
 #   "責務": {"skirt_hem": "方位ごとのスカート裾の高さと半径を測る"},
 #   "処理": ["扇形ごとに最下部を調べる", "前後の平均でならす"],
@@ -2615,21 +2901,26 @@ def dress_back_ribbon(torso, m):
 # }
 def skirt_hem(body, tops, nseg):
     """方位ごとのスカート裾の (高さ, 半径) を測ってならす。"""
+    # 服の面のうち、裾の高さ帯にある頂点
     me = body.data
     hv = [me.vertices[k].co for k in {k for p in me.polygons if p.material_index in tops for k in p.vertices}]
     hv = [c for c in hv if c.z < 0.95 and abs(c.x) < 0.45]
     hem = []
+    # 方位ごとに、いちばん低い高さとその半径を取る
     for i in range(nseg):
         th = 2 * math.pi * i / nseg
         sec = [c for c in hv if abs(math.remainder(math.atan2(c.x, c.y) - th, 2 * math.pi)) < 0.3]
         zmin = min(c.z for c in sec)
         low = [c for c in sec if c.z < zmin + 0.035]
         hem.append((zmin, max(math.hypot(c.x, c.y) for c in low)))
+    # 隣の方位と平均してならす
     for _ in range(4):
-        hem = [tuple((hem[i - 1][k] + 2 * hem[i][k] + hem[(i + 1) % nseg][k]) / 4 for k in (0, 1)) for i in range(nseg)]
+        hem = [tuple((hem[i - 1][k] + 2 * hem[i][k] + hem[(i + 1) % nseg][k]) / 4 for k in (0,
+                1)) for i in range(nseg)]
     return hem
 
 
+# ===== ペチコートの1列 =====
 # {
 #   "責務": {"petticoat_column": "ペチコートの縦1列の点を作る"},
 #   "処理": ["腰から裾へ補間し表のスカートより内側に抑える"],
@@ -2655,6 +2946,7 @@ def petticoat_column(skirtb, torso, th, r, zt, zb, nvp):
     return column
 
 
+# ===== ペチコート =====
 # {
 #   "責務": {"dress_petticoat": "内側の白いペチコートと裾フリルを作る"},
 #   "処理": ["裾を測る", "列を並べて面を張る", "下端にフリルを付ける"],
@@ -2668,6 +2960,7 @@ def dress_petticoat(body, tops, torso, skirtb, m):
     zb = float(np.median([h[0] for h in hem])) + 0.03
     zt, nvp = 1.06, 10
     under, path, outd, nrm = [], [], [], []
+    # 全周の列を並べながら、裾フリルの経路も集める
     for i, (z, r) in enumerate(hem):
         th = 2 * math.pi * i / nseg
         under += petticoat_column(skirtb, torso, th, r, zt, zb, nvp)
@@ -2679,6 +2972,7 @@ def dress_petticoat(body, tops, torso, skirtb, m):
     frill("petti", path, outd, nrm, 0.045, 48, 0.009, m["white"], loop=True)
 
 
+# ===== ふくらみ袖 =====
 # {
 #   "責務": {"puff_sleeve": "片腕のふくらみ袖を作る"},
 #   "処理": ["腕の太さを測る", "ひだのある袖とフリルを作る"],
@@ -2700,6 +2994,7 @@ def puff_sleeve(arm, askin, s, side, white):
         return Vector((s * x, a.y + (b.y - a.y) * t + 0.002, a.z + (b.z - a.z) * t - 0.002))
 
     n, nu_ = 48, 14
+    # 腕の軸の周りの方向と、腕の太さを測る
     xa, xb = 0.172, 0.262
     dirs = [Vector((0, math.cos(2 * math.pi * i / n), math.sin(2 * math.pi * i / n))) for i in range(n)]
     base_r = []                                                  # 腕の太さ
@@ -2709,6 +3004,7 @@ def puff_sleeve(arm, askin, s, side, white):
         base_r.append((hit[0] - o_).length if hit[0] else 0.033)
     r0 = sum(base_r) / n
     verts = []
+    # 中ほどを膨らませ、細かいギャザーを付ける
     for i in range(n):
         for k in range(nu_):
             t = k / (nu_ - 1)
@@ -2716,6 +3012,7 @@ def puff_sleeve(arm, askin, s, side, white):
             gather = 0.0022 * math.sin(i / n * 2 * math.pi * 12) * (1 - 0.6 * math.sin(math.pi * t))
             rr = r0 + 0.004 + 0.02 * puff + gather
             verts.append(axis(xa + (xb - xa) * t) + dirs[i] * rr)
+    # 上腕の骨に付けて、口にフリルを足す
     g = f"J_Bip_{side}_UpperArm"
     mesh_obj("puff", verts, grid_faces(n, nu_, loop=True), white, group=g, arm=arm)
     path = [axis(xa) + d * (r0 + 0.003) for d in dirs]
@@ -2723,6 +3020,7 @@ def puff_sleeve(arm, askin, s, side, white):
           0.019, 16, 0.0045, white, loop=True, group=g, arm=arm, per=8)
 
 
+# ===== 左右の袖 =====
 # {
 #   "責務": {"dress_puff_sleeves": "左右の二の腕の袖を作る"},
 #   "処理": ["腕の肌の判定を作り左右に袖を付ける"],
@@ -2737,6 +3035,7 @@ def dress_puff_sleeves(arm, body, m):
         puff_sleeve(arm, askin, s, side, m["white"])
 
 
+# ===== 袖口 =====
 # {
 #   "責務": {"dress_cuff": "袖口の帯か手首のカフスを1つ作る"},
 #   "処理": ["帯を作る", "フリルとハートを付ける"],
@@ -2753,12 +3052,14 @@ def dress_cuff(arm, s, side, x, rad, group, wid, m):
     flat = 1.0
     if x > 0.4:  # 手首は前後に広く上下に薄い
         yc, zc, rad, flat = a.y + 0.012, a.z + 0.001, 0.0263, 0.82
+    # 輪の筒を作る
     x0, x1 = (x - 0.006, x + 0.014) if x < 0.4 else (x - 0.018, x + 0.027)
     verts = []
     for i in range(n):
         for xx in (x0, (x0 + x1) / 2, x1):
             verts.append(Vector((s * xx, yc, zc)) + Vector((0, ringdir[i].y, ringdir[i].z * flat)) * rad)
     mesh_obj("cuff", verts, grid_faces(n, 3, loop=True), m["blue"], group=g, arm=arm)
+    # 手首は両端、袖口は片側にフリルを付け、ハートを置く
     for xx, sgn in (((x0, -1), (x1, 1)) if x > 0.4 else ((x1, 1),)):
         path = [Vector((s * xx, yc, zc)) + Vector((0, d.y, d.z * flat)) * (rad - 0.001) for d in ringdir]
         outd = [(d * 0.8 + Vector((s * sgn * 0.75, 0, 0))).normalized() for d in ringdir]
@@ -2768,6 +3069,7 @@ def dress_cuff(arm, s, side, x, rad, group, wid, m):
     heart("cuff_heart", p, Vector((0, 1, 0)), 0.009, m["hotpink"], group=g, arm=arm)
 
 
+# ===== 袖口とカフス =====
 # {
 #   "責務": {"dress_cuffs": "左右の袖口とカフスを作る"},
 #   "処理": ["上腕と前腕の2か所ずつ作る"],
@@ -2781,6 +3083,7 @@ def dress_cuffs(arm, m):
             dress_cuff(arm, s, side, x, rad, group, wid, m)
 
 
+# ===== ヘッドドレスの線 =====
 # {
 #   "責務": {"headdress_line": "ヘッドドレスを通す線を求める"},
 #   "処理": ["髪の表面を耳から耳へたどってならす"],
@@ -2804,16 +3107,19 @@ def headdress_line(hairb, head):
             return center + d * 0.13, d
         return hit[0] + d * out, d
 
+    # 左右に37点を取り、何度もならす
     th = [math.radians(-74 + 148 * i / 36) for i in range(37)]
     band = [onhead(t, 0.25, 0.006) for t in th]
     pts = [b[0] for b in band]
     for _ in range(6):
-        pts = [pts[0]] + [(pts[i - 1] + pts[i] * 2 + pts[i + 1]) / 4 for i in range(1, len(pts) - 1)] + [pts[-1]]
+        pts = [pts[0]] + [(pts[i - 1] + pts[i] * 2 + pts[i + 1]) / 4 for i in range(1,
+                len(pts) - 1)] + [pts[-1]]
     dirs = [(p - center).normalized() for p in pts]
     pts = [p + d * 0.004 for p, d in zip(pts, dirs)]
     return pts, dirs
 
 
+# ===== ヘッドドレス =====
 # {
 #   "責務": {"dress_headdress": "ヘッドドレスを作る"},
 #   "処理": ["通り道を求める", "外側と内側のフリルと帯を付ける"],
@@ -2825,13 +3131,17 @@ def dress_headdress(arm, hair, head, m):
     hairb = bvh_of(hair, pred=lambda c: abs(c.x) < 0.125 and c.z > head.z + 0.03, mats={0})
     pts, dirs = headdress_line(hairb, head)
     white = m["white"]
-    frill("headdress", pts, [(d + Vector((0, -0.12, 0.1))).normalized() for d in dirs], [Vector((0, 1, 0))] * len(pts),
+    # 外側と内側の2段のフリルと、青い帯
+    frill("headdress", pts, [(d + Vector((0, -0.12, 0.1))).normalized() for d in dirs],
+          [Vector((0, 1, 0))] * len(pts),
           0.042, 17, 0.009, white, group=hg, arm=arm)
-    frill("headdress_in", [p + Vector((0, 0.006, 0)) for p in pts], [(d + Vector((0, 0.2, 0))).normalized() for d in dirs],
+    frill("headdress_in", [p + Vector((0, 0.006, 0)) for p in pts],
+          [(d + Vector((0, 0.2, 0))).normalized() for d in dirs],
           [Vector((0, 1, 0))] * len(pts), 0.019, 22, 0.004, white, group=hg, arm=arm)
     tube("headband", [p + Vector((0, 0.011, 0)) for p in pts], 0.006, m["blue"], group=hg, arm=arm)
 
 
+# ===== 交差ピン =====
 # {
 #   "責務": {"cross_pin": "×の形のピンを作る"},
 #   "処理": ["2本の棒を髪より手前に置く"],
@@ -2847,9 +3157,11 @@ def cross_pin(arm, bhair, q):
             pt = q + d * t
             h2 = bhair.ray_cast(Vector((pt.x, 0.6, pt.z)), Vector((0, -1, 0)))
             hb.append(Vector((pt.x, max(pt.y, (h2[0].y if h2[0] else pt.y) + 0.004), pt.z)))
-        tube("pin_x", hb, 0.0033, mat("pin", (246, 150, 196), gloss=0.9), seg=8, group="J_Bip_C_Head", arm=arm)
+        tube("pin_x", hb, 0.0033, mat("pin", (246, 150, 196), gloss=0.9), seg=8, group="J_Bip_C_Head",
+             arm=arm)
 
 
+# ===== 髪飾り =====
 # {
 #   "責務": {"dress_hairpins": "ハートと×の髪飾りを作る"},
 #   "処理": ["髪の表面の位置にハートと×を置く"],
@@ -2860,16 +3172,19 @@ def dress_hairpins(arm, hair, head, m):
     # ヘアピン (ハート + ×)
     hg = "J_Bip_C_Head"
     bhair = bvh_of(hair, mats={0})
+    # 左右の (位置, 大きさ, 材質, 傾き)
     for x, z, sz, m_, roll in ((0.070, 0.162, 0.021, mat("lilac", (214, 180, 246), gloss=0.9), 0.3),
                                (-0.076, 0.146, 0.022, m["hotpink"], -0.25)):
         hit = bhair.ray_cast(Vector((x, 0.6, head.z + z)), Vector((0, -1, 0)))
         p = (hit[0] if hit[0] else Vector((x, 0.1, head.z + z))) + Vector((0, 0.012, 0))
         nrm = Vector((x * 4, 1, 0.3))
         heart("pin_heart", p, nrm, sz, m_, roll=roll, group=hg, arm=arm)
+        # ハートの下に交差ピンを置く
         q = p + Vector((0.004 if x > 0 else -0.004, -0.002, -0.027))
         cross_pin(arm, bhair, q)
 
 
+# ===== 結び目のリボン =====
 # {
 #   "責務": {"dress_tie_ribbons": "ツインテールの付け根のリボンを作る"},
 #   "処理": ["左右に蝶結びを置く"],
@@ -2884,6 +3199,7 @@ def dress_tie_ribbons(arm, head, off, m):
             group="J_Bip_C_Head", arm=arm)
 
 
+# ===== 服の部品を順に作る =====
 # {
 #   "責務": {"dress": "メイド服の部品と頭の飾りを順に作る"},
 #   "処理": ["材質と当たり判定を用意する", "胴の部品を作る", "スカートと袖の部品を作る", "頭の飾りを作る"],
@@ -2892,15 +3208,18 @@ def dress_tie_ribbons(arm, head, off, m):
 # }
 def dress(arm, body, hair, off, head):
     m = dress_materials()
+    # 服の面と体の当たり判定を用意する
     tops = [i for i, mm in enumerate(body.data.materials) if "Tops" in mm.name]
     torso = bvh_of(body, pred=lambda c: abs(c.x) < 0.2, mats=set(tops))
     anyb = bvh_of(body, pred=lambda c: abs(c.x) < 0.2)
+    # 胴の部品
     dress_corset(torso, anyb, m)
     dress_shoulder_straps(torso, anyb, m)
     skirtb = bvh_of(body, pred=lambda c: abs(c.x) < 0.45, mats=set(tops))
     dress_apron(skirtb, m)
     dress_chest_ribbon(torso, anyb, m)
     dress_back_ribbon(torso, m)
+    # 裾、袖、頭の順
     dress_petticoat(body, tops, torso, skirtb, m)
     dress_puff_sleeves(arm, body, m)
     dress_cuffs(arm, m)
@@ -2909,6 +3228,7 @@ def dress(arm, body, hair, off, head):
     dress_tie_ribbons(arm, head, off, m)
 
 
+# ===== 骨の操作 =====
 # ---------------------------------------------------------------- ポーズ
 # {
 #   "責務": {"rot_world": "骨を世界座標の回転で回す"},
@@ -2919,12 +3239,14 @@ def dress(arm, body, hair, off, head):
 def rot_world(arm, name, q):
     pb = arm.pose.bones[name]
     mw = arm.matrix_world
+    # 骨の付け根を中心に回す
     pivot = mw @ pb.head
     M = Matrix.Translation(pivot) @ q.to_matrix().to_4x4() @ Matrix.Translation(-pivot)
     pb.matrix = mw.inverted() @ M @ mw @ pb.matrix
     bpy.context.view_layer.update()
 
 
+# ===== 角度と位置 =====
 # {
 #   "責務": {"Q": "軸と角度から回転を作る"},
 #   "処理": ["回転行列をクォータニオンにする"],
@@ -2945,6 +3267,7 @@ def pbhead(arm, n):
     return arm.matrix_world @ arm.pose.bones[n].head
 
 
+# ===== 腕を曲げる =====
 # {
 #   "責務": {"ik": "手首が目標に来るように腕を曲げる"},
 #   "処理": ["余弦定理で肘の位置を求める", "上腕と前腕を回す", "ひねりを前腕と手に配る"],
@@ -2955,23 +3278,28 @@ def ik(arm, side, wrist, pole, twist):
     # S, E, W: 肩・肘・手首の位置
     u, l, h = (f"J_Bip_{side}_{n}" for n in ("UpperArm", "LowerArm", "Hand"))
     S, E, W = pbhead(arm, u), pbhead(arm, l), pbhead(arm, h)
+    # 上腕と前腕の長さと、目標までの距離 (届かないときは伸ばしきる手前)
     a, b = (E - S).length, (W - E).length
     d = wrist - S
     L = min(d.length, a + b - 1e-4)
     d.normalize()
+    # 余弦定理で肘の位置を決める。pole は肘の出る向き
     ca = (a * a + L * L - b * b) / (2 * a * L)
     p = pole - d * pole.dot(d)
     p.normalize()
     elbow = S + d * (a * ca) + p * (a * math.sqrt(max(0, 1 - ca * ca)))
+    # 上腕、前腕の順に回す
     rot_world(arm, u, (E - S).rotation_difference(elbow - S))
     E, W = pbhead(arm, l), pbhead(arm, h)
     rot_world(arm, l, (W - E).rotation_difference(S + d * L - E))
+    # ひねりは前腕と手に半分ずつ
     E, W = pbhead(arm, l), pbhead(arm, h)
     axis = (W - E).normalized()
     rot_world(arm, l, Q(axis, twist * 0.5))
     rot_world(arm, h, Q(axis, twist * 0.5))
 
 
+# ===== 手の向き =====
 # {
 #   "責務": {"aim_hand": "指の向きと手のひらの向きで手を置く"},
 #   "処理": ["目標との回転差を求める", "ひねりの6割を前腕に持たせ残りを手で合わせる"],
@@ -3003,15 +3331,18 @@ def aim_hand(arm, side, fingers, palm):
         y = (n - x * n.dot(x)).normalized()
         return Matrix((x, y, x.cross(y))).transposed()
 
+    # 目標との差のうち、前腕の軸まわりのひねりを取り出す
     goal = basis(Vector(fingers), Vector(palm))
     q = (goal @ frame().inverted()).to_quaternion()
     axis = (pbhead(arm, f"J_Bip_{side}_Hand") - pbhead(arm, f"J_Bip_{side}_LowerArm")).normalized()
     tw = math.degrees(2 * math.atan2(Vector((q.x, q.y, q.z)).dot(axis), q.w))
     tw = (tw + 180) % 360 - 180
+    # 前腕を6割回してから、残りを手で合わせる
     rot_world(arm, f"J_Bip_{side}_LowerArm", Q(axis, tw * 0.6))
     rot_world(arm, f"J_Bip_{side}_Hand", (goal @ frame().inverted()).to_quaternion())
 
 
+# ===== 指を曲げる =====
 # {
 #   "責務": {"curl_fingers": "指を寄せて指定の角度だけ曲げる"},
 #   "処理": ["手のひらの法線を求める", "各指を中指の向きへ寄せる", "関節ごとに曲げる"],
@@ -3034,6 +3365,7 @@ def curl_fingers(arm, side, curls):
         nxt = f"J_Bip_{side}_{f}{k + 1}" if k < 3 else f"J_Bip_{side}_{f}3_end"
         return (pbhead(arm, nxt) - pbhead(arm, f"J_Bip_{side}_{f}{k}")).normalized()
 
+    # 中指の向きへ少し寄せてから、節ごとに手のひら側へ曲げる
     mid = seg("Middle", 1)
     for f, degs in curls.items():
         d = seg(f, 1)
@@ -3045,6 +3377,7 @@ def curl_fingers(arm, side, curls):
             rot_world(arm, f"J_Bip_{side}_{f}{k}", Q(axis, deg))
 
 
+# ===== 親指 =====
 # {
 #   "責務": {"touch_thumb": "親指の先を目標点へ寄せる"},
 #   "処理": ["先の関節から順に CCD で回し上限で止める"],
@@ -3055,6 +3388,7 @@ def touch_thumb(arm, side, target, amount=1.0):
     """親指の先を目標点へ寄せる (CCD)。曲げすぎないよう関節ごとに上限をかける"""
     limit = {1: 50.0, 2: 35.0, 3: 35.0}
     used = dict.fromkeys(limit, 0.0)
+    # 先の節から順に少しずつ回し、上限を超えないようにする
     for _ in range(12):
         for k in (3, 2, 1):
             n = f"J_Bip_{side}_Thumb{k}"
@@ -3066,6 +3400,7 @@ def touch_thumb(arm, side, target, amount=1.0):
                 rot_world(arm, n, Q(q.axis, step))
 
 
+# ===== ポーズ =====
 # {
 #   "責務": {"pose_right_hand": "右手で飴をつまむ形にする"},
 #   "処理": ["腕と手を置き指を曲げて親指を寄せる"],
@@ -3076,7 +3411,8 @@ def pose_right_hand(arm):
     # 右手: 飴の棒を親指と人差し指でつまみ、中指〜小指は順に深く握る
     ik(arm, "R", Vector((0.232, 0.095, 1.308)), Vector((0.75, 0.35, -1)), 0)
     aim_hand(arm, "R", (-0.50, 0.15, 0.85), (-0.68, 0.73, 0.05))
-    curl_fingers(arm, "R", {"Index": (30, 34, 22), "Middle": (50, 58, 38), "Ring": (62, 70, 45), "Little": (70, 76, 48)})
+    curl_fingers(arm, "R", {"Index": (30, 34, 22), "Middle": (50, 58, 38), "Ring": (62, 70, 45),
+                            "Little": (70, 76, 48)})
     touch_thumb(arm, "R", pbhead(arm, "J_Bip_R_Index3_end").lerp(pbhead(arm, "J_Bip_R_Index3"), 0.35))
 
 
@@ -3090,7 +3426,8 @@ def pose_left_hand(arm):
     # 左手: 下げた手は甲を見せ、手首を少し外へ返して指を人差し指から小指へ順に丸める
     ik(arm, "L", Vector((-0.30, 0.045, 0.935)), Vector((-0.8, -0.6, 0.1)), 0)
     aim_hand(arm, "L", (-0.62, 0.22, -0.75), (0.55, -0.72, -0.40))
-    curl_fingers(arm, "L", {"Index": (8, 16, 12), "Middle": (20, 28, 18), "Ring": (30, 36, 24), "Little": (26, 30, 20)})
+    curl_fingers(arm, "L", {"Index": (8, 16, 12), "Middle": (20, 28, 18), "Ring": (30, 36, 24),
+                            "Little": (26, 30, 20)})
     touch_thumb(arm, "L", pbhead(arm, "J_Bip_L_Index2"), 0.45)
 
 
@@ -3131,6 +3468,7 @@ def pose(arm):
     pose_legs(arm)
 
 
+# ===== 曲線 =====
 # {
 #   "責務": {"bez": "Catmull-Rom で点を通る曲線を作る"},
 #   "処理": ["両端の仮の点を足す", "区間ごとに分割して補間する"],
@@ -3139,6 +3477,7 @@ def pose(arm):
 # }
 def bez(pts, n):
     """Catmull-Rom"""
+    # 両端に延長した点を足して、端まで曲線にする
     P = [pts[0] * 2 - pts[1]] + pts + [pts[-1] * 2 - pts[-2]]
     out = []
     for i in range(1, len(P) - 2):
@@ -3150,6 +3489,7 @@ def bez(pts, n):
     return out
 
 
+# ===== 小道具 =====
 # {
 #   "責務": {"prop_candy": "ハートの飴を作る"},
 #   "処理": ["指先の間に棒とハートを置く"],
@@ -3158,17 +3498,21 @@ def bez(pts, n):
 # }
 def prop_candy(arm):
     # ハートのキャンディ (右手の親指と人差し指でつまむ)
+    # 親指と人差し指の間を握る位置にする
     a = pbhead(arm, "J_Bip_R_Index3_end").lerp(pbhead(arm, "J_Bip_R_Index3"), 0.35)
     b = pbhead(arm, "J_Bip_R_Thumb3_end").lerp(pbhead(arm, "J_Bip_R_Thumb3"), 0.35)
     grip = (a + b) / 2
+    # 棒と、その先のハートを2枚重ね
     d = Vector((-0.70, 0.14, 0.70)).normalized()               # 棒の向き
     tube("stick", [grip - d * 0.028, grip + d * 0.085], 0.0034, mat("stick", (250, 246, 250)), seg=10)
     c = grip + d * 0.122
     candy = mat("candy", (252, 150, 184), shadow=(0.75, 0.5, 0.7), gloss=1.0, rim=0.5)
     heart("candy", c, Vector((0, 1, 0)), 0.047, candy, depth=0.28, roll=0.45)
-    heart("candy_in", c + Vector((0, 0.011, -0.002)), Vector((0, 1, 0)), 0.027, mat("candy2", (255, 188, 210), gloss=1.0), depth=0.25, roll=0.45)
+    heart("candy_in", c + Vector((0, 0.011, -0.002)), Vector((0, 1, 0)), 0.027,
+          mat("candy2", (255, 188, 210), gloss=1.0), depth=0.25, roll=0.45)
 
 
+# しっぽが通る点を曲線にする
 # {
 #   "責務": {"prop_tail": "しっぽとリボンを作る"},
 #   "処理": ["曲線の管を作りリボンを付ける"],
@@ -3181,13 +3525,17 @@ def prop_tail(arm):
            Vector((-0.33, -0.32, 0.64)), Vector((-0.45, -0.22, 0.68)), Vector((-0.48, -0.18, 0.86)),
            Vector((-0.41, -0.16, 0.96))]
     path = bez(pts, 12)
+    # 先の方を細くして筒にする
     tm = mat("tail", (88, 66, 108), shadow=(0.6, 0.5, 0.7), rim=0.35)
     rad = [0.023 - 0.007 * max(0, (i / len(path) - 0.75) * 4) for i in range(len(path))]
     tube("tail", path, rad, tm, seg=16)
+    # 2か所にリボンを付ける
     for k, sz in ((int(len(path) * 0.62), 0.062), (int(len(path) * 0.86), 0.05)):
-        bow("tail_bow", path[k] + Vector((0, 0.028, 0)), Vector((0, 1, 0)), sz, mat("pink", (250, 134, 176), shadow=(0.62, 0.36, 0.62), rim=0.12), tail=1.3, roll=0.25)
+        bow("tail_bow", path[k] + Vector((0, 0.028, 0)), Vector((0, 1, 0)), sz,
+            mat("pink", (250, 134, 176), shadow=(0.62, 0.36, 0.62), rim=0.12), tail=1.3, roll=0.25)
 
 
+# ===== 小物をまとめて =====
 # {
 #   "責務": {"props": "小物を作る"},
 #   "処理": ["飴としっぽを作る"],
@@ -3199,6 +3547,7 @@ def props(arm):
     prop_tail(arm)
 
 
+# ===== 撮影 =====
 # ---------------------------------------------------------------- 撮影
 # {
 #   "責務": {"setup_render": "レンダリングの設定をする"},
@@ -3234,6 +3583,7 @@ def add_camera():
     return cam, co
 
 
+# ===== 視点 =====
 # {
 #   "責務": {"camera_views": "撮影する視点の一覧を返す"},
 #   "処理": ["視点名ごとの設定を作る"],
@@ -3252,6 +3602,7 @@ def camera_views(head):
     }
 
 
+# ===== 1視点の撮影 =====
 # {
 #   "責務": {"render_view": "1つの視点を撮影して背景を敷く"},
 #   "処理": ["カメラを置いて書き出す"],
@@ -3264,6 +3615,7 @@ def render_view(cam, co, name, view):
     y = math.radians(yaw)
     tgt = Vector(tgt)
     scale = 0.6 if QUICK else 1.0
+    # カメラを注視点の周りに回して置く
     co.location = tgt + Vector((math.sin(y), math.cos(y), 0)) * 4
     co.rotation_euler = (math.radians(90), 0, math.pi - y)
     cam.ortho_scale = size
@@ -3275,6 +3627,7 @@ def render_view(cam, co, name, view):
     background(path)
 
 
+# ===== 撮影の実行 =====
 # {
 #   "責務": {"render": "指定された視点の画像を書き出す"},
 #   "処理": ["設定とカメラを用意する", "視点ごとに撮影する"],
@@ -3286,12 +3639,14 @@ def render(arm):
     setup_render()
     cam, co = add_camera()
     views = camera_views(pbhead(arm, "J_Bip_C_Head"))
+    # --views= が無ければ chest 以外の全視点
     only = [a.split("=")[1].split(",") for a in ARGS if a.startswith("--views=")]
     only = only[0] if only else [v for v in views if v != "chest"]
     for name in only:
         render_view(cam, co, name, views[name])
 
 
+# ===== 背景 =====
 # {
 #   "責務": {"background": "透明背景の画像に白と薄桃の枠を敷く"},
 #   "処理": ["画像を背景と合成して同じ場所に保存する"],
@@ -3304,6 +3659,7 @@ def background(path):
     a = get_px(img)
     bpy.data.images.remove(img)
     h, w = a.shape[:2]
+    # 白地の内側に薄桃の四角を描き、その上に元の画像を重ねる
     bg = np.ones((h, w, 3), np.float32)
     mx, my = int(w * 0.07), int(h * 0.05)
     bg[my:h - my, mx:w - mx] = (0.985, 0.875, 0.91)
