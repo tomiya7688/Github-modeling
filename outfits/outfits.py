@@ -222,7 +222,7 @@ def refresh_patterns(arm):
 # }
 def follow_underwear(ctx):
     """下着の縁取りやリボンは骨に付いていないので、体型調整とポーズで取り残されないようウェイトだけ付ける
-    (形と色は変えない)。"""
+    """
     under = bpy.data.collections.get("underwear")
     # まだ骨に追従していない下着だけを対象にする
     loose = [o for o in (under.objects if under else [])
