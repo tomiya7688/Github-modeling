@@ -1,3 +1,11 @@
+# ===== このファイルの地図 =====
+# 呼ばれる順:
+#   main → register → prepare (setup → show_panel)
+# [1] 起動処理
+#   show_panel: 3D ビューの右側パネルを開いてマテリアル表示にする
+#   prepare: 着せ替えの準備をしてパネルを開く
+#   main: パネルを登録して準備を始める
+
 # 着せ替えアプリの起動処理。モデルを開いた直後にパネルを出して準備まで済ませる。
 # 使い方: blender models/base_v2.blend --python kit/start.py  (Windows は start.bat)
 import os
@@ -10,6 +18,8 @@ sys.path[:0] = [os.path.join(REPO, d) for d in ("kit", "outfits", "hair", "chara
 import dressup_ui as ui
 
 
+# ===== 起動処理 =====
+
 # {
 #   "責務": {"show_panel": "3D ビューの右側パネルを開いてマテリアル表示にする"},
 #   "処理": ["全画面の 3D ビューを探す", "サイドバーと表示方式を設定する"],
@@ -17,6 +27,7 @@ import dressup_ui as ui
 #   "戻り値": []
 # }
 def show_panel():
+    # 開いている全画面の 3D ビューで、サイドバーと材質の色を表示する
     for window in bpy.context.window_manager.windows:
         for area in window.screen.areas:
             if area.type == "VIEW_3D":
@@ -31,9 +42,11 @@ def show_panel():
 #   "戻り値": {"interval": "None (タイマーを1回で終える)"}
 # }
 def prepare():
+    # 着せ替えの準備をしてから、画面があれば表示を整える
     ui.setup()
     if not bpy.app.background:
         show_panel()
+    # None を返すと、タイマーが繰り返さない
     return None
 
 
@@ -44,10 +57,12 @@ def prepare():
 #   "戻り値": []
 # }
 def main():
+    # パネルを登録してから準備する
     ui.register()
     if bpy.app.background:
         prepare()
     else:
+        # 起動直後は画面が出来ていないので、少し待ってから準備する
         bpy.app.timers.register(prepare, first_interval=0.5)
 
 

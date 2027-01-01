@@ -13,6 +13,210 @@
 インナー = コレクション "underwear" の「上」「下」の 2 枠。中身は差し替えられるが空にはできない。
 部品    = コレクション "parts_<名前>"。自分のメッシュや小物を足して付け外し・色柄を変える (どの素体でも)。
 """
+
+# ===== このファイルの地図 =====
+# 呼ばれる順:
+#   読み込み: 設定の適用 (_apply_config) → register でパネルと操作を登録
+#   準備: 「着せ替えを準備する」→ setup → 体・髪・服の順に初期化
+#   操作: 画面の欄やボタン → set_outfit / set_inner / set_size / set_hair など → apply_visibility で表示に反映
+# [1] モジュールと設定ファイルの読み込み
+#   _search_dirs: キットのモジュールを探すフォルダの候補を集める
+#   kit_module: キット内のモジュールを探して読み込む
+#   _config_dir: 設定ファイルがあるフォルダを探す
+#   _apply_config: 設定ファイルを読み、表をこのモジュールの定数にする
+#   vb: vr_body モジュールを取得する
+#   hair_module: maid_hair モジュールを取得する
+#   maker: vr_maid モジュールを取得する
+# [2] アーマチュアとコレクションの共通処理
+#   find_arm: シーン内の対象アーマチュアを探す
+#   _ready: 準備済みのアーマチュアだけを返す
+#   _collection: 名前のコレクションを取得し、無ければ作る
+#   _move: オブジェクトを1つのコレクションだけに所属させる
+#   _has_arm: オブジェクトがそのアーマチュアで変形するか調べる
+#   outfit_root: 衣装キーに対応する中身のあるコレクションを返す
+#   _sort_common: 衣装ではない小物を付け外し用コレクションに分ける
+#   state: 枠の選択を覚えておく入れ物を返す
+#   is_ready: 着せ替えの準備が済んでいるか調べる
+# [3] 着せ替えの準備
+#   setup: 開いている blend を着せ替えできる形にする
+#   _setup_generic: 骨に依存しない機能だけを準備する
+#   _classify_accessories: 素体に付いている小物を分類する
+#   _setup_body: 体を着せ替えできる状態にする
+#   _setup_hair: 髪の初期状態を記録する
+#   _setup_wear: 服とインナーの初期状態を記録する
+# [4] 部品を体の変形に追従させる
+#   _Surface: 部品が追従する肌面を持ち、最寄り点の部位ウェイトを返す
+#   _binding: 部品名から追従のさせ方を決める
+#   bind_all: ウェイトの無い部品を体の変形に追従できるよう登録する
+#   _bind_skin: 肌に沿う部品へ頂点ごとのウェイトを保存する
+#   _bind_hand: 手の小物の基準点を保存する
+#   _bind_rigid: 形を保つ部品の基準点とウェイトを保存する
+#   follow: 登録済みの部品を今の体型に合わせて動かす
+#   _follow_hand: 手の小物を手の移動に合わせる
+#   _follow_rigid: 形を保つ部品を移動して拡大する
+#   _follow_skin: 肌に沿う部品を体型変形する
+# [5] 体型の変更
+#   _refresh: 体型変更後の見た目を更新する
+#   set_size: 体型を指定の値に変える
+#   reset_size: 体型を元に戻す
+# [6] 部品を作り足すときの記録と体型の退避
+#   _remember_obj: オブジェクトの今の形を元の形として記録する
+#   _shape_changed: 記録した元の形から頂点が動いたか調べる
+#   _lining_center: 裏地を内側へ寄せる中心 (胴の前後位置) を返す
+#   _sync_linings: 「裏地」を付けている衣装の裏地を作り直す
+#   at_default_size: 部品を作り足す間だけ元の体型にする
+# [7] 衣装の一覧と表示の切り替え
+#   _built: 作成済みの衣装や髪のキーを列挙する
+#   catalog: 選べる衣装や髪型の一覧を作る
+#   current: 描画対象になっているキーを返す
+#   _set_hidden: コレクションの表示と描画をまとめて切り替える
+#   _show_only: 指定キーのコレクションだけを表示する
+#   update_cover: 服に隠れる下着と肌の非表示を更新する
+#   outfit_ctx: 衣装を作るための文脈を組み立てる
+#   ensure_outfit: 衣装がまだ無ければ作る
+#   _part_name: 衣装キーの接頭辞を除いた部品名を返す
+# [8] 衣装の枠と表示の反映
+#   slot_of: 衣装の部品がどの枠かを判定する
+#   pick: 枠で選んでいる衣装キーを返す
+#   worn: 枠を着ているか返す
+#   apply_visibility: 選択状態を表示に反映する
+#   _show_outfit: 衣装1つ分の部品の表示を決める
+#   _show_inner: インナーの表示を決める
+#   set_outfit: 枠の服を指定の衣装にして着る
+#   wear: 枠の着脱を切り替える
+# [9] インナー枠の中身の管理と着せる処理
+#   inner_objects: インナー枠の品を構成するオブジェクトを返す
+#   inner_catalog: インナー枠に入れられる品の一覧を作る
+#   _add_user_inner: 利用者が入れた品を一覧に足す
+#   _add_outfit_inner: 衣装の身頃やズボンを一覧に足す
+#   add_inner: 利用者のメッシュをインナー枠に入れる
+#   _default_size: 体型が元のままか調べる
+#   _check_size: 体型を変えたままの部品追加を拒む
+#   _attach: 足した部品を体型変更に追従させる
+#   set_inner: インナー枠の品を差し替える
+#   _create_inner: インナーの品を元の体型で作る
+#   _copy_outfit_inner: 衣装の服をインナーに複製する
+#   _build_inner: 型の関数からインナーを作る
+# [10] 部品ごとの付け外し
+#   group_of: 部品が属する付け外しのまとまりを判定する
+#   shown_objects: 今着ている枠の部品を列挙する
+#   groups: 今の服にある部品のまとまりを返す
+#   toggle_group: 部品のまとまりをまとめて付け外しする
+#   reset_parts: 付け外しを元に戻す
+# [11] 追加の部品と色柄
+#   parts_collections: 追加部品のコレクションを列挙する
+#   add_part: メッシュを付け外しできる部品にする
+#   toggle_part: 追加部品の表示を切り替える
+#   add_accessory: リボンかハートの小物を足す
+#   paint_objects: 選んだメッシュに色と柄を付ける
+#   _wrap_uv: 縦軸まわりの UV を実寸の繰り返しで作る
+#   _replace_material: 輪郭線を外して材質を差し替える
+# [12] 衣装の色柄・飾り・丈・裏地
+#   edit_key: 服の編集で対象になる衣装キーを返す
+#   parts_of: 衣装の編集できる部品一覧を返す
+#   set_pattern: 衣装の部品に色と柄を設定する
+#   add_decor: 衣装に飾りを足す
+#   remove_decor: 衣装の飾りを消す
+#   set_skirt: スカートの丈・広がり・厚みを変える
+#   set_lining: 衣装のスカートの裏地を付け外しする
+# [13] 「服を作る」のコード生成と保存
+#   template_code: 「服を作る」の指定から衣装定義のソースを作る
+#   _rgb_int: 色の成分を整数の組にする
+#   _top_code: 上の服を作る行を返す
+#   _bottom_code: 下の服を作る行を返す
+#   _socks_code: 靴下を作る行を返す
+#   _shoes_code: 靴を作る行を返す
+#   make_outfit: 指定の服を保存して作り、着せる
+#   _check_outfit_choice: 保存名と服の組み合わせを検査する
+#   _save_template: 服の定義ファイルを保存して読み直す
+#   _restore_style: 作り直した服に柄と飾りを戻す
+# [14] 部位の長さと高さ
+#   adjust_targets: 着ている衣装のうち、その部位を持つコレクションを返す
+#   get_adjust: 部位の長さか高さの今の指定 (cm) を返す
+#   set_adjust: 着ている衣装の部位の長さか高さを変える
+#   reset_adjust: 着ている衣装の長さと高さを作った時に戻す
+# [15] 頭と髪の切り替え
+#   _remove_hair: 作成済みの髪型を削除する
+#   head_catalog: 選べる頭の一覧を返す
+#   current_head: 今の頭のキーを返す
+#   set_head: 頭を付け替える。元の頭のキーなら元に戻す
+#   _in_head: 付け替えた頭の部品かを返す
+#   set_hair: 髪型・色・長さなどを変えて作り直す
+#   _remove_hair_ornaments: 髪飾りを削除する
+#   _build_hair: 指定の設定で髪を作る
+# [16] 全体の色の微調整
+#   _materials: オブジェクトが実際に使う材質を集める
+#   color_materials: 色の微調整の対象材質を返す
+#   set_color: 髪か服の色あい・鮮やかさ・明るさを変える
+#   get_color: 記録した色の微調整値を返す
+# [17] 画面の欄を作る共通部品
+#   _enum: 動的な項目を持つ列挙プロパティを作る
+#   _size_prop: 体型項目のスライダーを作る
+#   _hair_prop: 髪の調整スライダーを作る
+#   _color_prop: 色の微調整スライダーを作る
+#   _part_prop: 部品コレクションの表示チェックを作る
+#   _slot_props: 枠の衣装選択と着用チェックを登録する
+#   _skirt_prop: 今の下衣のスカート項目スライダーを作る
+#   _adjust_prop: 部位の長さか高さの入力欄を作る
+#   _adjust_props: 全部位の長さと高さのプロパティを作る
+#   _lining_prop: 今の下衣の「裏地」チェックを作る
+#   _static_enum: 値を覚えるだけの列挙プロパティを作る
+#   _color: sRGB の色プロパティを作る
+#   _rgb: 0〜1 の色を 0〜255 の整数にする
+#   _edit_parts: 編集対象の枠にある部品一覧を返す
+# [18] 画面の欄の定義
+#   _props: 画面で使う全プロパティの型を組み立てる
+#   _fixed: 固定の辞書を返す関数を作る
+#   _outfit_props: 衣装とスカートのプロパティを作る
+#   _hair_select_props: 髪型と髪の色の選択を作る
+#   _head_props: 頭の選択プロパティを作る
+#   _pattern_props: 色と柄の指定プロパティを作る
+#   _decor_props: 飾りの指定プロパティを作る
+#   _make_top_props: 服作成の上の服のプロパティを作る
+#   _make_bottom_props: 服作成の下の服のプロパティを作る
+#   _make_socks_props: 服作成の靴下のプロパティを作る
+#   _make_shoes_props: 服作成の靴のプロパティを作る
+#   _inner_props: インナー枠の選択プロパティを作る
+#   _accessory_props: 小物の表示チェックを作る
+#   _body_size_props: 体型スライダーを作る
+#   _hair_slider_props: 髪の調整スライダーを作る
+#   _color_slider_props: 色の微調整スライダーを作る
+# [19] ボタン操作の実行
+#   make_choice: 画面の「服を作る」の値を指定の辞書にする
+#   _check_edit: 編集操作の前提を検査する
+#   _edit_paint: 選択メッシュに色柄を塗る
+#   _edit_pattern: 衣装の部品に色柄を適用する
+#   _edit_add_decor: 画面の指定で飾りを足す
+#   _run_edit: 操作の種類に応じた処理を呼ぶ
+# [20] ボタン (オペレーター)
+#   DU_OT_edit: 部品追加や服の編集など、画面の各操作を実行する
+#   DU_OT_setup: 着せ替えの準備を行うボタン
+#   DU_OT_reset: 体型・髪・色・付け外しを元に戻すボタン
+#   _Panel: サブパネル共通の表示位置と表示条件を持つ
+# [21] パネルの描画
+#   _draw_wear: 衣装の選択欄を描く
+#   _draw_part_toggles: 服の部品の付け外しボタンを描く
+#   _draw_skirt: スカートの調整欄を描く
+#   _draw_accessories: 小物のチェック欄を描く
+#   _draw_inner: インナー枠の欄を描く
+#   _draw_custom_parts: 追加部品の欄を描く
+#   DU_PT_main: 着せ替えのメインパネル
+#   DU_PT_pattern: 部品ごとの色と柄のパネル
+#   DU_PT_decor: 飾りのパネル
+#   _draw_make_top: 服作成の上の服の欄を描く
+#   _draw_make_bottom: 服作成の下の服の欄を描く
+#   _draw_make_socks: 服作成の靴下の欄を描く
+#   _draw_make_shoes: 服作成の靴の欄を描く
+#   DU_PT_make: 服を作るパネル
+#   DU_PT_size: サイズ調整のパネル
+#   DU_PT_adjust: 部位の長さと高さのパネル
+#   DU_PT_hair: 髪型のパネル
+#   DU_PT_head: 頭の付け替えのパネル
+#   DU_PT_color: 全体の色の微調整パネル
+#   DU_Prefs: アドオン設定を持つ
+# [22] アドオンの登録と解除
+#   register: クラスとシーンのプロパティを登録する
+#   unregister: 登録したクラスとプロパティを解除する
 bl_info = {
     "name": "着せ替え・サイズ調整",
     "blender": (5, 3, 0),
@@ -23,7 +227,9 @@ bl_info = {
 # 分けたフォルダのモジュールを読めるようにする
 import os as _os, sys as _sys
 _REPO = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-_sys.path[:0] = [p for p in (_os.path.join(_REPO, d) for d in ("kit", "characters", "outfits", "hair", "legacy", "tests")) if p not in _sys.path]
+_sys.path[:0] = [p for p in (_os.path.join(_REPO, d)
+                             for d in ("kit", "characters", "outfits", "hair", "legacy", "tests"))
+                 if p not in _sys.path]
 import importlib
 import json
 import os
@@ -37,9 +243,10 @@ from mathutils.bvhtree import BVHTree
 ORIGINAL_HEAD = "original"     # 頭の一覧で「元の頭」を表すキー
 # 表示名・上下限などの表は dressup_config.json にあり、_apply_config() が同名の定数として読み込む
 CONFIG_FILE = "dressup_config.json"
-CONFIG_KEYS = ("ADJUST", "INNER", "ROOT_COLL", "GIRTH", "COMMON_PARTS", "GROUPS", "SLOTS", "BOTTOM_PARTS", "INNER_SLOTS",
-               "INNER_ITEMS", "HAIR_COLOR_NAMES", "HAIR_LABELS", "LIMITS", "DEFAULT_OUTFIT", "CHOICES",
-               "SKIRT_SLIDERS", "NUMBERS", "COLORS", "COLOR_SLIDERS")
+CONFIG_KEYS = ("ADJUST", "INNER", "ROOT_COLL", "GIRTH", "COMMON_PARTS", "GROUPS", "SLOTS",
+               "BOTTOM_PARTS", "INNER_SLOTS", "INNER_ITEMS", "HAIR_COLOR_NAMES", "HAIR_LABELS",
+               "LIMITS", "DEFAULT_OUTFIT", "CHOICES", "SKIRT_SLIDERS", "NUMBERS", "COLORS",
+               "COLOR_SLIDERS")
 
 _kit_dirs = []
 
@@ -54,6 +261,7 @@ _kit_dirs = []
 def _search_dirs():
     out = []
     addon = bpy.context.preferences.addons.get(__name__)
+    # アドオンとして入れた場合は利用者が指定した場所を最優先にする (__file__ の位置にキットが無いことがある)
     if addon and getattr(addon.preferences, "kit_dir", ""):
         out.append(bpy.path.abspath(addon.preferences.kit_dir))
     # 起点: このファイル、blend 内テキストの保存先、blend 自体
@@ -62,6 +270,7 @@ def _search_dirs():
     starts.append(getattr(bpy.data, "filepath", ""))          # アドオン登録中は無いことがある
     for s in starts:
         d = os.path.dirname(os.path.abspath(s)) if s else ""
+        # リポジトリの直下にあるとは限らないので、自分の階層を含め 4 階層まで上を候補にする
         for _ in range(4):
             if d:
                 out.append(d)
@@ -79,11 +288,14 @@ def kit_module(name, required=False):
     if name in sys.modules:
         return sys.modules[name]
     for d in _search_dirs():
+        # "" は起点フォルダの直下。残りはリポジトリを分割したときの各フォルダ
         for sub in ("", "kit", "characters", "outfits", "hair"):
             folder = os.path.join(d, sub) if sub else d
             if os.path.isfile(os.path.join(folder, name + ".py")):
+                # import できるように追加する。末尾に足して、先にあるモジュールを上書きしない
                 if folder not in sys.path:
                     sys.path.append(folder)
+                # 一度見つけた起点は、blend を開き直して起点が変わっても探せるように覚えておく
                 _kit_dirs.append(d)
                 return importlib.import_module(name)
     if required:
@@ -98,6 +310,7 @@ def kit_module(name, required=False):
 #   "戻り値": {"folder": "フォルダ。無ければ None"}
 # }
 def _config_dir():
+    # _search_dirs の候補のうち、設定ファイルが最初に見つかる場所を使う
     return next((d for d in _search_dirs() if os.path.isfile(os.path.join(d, CONFIG_FILE))), None)
 
 
@@ -112,6 +325,7 @@ def _apply_config():
     if folder is None:
         raise RuntimeError(f"{CONFIG_FILE} が見つかりません。アドオン設定で blender-kit フォルダを指定してください")
     cfg = kit_module("kit_config", True).load(os.path.join(folder, CONFIG_FILE), CONFIG_KEYS)
+    # JSON のキー名をそのままモジュール定数名にする
     globals().update({k: cfg[k] for k in CONFIG_KEYS})
     # 名前の前方一致や固定の並びに使うものはタプルにする
     globals()["BOTTOM_PARTS"] = tuple(cfg["BOTTOM_PARTS"])
@@ -125,6 +339,7 @@ def _apply_config():
 #   "戻り値": {"module": "vr_body"}
 # }
 def vb():
+    # 体型変形の本体。必要になった時に読み込む
     return kit_module("vr_body", True)
 
 
@@ -135,6 +350,7 @@ def vb():
 #   "戻り値": {"module": "maid_hair"}
 # }
 def hair_module():
+    # 髪型の定義と生成を持つモジュール
     return kit_module("maid_hair", True)
 
 
@@ -145,6 +361,7 @@ def hair_module():
 #   "戻り値": {"module": "vr_maid"}
 # }
 def maker():
+    # 材質や形を作る道具を持つモジュール
     return kit_module("vr_maid", True)
 
 
@@ -163,6 +380,7 @@ if _config_dir():
 def find_arm(context=None):
     scene = (context or bpy.context).scene
     arms = [o for o in scene.objects if o.type == "ARMATURE"]
+    # 同じシーンに複数あるときは、準備済みのものを取り違えないようにする
     return next((a for a in arms if a.get("du_ready")), arms[0] if arms else None)
 
 
@@ -173,6 +391,7 @@ def find_arm(context=None):
 #   "戻り値": {"arm": "準備済みアーマチュア。無ければ None か偽の値"}
 # }
 def _ready(context=None):
+    # 準備前のアーマチュアには状態の記録が無いので、操作の対象にしない
     a = find_arm(context)
     return a if a and a.get("du_ready") else None
 
@@ -184,6 +403,7 @@ def _ready(context=None):
 #   "戻り値": {"c": "コレクション"}
 # }
 def _collection(name, parent):
+    # 同じ名前があれば作り直さない
     c = bpy.data.collections.get(name)
     if not c:
         c = bpy.data.collections.new(name)
@@ -198,6 +418,7 @@ def _collection(name, parent):
 #   "戻り値": []
 # }
 def _move(obj, coll):
+    # 元の所属を残すと、そちらの表示切り替えにも影響されるので全部外す
     for c in list(obj.users_collection):
         c.objects.unlink(obj)
     coll.objects.link(obj)
@@ -210,6 +431,7 @@ def _move(obj, coll):
 #   "戻り値": {"result": "対象なら True"}
 # }
 def _has_arm(o, arm):
+    # 他のアーマチュアで変形する物は対象外
     return any(m.type == "ARMATURE" and m.object == arm for m in o.modifiers)
 
 
@@ -220,6 +442,7 @@ def _has_arm(o, arm):
 #   "戻り値": {"c": "コレクション。無いか空なら None"}
 # }
 def outfit_root(key):
+    # 中身が空のコレクションは、未作成と同じ扱いにする
     c = bpy.data.collections.get("outfit_" + key)
     return c if c and len(c.objects) else None
 
@@ -235,6 +458,7 @@ def _sort_common(objs):
     for o in objs:
         key = next((k for k, _, p in COMMON_PARTS if o.name.startswith(p)), None)
         if key:
+            # 配下のコレクションは無ければここで作る
             _move(o, _collection("du_" + key, _collection(ROOT_COLL, bpy.context.scene.collection)))
 
 
@@ -246,6 +470,7 @@ def _sort_common(objs):
 # }
 def state():
     """枠の選択を覚えておく場所。"""
+    # 骨の無い素体はアーマチュアに記録できないので、シーンに持つ
     return _ready() or bpy.context.scene
 
 
@@ -256,8 +481,11 @@ def state():
 #   "戻り値": {"ready": "準備済みなら True"}
 # }
 def is_ready(context=None):
+    # 骨のある素体はアーマチュア、無い素体はシーンの印を見る
     return bool(_ready(context) or (context or bpy.context).scene.get("du_ready"))
 
+
+# ===== 着せ替えの準備 =====
 
 # {
 #   "責務": {"setup": "開いている blend を着せ替えできる形にする"},
@@ -271,13 +499,16 @@ def setup(context=None):
     色柄、インナー枠だけが使える。"""
     scene = (context or bpy.context).scene
     arm = find_arm(context)
+    # 二度目以降は初期化しない (利用者の選択を上書きしないため)
     if arm and arm.get("du_ready"):
         return arm
+    # 頭の骨と Body が無ければキットの素体ではないとみなす
     if not (arm and "J_Bip_C_Head" in arm.data.bones and bpy.data.objects.get("Body")):
         _setup_generic(scene)
         return None
     _classify_accessories(scene)
     scene.view_settings.view_transform = "Standard"      # トゥーンの色がそのまま出る表示
+    # 体 → 髪 → 服の順。服を着せる前に体の元の形を記録しておく必要がある
     _setup_body(arm)
     _setup_hair(arm)
     _setup_wear(arm)
@@ -292,6 +523,7 @@ def setup(context=None):
 # }
 def _setup_generic(scene):
     _collection(INNER, scene.collection)
+    # シーンに記録済みなら、選んだインナーを残す
     if not scene.get("du_ready"):
         scene["du_inner"] = {s: "default" for s in INNER_SLOTS}
         scene["du_ready"] = True
@@ -305,6 +537,7 @@ def _setup_generic(scene):
 #   "戻り値": []
 # }
 def _classify_accessories(scene):
+    # 名前が小物の接頭辞でも、衣装・髪・頭・インナーに属する物はそちらの部品なので除く
     _sort_common([o for o in scene.objects if o.type == "MESH" and o.name.startswith(
         tuple(p for _, _, ps in COMMON_PARTS for p in ps))
         and not any(c.name.startswith(("outfit_", "hair_", "head_", INNER)) for c in o.users_collection)])
@@ -318,9 +551,12 @@ def _classify_accessories(scene):
 # }
 def _setup_body(arm):
     mod = vb()
+    # 胴の太さの基準値。体型変形の側がアーマチュアから読む
     arm["vrb_girth"] = GIRTH
+    # 変形の基準にする元の形を、何か変える前に記録する
     mod._remember(arm)
     mod.fill_skin(arm)
+    # 肌を描き足して形の情報が変わったので、古い計算結果を捨てる
     mod._cache.clear()
     bind_all(arm)
     arm["du_ready"] = True
@@ -333,9 +569,12 @@ def _setup_body(arm):
 #   "戻り値": []
 # }
 def _setup_hair(arm):
-    arm["du_hair"] = {"key": current("hair_") or "twintail", "color": "lilac", **{k: 1.0 for k in HAIR_LABELS}}
+    # 作成済みの髪が表示されていればその型を引き継ぐ。調整値の 1.0 は標準の倍率
+    arm["du_hair"] = {"key": current("hair_") or "twintail", "color": "lilac",
+                      **{k: 1.0 for k in HAIR_LABELS}}
     keys = _built("hair_")
     if keys:
+        # 複数の髪型が重なって表示されないようにする
         _show_only("hair_", current("hair_") or ("twintail" if "twintail" in keys else keys[0]))
 
 
@@ -346,6 +585,7 @@ def _setup_hair(arm):
 #   "戻り値": []
 # }
 def _setup_wear(arm):
+    # 全部の枠を既定の衣装にして、着た状態から始める
     arm["du_pick"] = {s: DEFAULT_OUTFIT for s in SLOTS}
     arm["du_on"] = {s: True for s in SLOTS}
     arm["du_inner"] = {s: "default" for s in INNER_SLOTS}
@@ -373,9 +613,11 @@ class _Surface:
         mod = vb()
         inf = mod._info(arm)
         o = bpy.data.objects["Body"]
+        # w は頂点ごと・部位ごとのウェイト。1〜3 列目が頭と腕
         w = inf["w"][o.name]
         core = w[:, 1] + w[:, 2] + w[:, 3] < 0.5
         tri = inf["skin"][o.name][0]
+        # 3 頂点すべてが胴・脚側の三角形だけを残し、腕の近くの部品が腕に引っ張られないようにする
         self.T = tri[core[tri].all(1)]
         self.P, self.W = mod._get(o.data, "vrb_base"), w
         self.tree = BVHTree.FromPolygons(self.P.tolist(), self.T.tolist())
@@ -389,13 +631,16 @@ class _Surface:
     def at(self, co):
         w = np.zeros((len(co), self.W.shape[1]))
         for i, c in enumerate(co):
+            # loc は面上の最寄り点、f は面の番号
             loc, _, f, _ = self.tree.find_nearest(Vector(c))
             # 最寄りの面 f の3頂点に対する重心座標を求める
             ids = self.T[f]
             a, b, cc = self.P[ids]
             v0, v1, v2 = b - a, cc - a, np.array(loc) - a
             m = np.array([[v0 @ v0, v0 @ v1], [v0 @ v1, v1 @ v1]])
+            # 最小二乗にして、潰れた三角形でも解が出るようにする
             u, v = np.linalg.lstsq(m, np.array([v2 @ v0, v2 @ v1]), rcond=None)[0]
+            # 誤差で面の外に少し出るので丸め、合計を 1 に戻してから混ぜる
             bc = np.clip([1 - u - v, u, v], 0, 1)
             w[i] = bc / bc.sum() @ self.W[ids]
         return w
@@ -409,10 +654,12 @@ class _Surface:
 # }
 def _binding(o):
     n = o.name
+    # 名前の接頭辞で判断する。手に持つ物は体型で変形させず手に付いて行くだけにする
     if n.startswith(("stick", "candy")):
         return "hand", "hand"
     if n.startswith("tail"):
         return "rigid", "tail"
+    # リボンは左右などの部品ごとに別々のまとまりにして、形を崩さない
     if "_bow" in n:
         return "rigid", n.split("_bow")[0] + "_bow"
     return "skin", ""
@@ -428,12 +675,16 @@ def bind_all(arm):
     mod = vb()
     # アーマチュアで変形せず、未登録のメッシュだけが対象
     rest = [o for o in bpy.context.scene.objects
-            if o.type == "MESH" and not _has_arm(o, arm) and len(o.data.vertices) and "du_mode" not in o and not _in_head(o)]
+            if o.type == "MESH" and not _has_arm(o, arm) and len(o.data.vertices)
+            and "du_mode" not in o and not _in_head(o)]
     if not rest:
         return
     surf = _Surface(arm)
+    # 剛体と手持ちは部品全体で基準点を決めるので、全部集めてから登録する
     groups = {}          # まとめて追従させる部品: {グループ名: [(部品, ワールド座標)]}
     for o in rest:
+        # 肌の検索と体型変形はワールド座標で行う
+        # 今の形を元の座標として保存し、追従方式を決める
         mw = np.array(o.matrix_world)
         co = mod._coords(o.data.vertices, len(o.data.vertices)).astype(float)
         mod._put(o.data, "du_base", co)
@@ -444,6 +695,7 @@ def bind_all(arm):
             _bind_skin(o, surf, world)
         else:
             groups.setdefault(grp, []).append((o, world))
+    # 手持ちと剛体の部品は、まとまりごとに基準点を登録する
     for grp, items in groups.items():
         if grp == "hand":
             _bind_hand(arm, items)
@@ -473,6 +725,7 @@ def _bind_skin(o, surf, world):
 # }
 def _bind_hand(arm, items):
     for o, _ in items:
+        # 登録した時点の手の位置。後で手がどれだけ動いたかの基準になる
         o["du_anchor"] = list(arm.pose.bones["J_Bip_R_Hand"].head)
 
 
@@ -484,11 +737,13 @@ def _bind_hand(arm, items):
 # }
 def _bind_rigid(surf, grp, items):
     if grp == "tail":                       # 付け根を基準にする
+        # しっぽは全体の中心だと体から離れるので、先頭 16 頂点 (付け根) の平均を使う
         a = next((w for o, w in items if o.name == "tail"), items[0][1])[:16].mean(0)
     else:
         a = np.vstack([w for _, w in items]).mean(0)
     w = surf.at(a[None])
     for o, _ in items:
+        # まとまりの全部品に同じ基準点とウェイトを持たせ、ばらばらに動かないようにする
         o["du_anchor"], o["du_w"] = a.tolist(), w[0].tolist()
 
 
@@ -502,14 +757,17 @@ def follow(arm):
     mod = vb()
     inf = mod._info(arm)
     p = vb().params(arm)
+    # k は身長の倍率、g は太さの倍率
     k, g = mod._height_scale(inf, p), mod._girth_scale(inf, p)
     for o in bpy.context.scene.objects:
         if o.type != "MESH" or "du_mode" not in o:
             continue
         me, mode = o.data, o["du_mode"]
+        # 毎回元の座標から計算し直して、誤差が積もらないようにする
         base = mod._get(me, "du_base")
         mw = np.array(o.matrix_world)
         world = base @ mw[:3, :3].T + mw[:3, 3]
+        # 追従方式ごとに新しいワールド座標を計算する
         if mode == "hand":
             new = _follow_hand(arm, o, world)
         elif mode == "rigid":
@@ -540,6 +798,7 @@ def _follow_hand(arm, o, world):
 # }
 def _follow_rigid(inf, p, o, world, scale):
     # リボンや飾りは形を保って大きさだけ合わせる (しっぽは長さごと身長に合わせる)
+    # 基準点 1 点だけを体型変形し、そこからの相対位置は倍率をかけるだけにする
     a = np.array(o["du_anchor"])[None]
     to = vb()._deform(inf, p, a, np.array(o["du_w"])[None])
     return to + (world - a) * scale
@@ -553,6 +812,7 @@ def _follow_rigid(inf, p, o, world, scale):
 # }
 def _follow_skin(inf, p, o, world):
     mod = vb()
+    # 2 つに分けて保存した部位ウェイトを元の並びに戻す
     w = np.hstack([mod._get(o.data, "du_wa"), mod._get(o.data, "du_wb")])
     return mod._deform(inf, p, world, w)
 
@@ -565,6 +825,7 @@ def _follow_skin(inf, p, o, world):
 #   "戻り値": []
 # }
 def _refresh(arm):
+    # ポーズや骨の変更を反映してから、手の位置などを読む
     bpy.context.view_layer.update()
     follow(arm)
     outfits = kit_module("outfits", True)
@@ -579,9 +840,11 @@ def _refresh(arm):
 #   "戻り値": {"p": "適用後の体型パラメータ"}
 # }
 def set_size(arm, **changes):
+    # None は「変えない」。画面の上下限を超える値は丸める
     for n, v in changes.items():
         if v is not None:
             changes[n] = float(np.clip(v, *LIMITS[n]))
+    # 肌と服の変形が先。部品はその結果に合わせる
     p = vb().apply(arm, **changes)
     _refresh(arm)
     update_cover()
@@ -595,10 +858,13 @@ def set_size(arm, **changes):
 #   "戻り値": []
 # }
 def reset_size(arm):
+    # 体型を戻した後、部品と柄も合わせ直す
     vb().reset(arm)
     _refresh(arm)
     update_cover()
 
+
+# ===== 部品を作り足すときの記録と体型の退避 =====
 
 # {
 #   "責務": {"_remember_obj": "オブジェクトの今の形を元の形として記録する"},
@@ -608,6 +874,7 @@ def reset_size(arm):
 # }
 def _remember_obj(mod, o):
     me = o.data
+    # 表情キーも別々に記録しないと、体型変更で表情の形が崩れる
     n = len(me.vertices)
     mod._put(me, "vrb_base", mod._coords(me.vertices, n))
     if me.shape_keys:
@@ -623,6 +890,7 @@ def _remember_obj(mod, o):
 # }
 def _shape_changed(mod, o):
     me = o.data
+    # 記録が無い物は新しく作られた物なので、記録し直す対象にする
     if "vrb_base" not in me.attributes:
         return True
     d = mod._coords(me.vertices, len(me.vertices)) - mod._get(me, "vrb_base")
@@ -637,6 +905,7 @@ def _shape_changed(mod, o):
 #   "戻り値": {"cy": "前後の中心"}
 # }
 def _lining_center(arm):
+    # torso_cy の 2 番目が尻の高さの前後中心
     return float(vb()._info(arm)["torso_cy"][1])
 
 
@@ -649,6 +918,7 @@ def _lining_center(arm):
 def _sync_linings(arm):
     for key in _built("outfit_"):
         coll = bpy.data.collections["outfit_" + key]
+        # 裏地を付ける指定を持つ衣装だけ作り直す
         if coll.get("du_lining"):
             kit_module("lining", True).set_lining(coll, True, _lining_center(arm))
 
@@ -668,6 +938,7 @@ class at_default_size:
     #   "戻り値": []
     # }
     def __init__(self, arm):
+        # 入る前の状態は __enter__ で控える
         self.arm = arm
 
     # {
@@ -680,6 +951,7 @@ class at_default_size:
         self.saved = vb().params(self.arm)
         vb().reset(self.arm)
         bpy.context.view_layer.update()
+        # 出るときに増えた物を見分けるため、名前が変わっても同じ値の session_uid を控える
         self.before = {o.session_uid for o in bpy.data.objects}
         return self
 
@@ -694,13 +966,17 @@ class at_default_size:
         garment = kit_module("garment_adjust", True)    # 長さと高さの調整は外してから形を記録する
         garment.release([o for c in bpy.data.collections if c.name.startswith("outfit_") for o in c.objects])
         _sync_linings(self.arm)          # 衣装を作り直すと裏地が消え、形が変わるので作り直す
-        clothes = {o for c in bpy.data.collections if c.name.startswith(("outfit_", INNER)) for o in c.objects}
+        clothes = {o for c in bpy.data.collections
+                   if c.name.startswith(("outfit_", INNER)) for o in c.objects}
         for o in bpy.data.objects:          # 作り直された服だけ記録し直す (毎回記録すると誤差が積もる)
+            # 対象は、この体で変形する新しいメッシュか、形が変わった服
             if o.type == "MESH" and _has_arm(o, self.arm) and (
                     o.session_uid not in self.before or (o in clothes and _shape_changed(mod, o))):
                 _remember_obj(mod, o)
+        # 形の記録が変わったので、古い計算結果を捨ててから体型を適用する
         mod._cache.clear()
         set_size(self.arm, **self.saved)
+        # False を返して、作成中の例外は呼び出し元に伝える
         return False
 
 
@@ -712,6 +988,7 @@ class at_default_size:
 #   "戻り値": {"keys": "キーの一覧"}
 # }
 def _built(kind):
+    # "." を含むのは Blender が重複名に付けた .001 などなので除く
     return [c.name[len(kind):] for c in bpy.data.collections if c.name.startswith(kind) and "." not in c.name]
 
 
@@ -724,8 +1001,10 @@ def _built(kind):
 def catalog(kind):
     """{キー: 表示名}。blend にあるコレクションと、まだ作っていない定義の両方。"""
     mod = kit_module("outfits" if kind == "outfit_" else "maid_hair")
+    # 定義の辞書を書き換えないように写しを作る
     out = dict(getattr(mod, "OUTFITS" if kind == "outfit_" else "STYLES", {}))
     for k in _built(kind):
+        # 定義が無く blend にだけある物は、キーをそのまま表示名にする
         out.setdefault(k, k)
     return out
 
@@ -737,6 +1016,7 @@ def catalog(kind):
 #   "戻り値": {"key": "キー。無ければ空文字"}
 # }
 def current(kind):
+    # 表示状態そのものを、今の選択の記録として使う
     return next((k for k in _built(kind) if not bpy.data.collections[kind + k].hide_render), "")
 
 
@@ -747,6 +1027,7 @@ def current(kind):
 #   "戻り値": []
 # }
 def _set_hidden(coll, hidden):
+    # 画面表示とレンダーが食い違わないように、両方そろえる
     coll.hide_viewport = coll.hide_render = hidden
 
 
@@ -757,6 +1038,7 @@ def _set_hidden(coll, hidden):
 #   "戻り値": []
 # }
 def _show_only(kind, key):
+    # 指定以外を全部隠す
     for k in _built(kind):
         _set_hidden(bpy.data.collections[kind + k], k != key)
 
@@ -769,6 +1051,7 @@ def _show_only(kind, key):
 # }
 def update_cover():
     """服の下に完全に隠れる下着と肌だけを消す (服の表示が変わるたびに呼ぶ)。"""
+    # 覆いの判定は outfits 側が持つ
     kit_module("outfits", True).update_cover()
 
 
@@ -779,6 +1062,7 @@ def update_cover():
 #   "戻り値": {"ctx": "outfits.Ctx"}
 # }
 def outfit_ctx(arm):
+    # 衣装の生成に要る道具・骨・肌をまとめて渡す
     return kit_module("outfits", True).Ctx(maker(), arm, bpy.data.objects["Body"])
 
 
@@ -790,6 +1074,7 @@ def outfit_ctx(arm):
 # }
 def ensure_outfit(arm, key, rebuild=False):
     """衣装 key を (まだ無ければ) 作る。"""
+    # 作成は時間がかかるので、あるものは使い回す
     if outfit_root(key) and not rebuild:
         return
     with at_default_size(arm):
@@ -804,10 +1089,13 @@ def ensure_outfit(arm, key, rebuild=False):
 # }
 def _part_name(o):
     for c in o.users_collection:
+        # c.name[7:] は "outfit_" を除いた衣装キー
         if c.name.startswith("outfit_") and o.name.startswith(c.name[7:] + "_"):
             return o.name[len(c.name[7:]) + 1:]
     return o.name
 
+
+# ===== 衣装の枠と表示の反映 =====
 
 # {
 #   "責務": {"slot_of": "衣装の部品がどの枠かを判定する"},
@@ -819,10 +1107,12 @@ def slot_of(o):
     """衣装の部品がどの枠 (上・下・靴下・靴) か。"""
     # 衣装キー (blouse_skirt、tshirt_pants など) の中の語で枠を取り違えないようにする
     n, part = _part_name(o), o.get("part", "other")
+    # 靴下と靴は上下より先に判定する
     if "socks" in n or part.startswith("socks"):
         return "socks"
     if "shoes" in n or "geta" in n or part.startswith("shoes") or part == "sole":
         return "shoes"
+    # 飾りは部品名で分けられないので、頂点の平均の高さ 1.0 を境に上下へ振り分ける
     if "decor_id" in o:
         z = sum(v.co.z for v in o.data.vertices) / max(len(o.data.vertices), 1)
         return "bottom" if z < 1.0 else "top"
@@ -838,6 +1128,7 @@ def slot_of(o):
 #   "戻り値": {"key": "衣装キー"}
 # }
 def pick(arm, slot):
+    # 状態はアーマチュアのカスタムプロパティに保存される
     return arm["du_pick"][slot]
 
 
@@ -848,6 +1139,7 @@ def pick(arm, slot):
 #   "戻り値": {"on": "着ていれば True"}
 # }
 def worn(arm, slot):
+    # 選んでいる衣装とは別に、着ているかどうかを持つ
     return bool(arm["du_on"][slot])
 
 
@@ -860,9 +1152,11 @@ def worn(arm, slot):
 def apply_visibility(arm):
     """選んだ枠だけを表示し、インナーは 2 枠とも必ず表示する。arm は state() (骨の無い素体ではシーン)。"""
     outfits = kit_module("outfits")
+    # 骨の無い素体では state() がシーンを返すので、衣装の処理を飛ばす
     full = hasattr(arm, "type") and arm.type == "ARMATURE"
     for key in _built("outfit_") if full else ():
         _show_outfit(arm, outfits, key)
+    # インナーは骨の有無に関係なく表示を決める
     inner = bpy.data.collections.get(INNER)
     if not inner:
         return
@@ -870,6 +1164,7 @@ def apply_visibility(arm):
     if outfits and full:
         outfits.update_cover()
     if full:
+        # 靴の有無や種類で底の高さが変わるので、最後に合わせる
         kit_module("grounding").apply()      # 選んだ靴の底を床に着ける
 
 
@@ -881,11 +1176,13 @@ def apply_visibility(arm):
 # }
 def _show_outfit(arm, outfits, key):
     coll = bpy.data.collections["outfit_" + key]
+    # どの枠にも使われない衣装は、コレクションごと隠す
     used = any(worn(arm, s) and pick(arm, s) == key for s in SLOTS)
     _set_hidden(coll, not used)
     no_skirt = outfits.get_skirt(key).get("length") == 0          # 丈 0 はスカートなし
     for o in coll.objects:
         slot = slot_of(o)
+        # コレクションが表示中でも、部品ごとに選んだ枠と付け外しを確かめる
         hide = not (worn(arm, slot) and pick(arm, slot) == key) or bool(o.get("du_off"))
         hide |= no_skirt and o.get("part") in ("skirt", "hem", "hemline", "lining")
         o.hide_viewport = o.hide_render = hide
@@ -900,11 +1197,13 @@ def _show_outfit(arm, outfits, key):
 def _show_inner(arm, inner):
     _set_hidden(inner, False)
     chosen = set()
+    # 2 枠は必ず何かを表示し、未着用にはしない
     for slot in INNER_SLOTS:
         objs = inner_objects(slot, arm["du_inner"][slot])
         if not objs:                                   # 中身が消えていたら今の下着に戻す
             arm["du_inner"] = {**dict(arm["du_inner"]), slot: "default"}
             objs = inner_objects(slot, "default")
+        # 上下で選ばれた品をまとめて、それ以外を隠す
         chosen |= set(objs)
     for o in inner.objects:
         o.hide_viewport = o.hide_render = o not in chosen
@@ -925,6 +1224,7 @@ def _show_inner(arm, inner):
 # }
 def set_outfit(arm, key, slot=None):
     """slot の服を衣装 key のものにして着る。slot を省くと全部の枠を key にする。"""
+    # 衣装を作ってから、枠の選択と着用をまとめて書き換える
     ensure_outfit(arm, key)
     slots = [slot] if slot else list(SLOTS)
     arm["du_pick"] = {**dict(arm["du_pick"]), **{s: key for s in slots}}
@@ -940,6 +1240,7 @@ def set_outfit(arm, key, slot=None):
 #   "戻り値": []
 # }
 def wear(arm, slot, on):
+    # カスタムプロパティは辞書ごと入れ直して更新する
     arm["du_on"] = {**dict(arm["du_on"]), slot: bool(on)}
     apply_visibility(arm)
 
@@ -956,8 +1257,10 @@ def inner_objects(slot, item):
     if not inner:
         return []
     if item == "default":
+        # default は素体に元からある下着。下はショーツとドロワーズの 2 つで 1 組
         heads = ("bra",) if slot == "upper" else ("panties", "drawers")
     else:
+        # 差し替え品は add_inner や _create_inner が付けた接頭辞で見分ける
         heads = (f"inner_{slot}_{item}_",)
     return [o for o in inner.objects if o.type == "MESH" and o.name.startswith(heads)]
 
@@ -971,8 +1274,10 @@ def inner_objects(slot, item):
 def inner_catalog(slot):
     """枠に入れられる品。覆う形の型と、作成済みの衣装の上 (身頃) / ズボン。スカートは覆う形でないので除く。"""
     out = {k: v[0] for k, v in INNER_ITEMS[slot].items()}
+    # 利用者が足した品は定義に無いので、名前から拾う
     _add_user_inner(slot, out)
     if not _ready():                                       # 型は素体の骨が要るので、今ある物だけ
+        # 準備前は作れないので、実物がある品だけを出す
         return {k: v for k, v in out.items() if inner_objects(slot, k)} or {"default": "未設定"}
     _add_outfit_inner(slot, out)
     return out
@@ -988,6 +1293,7 @@ def _add_user_inner(slot, out):
     inner = bpy.data.collections.get(INNER)
     for o in inner.objects if inner else ():               # 利用者が入れた品
         if o.name.startswith(f"inner_{slot}_u-"):
+            # 名前は inner_<枠>_u-<元の名前>_<番号>。表示名では "u-" を外す
             item = o.name.split("_")[2]
             out[item] = item[2:]
 
@@ -1003,6 +1309,7 @@ def _add_outfit_inner(slot, out):
     for key in _built("outfit_"):
         c = bpy.data.collections["outfit_" + key]
         parts = {o.get("part") for o in c.objects}
+        # 上の枠には身頃、下の枠には左右の脚 (ズボン) を持つ衣装だけを出す
         if parts & ({"body"} if slot == "upper" else {"leg_R", "leg_L"}):
             out["o-" + key] = names.get(key, key) + (" の上" if slot == "upper" else " のズボン")
 
@@ -1016,12 +1323,14 @@ def _add_outfit_inner(slot, out):
 def add_inner(slot, objs):
     """利用者のメッシュ (覆う形の服) をインナー枠に入れる。"""
     coll = _collection(INNER, bpy.context.scene.collection)
+    # "_" は名前の区切りに使うので、元の名前の "_" は "-" に置き換える
     name = objs[0].name.replace("_", "-")
     for i, o in enumerate(objs):
         o.name = f"inner_{slot}_u-{name}_{i}"
         _move(o, coll)
     arm = state()
     _attach(objs)
+    # 追加した品をすぐ着せる
     arm["du_inner"] = {**dict(arm["du_inner"]), slot: f"u-{name}"}
     apply_visibility(arm)
 
@@ -1033,6 +1342,7 @@ def add_inner(slot, objs):
 #   "戻り値": {"same": "元の体型なら True"}
 # }
 def _default_size(arm):
+    # 浮動小数の誤差を許して、全項目が既定値かを見る
     d = vb().default_params(arm)
     return all(abs(vb().params(arm)[k] - d[k]) < 1e-4 for k in d)
 
@@ -1045,6 +1355,7 @@ def _default_size(arm):
 # }
 def _check_size():
     """体型を変えたまま部品を足すと追従先がずれるので、元の体型のときだけ受け付ける。"""
+    # 準備前の素体はずれる追従先が無いので通す
     if _ready() and not _default_size(_ready()):
         raise ValueError("先に「サイズ調整」を元に戻してから追加してください")
 
@@ -1062,6 +1373,7 @@ def _attach(objs):
         return
     for o in objs:
         if _has_arm(o, arm):
+            # アーマチュアで変形する服は元の形を記録し、そうでない部品は bind_all が追従登録する
             _remember_obj(vb(), o)
     vb()._cache.clear()
     bind_all(arm)
@@ -1076,6 +1388,7 @@ def _attach(objs):
 def set_inner(arm, slot, item):
     if item not in inner_catalog(slot):
         raise ValueError("その品はインナー枠に入りません")
+    # まだ作っていない品はここで作る
     if not inner_objects(slot, item):
         if not _ready():
             raise ValueError("この素体では、選んだメッシュを「インナーに入れる」で追加してください")
@@ -1112,10 +1425,12 @@ def _copy_outfit_inner(slot, key, coll, prefix):
     src = outfit_root(key)
     i = 0
     for o in list(src.objects):
+        # 素体のインナーが服の体型合わせを受けられるよう、元の体型にして作る
         # 飾りと垂れ物を除いた、該当する枠の服だけを複製する
         if o.type != "MESH" or slot_of(o) != ("top" if slot == "upper" else "bottom") \
                 or "decor_id" in o or o.vertex_groups.get("outfit_Skirt_hang"):
             continue
+        # 元の衣装に影響しないようにメッシュごと複製し、隠し用のマスクは外す
         new = o.copy()
         new.data = o.data.copy()
         new.name = f"{prefix}_{i}"
@@ -1136,9 +1451,12 @@ def _build_inner(arm, slot, item, coll, prefix):
     outfits = kit_module("outfits", True)
     T = kit_module("outfit_templates", True)
     _, func, kw = INNER_ITEMS[slot][item]
+    # Fit は品の接頭辞を付けた部品をインナーのコレクションに作る
     f = T.Fit(maker(), arm, bpy.data.objects["Body"], coll, prefix)
+    # インナーには襟や前立てを付けず、下は肌に近いゆとりにする
     extra = {"collar": "none", "placket": False} if func == "top" else {"loose": 0.004}
     before = set(coll.objects)
+    # 色は白系。ease は肌からの浮き (5mm)
     getattr(T, func)(f, color=(250, 248, 253), ease=0.005, **kw, **extra)
     # inner_objects が見つけられる名前にそろえる
     for i, o in enumerate([o for o in coll.objects if o not in before]):
@@ -1156,6 +1474,7 @@ def _build_inner(arm, slot, item, coll, prefix):
 def group_of(o):
     """衣装の部品がどの付け外しのまとまりか。身頃・スカート・靴などは枠のチェックで外すので None。"""
     n = o.name
+    # 飾りは付け外しのまとまりに含めない
     if "decor_id" in o:
         return None
     if n.startswith(("headdress", "headband")):
@@ -1164,6 +1483,7 @@ def group_of(o):
         return "ribbon"
     if slot_of(o) in ("socks", "shoes"):
         return None
+    # "skirt_front" のような部品名は、最初の語をまとまり名にする
     base = o.get("part", "other").split("_")[0]
     return base if base in GROUPS else None
 
@@ -1179,6 +1499,7 @@ def shown_objects(arm):
     out = []
     for slot in SLOTS:
         c = outfit_root(pick(arm, slot))
+        # 別の枠の部品は、その枠で別の衣装を選んでいるかもしれないので除く
         if c and worn(arm, slot):
             out += [o for o in c.objects if slot_of(o) == slot]
     return out
@@ -1191,6 +1512,7 @@ def shown_objects(arm):
 #   "戻り値": {"groups": "まとまりキーの一覧"}
 # }
 def groups(arm):
+    # 表示順は設定の GROUPS に合わせる
     found = {group_of(o) for o in shown_objects(arm)}
     return [g for g in GROUPS if g in found]
 
@@ -1203,6 +1525,7 @@ def groups(arm):
 # }
 def toggle_group(arm, group):
     objs = [o for o in shown_objects(arm) if group_of(o) == group]
+    # 全部が外れていれば付け、1 つでも付いていれば全部外す
     off = not all(o.get("du_off") for o in objs)
     for o in objs:
         o["du_off"] = off
@@ -1218,6 +1541,7 @@ def toggle_group(arm, group):
 def reset_parts():
     for c in bpy.data.collections:
         if c.name.startswith("du_"):
+            # "du_" で始まるのは小物のコレクション
             _set_hidden(c, False)
         if c.name.startswith("outfit_"):
             for o in c.objects:
@@ -1234,6 +1558,7 @@ def reset_parts():
 #   "戻り値": {"collections": "コレクションの一覧"}
 # }
 def parts_collections():
+    # 名前の接頭辞で、利用者が足した部品を見分ける
     return [c for c in bpy.data.collections if c.name.startswith("parts_")]
 
 
@@ -1245,6 +1570,7 @@ def parts_collections():
 # }
 def add_part(objs):
     """選んだメッシュを付け外しできる部品にする。"""
+    # 1 番目に選んだ物の名前を部品名にする
     c = _collection("parts_" + objs[0].name, bpy.context.scene.collection)
     for o in objs:
         _move(o, c)
@@ -1258,6 +1584,7 @@ def add_part(objs):
 #   "戻り値": []
 # }
 def toggle_part(name):
+    # 今の表示状態を反転する
     c = bpy.data.collections[name]
     _set_hidden(c, not c.hide_render)
 
@@ -1272,13 +1599,16 @@ def add_accessory(kind, size, rgb):
     """リボンかハートを 3D カーソルの位置に足す。"""
     V = maker()
     V.MATS.clear()
+    # 消えた材質を使い回さないよう、キャッシュを空にする
     m = V.toon(f"parts_{kind}", color=V.lin(rgb), shadow=(0.68, 0.58, 0.84))
     before = set(bpy.data.objects)
+    # 第 3 引数は飾りの面の法線。視点に関係なくワールドの Y 軸に沿って置く
     at = Vector(bpy.context.scene.cursor.location)
     if kind == "heart":
         V.heart("acc_heart", at, Vector((0, 1, 0)), size, m)
     else:
         V.bow("acc_bow", at, Vector((0, 1, 0)), size, m)
+    # 増えたオブジェクトを名前順にして部品として登録する
     add_part(sorted(set(bpy.data.objects) - before, key=lambda o: o.name))
 
 
@@ -1291,6 +1621,7 @@ def add_accessory(kind, size, rgb):
 def paint_objects(objs, **spec):
     """選んだメッシュに色と柄を付ける (柄は縦軸まわりに貼る。大きさは実寸 cm)。"""
     V, D = maker(), kit_module("outfit_decor", True)
+    # 画面は cm、内部は m
     scale = spec["scale"] / 100
     img = D._tile(spec["pattern"], spec["color"], spec["color2"], spec.get("image"))
     m = V.toon("parts_" + img.name, img, shadow=(0.68, 0.58, 0.84))
@@ -1334,6 +1665,7 @@ def _wrap_uv(o, scale):
 def _replace_material(o, m):
     me = o.data
     mod = o.modifiers.get("outline")
+    # 輪郭線は元の材質に合わせた物なので、外してから貼り替える
     if mod:
         o.modifiers.remove(mod)
     me.materials.clear()
@@ -1350,6 +1682,7 @@ def _replace_material(o, m):
 #   "戻り値": {"key": "衣装キー"}
 # }
 def edit_key(arm, slot):
+    # 編集の対象は、指定した枠で選んでいる衣装
     return pick(arm, slot)
 
 
@@ -1362,6 +1695,7 @@ def edit_key(arm, slot):
 def parts_of(key, slot=None):
     parts = kit_module("outfits", True).list_parts(key)
     if slot:
+        # 選んだ枠に実物がある部品だけに絞る
         have = {o.get("part") for o in outfit_root(key).objects if o.type == "MESH" and slot_of(o) == slot}
         parts = {k: v for k, v in parts.items() if k in have}
     return parts
@@ -1374,6 +1708,7 @@ def parts_of(key, slot=None):
 #   "戻り値": []
 # }
 def set_pattern(arm, key, part, **spec):
+    # 布を作り直すので元の体型で行い、色の微調整は新しい材質に掛け直す
     with at_default_size(arm):
         kit_module("outfits", True).set_part(key, outfit_ctx(arm), part, **spec)
     apply_visibility(arm)
@@ -1387,6 +1722,7 @@ def set_pattern(arm, key, part, **spec):
 #   "戻り値": {"did": "飾りの ID"}
 # }
 def add_decor(arm, key, spec):
+    # 飾りは元の体型で置き、追従は後から掛ける
     with at_default_size(arm):
         did = kit_module("outfits", True).add_decor(key, outfit_ctx(arm), spec)
     apply_visibility(arm)
@@ -1400,6 +1736,7 @@ def add_decor(arm, key, spec):
 #   "戻り値": {"r": "outfits.remove_decor の戻り値"}
 # }
 def remove_decor(arm, key, did):
+    # 飾りを消したあと、選択どおりの表示に戻す
     r = kit_module("outfits", True).remove_decor(key, outfit_ctx(arm), did)
     apply_visibility(arm)
     return r
@@ -1413,6 +1750,7 @@ def remove_decor(arm, key, did):
 # }
 def set_skirt(arm, key, **values):
     """スカートの丈 (0=なし 〜 1=床)・裾の広がり・厚み。指定しない項目はそのまま。"""
+    # スカートを作り直すので元の体型で行い、色の微調整を掛け直す
     with at_default_size(arm):
         ok = kit_module("outfits", True).set_skirt(key, outfit_ctx(arm), **values)
     apply_visibility(arm)
@@ -1430,11 +1768,14 @@ def set_lining(arm, key, on):
     coll = outfit_root(key)
     coll["du_lining"] = bool(on)
     with at_default_size(arm):          # 付ける場合は出るときの _sync_linings が作る
+        # 外すときはここで消す
         if not on:
             kit_module("lining", True).remove_lining(coll)
     apply_visibility(arm)
     set_color("outfit", *get_color("outfit"))
 
+
+# ===== 「服を作る」のコード生成と保存 =====
 
 # {
 #   "責務": {"template_code": "「服を作る」の指定から衣装定義のソースを作る"},
@@ -1445,7 +1786,10 @@ def set_lining(arm, key, on):
 def template_code(c):
     """「服を作る」の指定 (dict) から templates/*.py の中身を作る。"""
     L = ['"""GUI の「服を作る」で保存した服。数値と色は自由に直してよい。"""',
-         "import outfit_templates as T", "", f"NAME = {c['name']!r}", f"SPEC = {c!r}", "", "", "def build(f):"]
+         # 生成するのは build(f) を持つ Python ファイル。SPEC を残して、GUI で作った服と分かるようにする
+         "import outfit_templates as T", "",
+         f"NAME = {c['name']!r}", f"SPEC = {c!r}", "", "",
+         "def build(f):"]
     L += _top_code(c) + _bottom_code(c) + _socks_code(c) + _shoes_code(c)
     return "\n".join(L) + "\n"
 
@@ -1457,6 +1801,7 @@ def template_code(c):
 #   "戻り値": {"rgb": "整数の組"}
 # }
 def _rgb_int(v):
+    # JSON や画面の値を、整数の組にそろえる
     return tuple(int(x) for x in v)
 
 
@@ -1468,6 +1813,7 @@ def _rgb_int(v):
 # }
 def _top_code(c):
     if c["top"] == "shirt":
+        # 色は整数の組にして、生成するファイルに読みやすく書く
         return [f"    T.top(f, color={_rgb_int(c['color'])}, hem_z={c['top_hem']:.3f}, sleeve={c['sleeve']:.2f}, "
                 f"collar={c['collar']!r}, frill={c['frill']})"]
     if c["top"] == "dress" and c["length"] == 0:          # 丈 0 のワンピースは上だけ
@@ -1485,6 +1831,7 @@ def _top_code(c):
 #   "戻り値": {"lines": "行の一覧"}
 # }
 def _bottom_code(c):
+    # ワンピースは下を持たない。丈 0 はスカートなし
     if c["top"] != "dress" and c["bottom"] == "skirt" and c["length"] > 0:
         return [f"    T.skirt(f, color={_rgb_int(c['color2'])}, length={c['length']:.3f}, flare={c['flare']:.3f}, "
                 f"pleats={c['pleats']})"]
@@ -1500,6 +1847,7 @@ def _bottom_code(c):
 #   "戻り値": {"lines": "行の一覧"}
 # }
 def _socks_code(c):
+    # 靴下なしなら、呼び出しの行を出さない
     if c["socks"]:
         return [f"    T.socks(f, color={_rgb_int(c['socks_color'])}, top_z={c['socks_top']:.3f})"]
     return []
@@ -1512,6 +1860,7 @@ def _socks_code(c):
 #   "戻り値": {"lines": "行の一覧"}
 # }
 def _shoes_code(c):
+    # "none" は靴なし
     if c["shoes"] != "none":
         return [f"    T.shoes(f, color={_rgb_int(c['shoes_color'])}, style={c['shoes']!r})"]
     return []
@@ -1531,6 +1880,7 @@ def make_outfit(arm, key, choice):
     old = bpy.data.collections.get("outfit_" + key)
     parts = json.loads(old.get("parts", "{}")) if old else {}
     decor = json.loads(old.get("decor", "{}")) if old else {}
+    # 同じキーは定義が変わっているので、必ず作り直す
     ensure_outfit(arm, key, rebuild=True)
     set_outfit(arm, key)
     _restore_style(arm, key, parts, decor)
@@ -1551,6 +1901,7 @@ def _check_outfit_choice(key, choice):
         with open(path, encoding="utf-8") as f:
             if "\nSPEC = " not in f.read():
                 raise ValueError("手で書いた衣装と同じ名前は使えません")
+    # ワンピース以外は、上下がそろわないと服にならない
     if choice["top"] != "dress" and (choice["top"] == "none" or choice["bottom"] == "none"):
         raise ValueError("上下の両方 (またはワンピース) を選んでください")
 
@@ -1566,6 +1917,7 @@ def _save_template(key, choice):
     d = os.path.join(outfits.ROOT, "templates")
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, key + ".py"), "w", encoding="utf-8") as f:
+        # 保存しただけでは一覧に出ないので、定義を読み直す
         f.write(template_code(choice))
     outfits.refresh()
 
@@ -1578,6 +1930,7 @@ def _save_template(key, choice):
 # }
 def _restore_style(arm, key, parts, decor):
     for part, spec in parts.items():
+        # 作り直しで消えた柄と飾りを付け直す
         set_pattern(arm, key, part, **spec)
     for spec in decor.values():
         try:
@@ -1598,8 +1951,10 @@ def adjust_targets(arm, group):
     out = []
     for slot in SLOTS:
         coll = outfit_root(pick(arm, slot)) if worn(arm, slot) else None
-        if coll and coll not in out and any(ga.group_of(o.get("part", "other")) == group and slot_of(o) == slot
-                                            for o in coll.objects if o.type == "MESH"):
+        # 同じ衣装を複数の枠で選んでいても 1 回だけ入れる
+        if coll and coll not in out and any(
+                ga.group_of(o.get("part", "other")) == group and slot_of(o) == slot
+                for o in coll.objects if o.type == "MESH"):
             out.append(coll)
     return out
 
@@ -1614,6 +1969,7 @@ def get_adjust(arm, group, name):
     ga = kit_module("garment_adjust", True)
     for coll in adjust_targets(arm, group):
         v = ga.values(coll).get(group, {}).get(name)
+        # 未設定の長さは今の実寸を、高さはずれ 0 を表示する
         if v is None:
             v = ga.measure(arm, coll, group, natural=True) if name == "length" else 0.0
         return float(v or 0.0)
@@ -1627,6 +1983,7 @@ def get_adjust(arm, group, name):
 #   "戻り値": []
 # }
 def set_adjust(arm, group, length=None, height=None):
+    # 複数の衣装に同じ部位があれば全部に掛け、覆いを更新する
     ga = kit_module("garment_adjust", True)
     for coll in adjust_targets(arm, group):
         ga.set_values(arm, coll, group, length, height)
@@ -1643,6 +2000,7 @@ def reset_adjust(arm):
     ga = kit_module("garment_adjust", True)
     colls = [c for c in (outfit_root(pick(arm, s)) for s in SLOTS) if c]
     for coll in colls:
+        # 調整を消してから当て直して、元の形に戻す
         ga.clear(coll)
     ga.fit(arm, colls)
     update_cover()
@@ -1659,6 +2017,7 @@ def _remove_hair(mh, key):
     c = bpy.data.collections.get("hair_" + key)
     for o in list(c.objects) if c else []:
         me = o.data
+        # 材質を先に控えてからオブジェクトを消し、使われなくなったデータも消して溜まらないようにする
         mats = [m for m in me.materials if m]
         bpy.data.objects.remove(o)
         if me.users == 0:
@@ -1675,6 +2034,7 @@ def _remove_hair(mh, key):
 #   "戻り値": {"heads": "キーと表示名の辞書"}
 # }
 def head_catalog():
+    # 先頭に「元の頭」を足して、付け替えられる頭を並べる
     return {ORIGINAL_HEAD: "元の頭", **kit_module("head_swap", True).catalog()}
 
 
@@ -1685,6 +2045,7 @@ def head_catalog():
 #   "戻り値": {"key": "頭のキー"}
 # }
 def current_head(arm):
+    # 一度も付け替えていなければ元の頭
     return arm.get("du_head", ORIGINAL_HEAD)
 
 
@@ -1696,6 +2057,7 @@ def current_head(arm):
 # }
 def set_head(arm, key):
     hs = kit_module("head_swap", True)
+    # 頭の大きさや位置を合わせるため、元の体型で付け替える
     with at_default_size(arm):
         if key == ORIGINAL_HEAD:
             hs.restore(arm)
@@ -1713,6 +2075,7 @@ def set_head(arm, key):
 #   "戻り値": {"result": "頭の部品なら True"}
 # }
 def _in_head(o):
+    # 頭の付け替えで作った部品は、コレクション名で見分ける
     return any(c.name.startswith("head_") for c in o.users_collection)
 
 
@@ -1730,12 +2093,14 @@ def set_hair(arm, **changes):
     mh = hair_module()
     h = dict(arm["du_hair"])
     h.update(changes)
+    # 画面の外から呼ばれても、範囲内の値にする
     for n in HAIR_LABELS:
         h[n] = mh.clamp(n, h[n])
     with at_default_size(arm):
         _remove_hair(mh, h["key"])
         _remove_hair_ornaments()
         _build_hair(arm, h)
+        # 作り直した髪飾りを小物のコレクションへ戻す
         _sort_common([o for o in bpy.data.objects if o.name.startswith(("pin_heart", "pin_x"))])
     arm["du_hair"] = h
     set_color("hair", *get_color("hair"))
@@ -1780,11 +2145,14 @@ def _materials(objs):
     for o in objs:
         if o.type != "MESH":
             continue
+        # 面が使っている材質の番号だけを集める
         used = {p.material_index for p in o.data.polygons}
         for m in o.modifiers:
             if m.type == "SOLIDIFY":
+                # SOLIDIFY の裏面は、番号をずらした材質を使う
                 used |= {i + m.material_offset for i in set(used)}
         out += [s.material for i, s in enumerate(o.material_slots) if i in used and s.material]
+    # 順番を保ったまま重複を除く
     return list(dict.fromkeys(out))
 
 
@@ -1797,10 +2165,13 @@ def _materials(objs):
 def color_materials(target):
     objs = []
     for c in bpy.data.collections:
-        if c.name.startswith("hair_" if target == "hair" else "outfit_") or (target == "hair" and c.name == "du_ears"):
+        # 耳は髪と同じ色にするので、髪の対象に含める
+        if (c.name.startswith("hair_" if target == "hair" else "outfit_")
+                or (target == "hair" and c.name == "du_ears")):
             objs += c.all_objects
     mats = _materials(objs)
     if target == "hair":
+        # 耳の内側とピンク色は、髪の色を変えても残す
         mats = [m for m in mats if not m.name.startswith(("ear_in", "pink"))]
     return mats
 
@@ -1813,11 +2184,13 @@ def color_materials(target):
 # }
 def set_color(target, hue=0.0, sat=1.0, val=1.0):
     bpy.context.scene["du_" + target + "_color"] = [hue, sat, val]
+    # (0, 1, 1) は色相・彩度・明るさを変えない値
     plain = (hue, sat, val) == (0.0, 1.0, 1.0)
     for m in color_materials(target):
         nt = m.node_tree
         node = nt.nodes.get("du_hsv")
         if not node:
+            # 発光シェーダーの色の入力の直前に、色相調整ノードを一度だけ挟む
             em = next((n for n in nt.nodes if n.type == "EMISSION"), None)
             if plain or not em or not em.inputs["Color"].links:
                 continue
@@ -1826,6 +2199,7 @@ def set_color(target, hue=0.0, sat=1.0, val=1.0):
             node.name = "du_hsv"
             nt.links.new(src, node.inputs["Color"])
             nt.links.new(node.outputs["Color"], em.inputs["Color"])
+        # このノードは色相 0.5 が「変化なし」
         node.inputs["Hue"].default_value = 0.5 + hue
         node.inputs["Saturation"].default_value = sat
         node.inputs["Value"].default_value = val
@@ -1838,6 +2212,7 @@ def set_color(target, hue=0.0, sat=1.0, val=1.0):
 #   "戻り値": {"values": "色あい・鮮やかさ・明るさ"}
 # }
 def get_color(target):
+    # 未設定は (0, 1, 1) の「変化なし」
     return list(bpy.context.scene.get("du_" + target + "_color", (0.0, 1.0, 1.0)))
 
 
@@ -1859,7 +2234,9 @@ def _enum(label, ident, items_fn, current_fn, apply_fn, holder=None):
     #   "戻り値": {"items": "列挙項目の一覧"}
     # }
     def items(self, context):
-        _enum_cache[ident] = [(k, v, "", i) for i, (k, v) in enumerate(items_fn().items())] or [("-", "-", "", 0)]
+        # Blender の列挙は (識別子, 名前, 説明, 番号) の組。空だと作れないので "-" を置く
+        _enum_cache[ident] = ([(k, v, "", i) for i, (k, v) in enumerate(items_fn().items())]
+                              or [("-", "-", "", 0)])
         return _enum_cache[ident]
 
     # {
@@ -1869,6 +2246,7 @@ def _enum(label, ident, items_fn, current_fn, apply_fn, holder=None):
     #   "戻り値": {"index": "番号。見つからなければ 0"}
     # }
     def get(self):
+        # 欄に表示する番号は、今のキーが一覧の何番目か
         keys, cur = list(items_fn()), current_fn()
         return keys.index(cur) if cur in keys else 0
 
@@ -1881,9 +2259,11 @@ def _enum(label, ident, items_fn, current_fn, apply_fn, holder=None):
     def set_(self, index):
         keys = list(items_fn())
         target = holder() if holder else _ready()
+        # 一覧が変わって番号が範囲外になることがある
         if index < len(keys) and target:
             apply_fn(target, keys[index])
 
+    # 項目・取得・設定の 3 つの関数を束ねて、列挙の欄にする
     return bpy.props.EnumProperty(name=label, items=items, get=get, set=set_)
 
 
@@ -1904,6 +2284,7 @@ def _size_prop(name, label):
     # }
     def get(self):
         a = _ready()
+        # 未準備のときは下限を表示しておく
         return float(a["vrb_params"].get(name, 1.0)) if a else lo
 
     # {
@@ -1913,8 +2294,10 @@ def _size_prop(name, label):
     #   "戻り値": []
     # }
     def set_(self, v):
+        # スライダーを動かすたびに、体型を作り直す
         set_size(_ready(), **{name: v})
 
+    # step は 1/100 単位。身長は cm、他は倍率なので刻みを変える
     return bpy.props.FloatProperty(name=label, min=lo, max=hi, step=50 if name == "height" else 1,
                                    precision=1 if name == "height" else 2, get=get, set=set_)
 
@@ -1926,6 +2309,8 @@ def _size_prop(name, label):
 #   "戻り値": {"prop": "FloatProperty"}
 # }
 def _hair_prop(name):
+    # 髪の長さなどは、髪を作り直して反映する
+    # 髪の上下限は maid_hair の定義に合わせる
     mh = hair_module()
     lo, hi = mh.LIMITS[name]
 
@@ -1936,6 +2321,7 @@ def _hair_prop(name):
     #   "戻り値": {"value": "現在値"}
     # }
     def get(self):
+        # 髪の値はアーマチュアの du_hair に保存されている
         a = _ready()
         return float(a["du_hair"][name]) if a else 1.0
 
@@ -1946,6 +2332,7 @@ def _hair_prop(name):
     #   "戻り値": []
     # }
     def set_(self, v):
+        # 値を変えると髪を作り直す
         set_hair(_ready(), **{name: v})
 
     return bpy.props.FloatProperty(name=HAIR_LABELS[name], min=lo, max=hi, step=5, get=get, set=set_)
@@ -1965,6 +2352,7 @@ def _color_prop(target, i, label, lo, hi):
     #   "戻り値": {"value": "現在値"}
     # }
     def get(self):
+        # 3 つの値のうち自分の番号だけ読む
         return get_color(target)[i]
 
     # {
@@ -1974,10 +2362,12 @@ def _color_prop(target, i, label, lo, hi):
     #   "戻り値": []
     # }
     def set_(self, v):
+        # 残り 2 つを保ったまま、1 つだけ書き換える
         c = get_color(target)
         c[i] = v
         set_color(target, *c)
 
+    # 3 つの値 (色相・彩度・明るさ) のうち i 番目だけを扱う欄
     return bpy.props.FloatProperty(name=label, min=lo, max=hi, step=1, get=get, set=set_)
 
 
@@ -1995,6 +2385,7 @@ def _part_prop(coll_name, label):
     #   "戻り値": {"on": "表示中なら True"}
     # }
     def get(self):
+        # 非表示でなければ、付いているとみなす
         c = bpy.data.collections.get(coll_name)
         return bool(c) and not c.hide_render
 
@@ -2005,10 +2396,12 @@ def _part_prop(coll_name, label):
     #   "戻り値": []
     # }
     def set_(self, v):
+        # コレクションが消えていたら何もしない
         c = bpy.data.collections.get(coll_name)
         if c:
             _set_hidden(c, not v)
 
+    # チェックの状態はコレクションの表示そのものを使う
     return bpy.props.BoolProperty(name=label, get=get, set=set_)
 
 
@@ -2026,6 +2419,7 @@ def _slot_props(a, slot, label):
     #   "戻り値": {"items": "キーと表示名の辞書"}
     # }
     def items_fn():
+        # 選択肢は衣装の一覧
         return catalog("outfit_")
 
     # {
@@ -2035,8 +2429,10 @@ def _slot_props(a, slot, label):
     #   "戻り値": {"key": "衣装キー"}
     # }
     def current_fn():
+        # 未準備でも欄を描けるように、既定の衣装を返す
         return pick(_ready(), slot) if _ready() else DEFAULT_OUTFIT
 
+    # s_ は衣装の選択、w_ は着るかどうかの欄
     a["s_" + slot] = _enum(label, "s_" + slot, items_fn, current_fn, lambda arm, k: set_outfit(arm, k, slot))
     a["w_" + slot] = bpy.props.BoolProperty(name=label, get=lambda s: bool(_ready()) and worn(_ready(), slot),
                                             set=lambda s, v: wear(_ready(), slot, v))
@@ -2056,6 +2452,7 @@ def _skirt_prop(name, label, lo, hi, default):
     #   "戻り値": {"value": "現在値か既定値"}
     # }
     def get(self):
+        # 未準備のときは設定の既定値を表示する
         a = _ready()
         if not a:
             return default
@@ -2068,8 +2465,10 @@ def _skirt_prop(name, label, lo, hi, default):
     #   "戻り値": []
     # }
     def set_(self, v):
+        # 値を変えるとスカートを作り直す
         set_skirt(_ready(), pick(_ready(), "bottom"), **{name: v})
 
+    # 値は衣装ごとに持つので、画面側では保持しない
     return bpy.props.FloatProperty(name=label, min=lo, max=hi, step=1, precision=3, get=get, set=set_)
 
 
@@ -2087,6 +2486,7 @@ def _adjust_prop(group, name, label):
     #   "戻り値": {"value": "cm"}
     # }
     def get(self):
+        # 戻り値は cm
         a = _ready()
         return get_adjust(a, group, name) if a else 0.0
 
@@ -2097,9 +2497,11 @@ def _adjust_prop(group, name, label):
     #   "戻り値": []
     # }
     def set_(self, v):
+        # この欄の部位だけに反映する
         set_adjust(_ready(), group, **{name: v})
 
     lo, hi = ADJUST[name]
+    # 上下限は設定の ADJUST から取る
     return bpy.props.FloatProperty(name=label, min=lo, max=hi, step=50, precision=1, get=get, set=set_)
 
 
@@ -2110,6 +2512,7 @@ def _adjust_prop(group, name, label):
 #   "戻り値": {"props": "定義の辞書"}
 # }
 def _adjust_props():
+    # 部位ごとに、長さ (al_) と高さ (ah_) の 2 欄を作る
     out = {}
     for group, label in ADJUST["groups"].items():
         out["al_" + group] = _adjust_prop(group, "length", label + "の長さ cm")
@@ -2131,6 +2534,7 @@ def _lining_prop():
     #   "戻り値": {"on": "付いていれば True"}
     # }
     def get(self):
+        # 下の衣装の記録を表示する
         a = _ready()
         coll = outfit_root(pick(a, "bottom")) if a else None
         return bool(coll and coll.get("du_lining"))
@@ -2142,8 +2546,10 @@ def _lining_prop():
     #   "戻り値": []
     # }
     def set_(self, v):
+        # チェックで裏地を作るか消す
         set_lining(_ready(), pick(_ready(), "bottom"), v)
 
+    # 裏地はスカート側 (下の枠) の衣装に付ける
     return bpy.props.BoolProperty(name="裏地", get=get, set=set_)
 
 
@@ -2155,6 +2561,8 @@ def _lining_prop():
 # }
 def _static_enum(label, ident, items_fn, **kw):
     """値を覚えるだけの列挙 (項目は他のファイルの定義から作る)。"""
+    # 値を読むだけの欄なので、get と set は付けない
+    # 項目は他のモジュールの定義なので、開くたびに作り直す
     # {
     #   "責務": {"items": "列挙の項目一覧を作る"},
     #   "処理": ["項目を作ってキャッシュに保持する"],
@@ -2162,6 +2570,7 @@ def _static_enum(label, ident, items_fn, **kw):
     #   "戻り値": {"items": "列挙項目の一覧"}
     # }
     def items(self, context):
+        # Blender に渡す文字列は、キャッシュに残して参照を保つ
         _enum_cache[ident] = [(k, v, "") for k, v in items_fn().items()] or [("-", "-", "")]
         return _enum_cache[ident]
 
@@ -2176,6 +2585,7 @@ def _static_enum(label, ident, items_fn, **kw):
 # }
 def _color(name, rgb):
     """画面の色 (sRGB) をそのまま持つ。"""
+    # 0-255 の色を、画面の欄の 0〜1 に直す
     return bpy.props.FloatVectorProperty(name=name, subtype="COLOR_GAMMA", size=3, min=0, max=1,
                                          default=tuple(v / 255 for v in rgb))
 
@@ -2187,6 +2597,7 @@ def _color(name, rgb):
 #   "戻り値": {"rgb": "整数の組"}
 # }
 def _rgb(v):
+    # 画面の 0〜1 の色を 0-255 に直す
     return tuple(int(round(x * 255)) for x in v)
 
 
@@ -2197,12 +2608,15 @@ def _rgb(v):
 #   "戻り値": {"parts": "部品の辞書"}
 # }
 def _edit_parts():
+    # 編集対象の枠にある部品だけを選べるようにする
     a = _ready()
     if not a:
         return {}
     slot = bpy.context.scene.dressup.edit_slot
     return parts_of(pick(a, slot), slot)
 
+
+# ===== 画面の欄の定義 =====
 
 # {
 #   "責務": {"_props": "画面で使う全プロパティの型を組み立てる"},
@@ -2212,23 +2626,30 @@ def _edit_parts():
 # }
 def _props():
     a = {}
+    # 欄の定義は分類ごとの辞書にして、1 つにまとめる
+    # 衣装・部位の調整・髪・頭の欄
     a.update(_outfit_props())
     a.update(_adjust_props())
     a.update(_hair_select_props())
     a.update(_head_props())
+    # 色柄と飾りの欄
     a.update(_pattern_props())
     a.update(_decor_props())
+    # 「服を作る」の欄
     a.update(_make_top_props())
     a.update(_make_bottom_props())
     a.update(_make_socks_props())
     a.update(_make_shoes_props())
+    # 枠ごとの衣装の選択と着用
     for slot, label in SLOTS.items():
         _slot_props(a, slot, label)
+    # インナー・小物・体型・髪・色のスライダー
     a.update(_inner_props())
     a.update(_accessory_props())
     a.update(_body_size_props())
     a.update(_hair_slider_props())
     a.update(_color_slider_props())
+    # 登録用のプロパティ群を、この辞書から動的に作る
     return type("DU_Props", (bpy.types.PropertyGroup,), {"__annotations__": a})
 
 
@@ -2239,6 +2660,7 @@ def _props():
 #   "戻り値": {"fn": "辞書を返す関数"}
 # }
 def _fixed(d):
+    # 固定の辞書を、項目を返す関数の形にする
     return lambda: d
 
 
@@ -2249,6 +2671,7 @@ def _fixed(d):
 #   "戻り値": {"props": "定義の辞書"}
 # }
 def _outfit_props():
+    # まとめて着る欄と、スカートの欄
     return {
         "outfit": _enum("まとめて着る", "outfit", lambda: catalog("outfit_"),
                         lambda: pick(_ready(), "top") if _ready() else DEFAULT_OUTFIT, set_outfit),
@@ -2267,6 +2690,7 @@ def _outfit_props():
 #   "戻り値": {"props": "定義の辞書"}
 # }
 def _hair_select_props():
+    # 髪の色の選択肢は maid_hair の定義から作る
     mh = hair_module()
     return {
         "hair": _enum("髪型", "hair", lambda: catalog("hair_"), lambda: current("hair_"),
@@ -2284,6 +2708,7 @@ def _hair_select_props():
 #   "戻り値": {"props": "定義の辞書"}
 # }
 def _head_props():
+    # 顔 (頭) の付け替えの欄
     return {"head_swap": _enum("顔 (頭)", "head_swap", head_catalog,
                                lambda: current_head(_ready()) if _ready() else ORIGINAL_HEAD, set_head)}
 
@@ -2295,6 +2720,7 @@ def _head_props():
 #   "戻り値": {"props": "定義の辞書"}
 # }
 def _pattern_props():
+    # 柄の種類は outfit_decor の定義を使い、数値の範囲は設定の NUMBERS から取る
     D = kit_module("outfit_decor", True)
     P = bpy.props
     return {
@@ -2314,6 +2740,7 @@ def _pattern_props():
 #   "戻り値": {"props": "定義の辞書"}
 # }
 def _decor_props():
+    # 飾りの種類と位置の一覧も outfit_decor の定義を使う
     D = kit_module("outfit_decor", True)
     P = bpy.props
     return {
@@ -2333,6 +2760,7 @@ def _decor_props():
 #   "戻り値": {"props": "定義の辞書"}
 # }
 def _make_top_props():
+    # m_ で始まる欄は「服を作る」用。ここは上の分
     P = bpy.props
     return {
         "m_key": P.StringProperty(name="保存名 (半角)", default="my_outfit"),
@@ -2352,6 +2780,7 @@ def _make_top_props():
 #   "戻り値": {"props": "定義の辞書"}
 # }
 def _make_bottom_props():
+    # 下 (スカート・ズボン) の分
     P = bpy.props
     return {
         "m_bottom": _static_enum("下", "m_bottom", _fixed(CHOICES["m_bottom"])),
@@ -2370,6 +2799,7 @@ def _make_bottom_props():
 #   "戻り値": {"props": "定義の辞書"}
 # }
 def _make_socks_props():
+    # 靴下の分
     P = bpy.props
     return {
         "m_socks": P.BoolProperty(name="靴下あり", default=True),
@@ -2385,6 +2815,7 @@ def _make_socks_props():
 #   "戻り値": {"props": "定義の辞書"}
 # }
 def _make_shoes_props():
+    # 靴の分
     return {
         "m_shoes": _static_enum("靴", "m_shoes", _fixed(CHOICES["m_shoes"])),
         "m_shoes_color": _color(*COLORS["m_shoes_color"]),
@@ -2400,6 +2831,7 @@ def _make_shoes_props():
 def _inner_props():
     a = {}
     for slot, label in INNER_SLOTS.items():
+        # s=slot は、ループの後で参照しても各枠の値になるようにするための束縛
         a["i_" + slot] = _enum(label, "i_" + slot, lambda s=slot: inner_catalog(s),
                                lambda s=slot: state()["du_inner"][s] if is_ready() else "default",
                                lambda arm, k, s=slot: set_inner(arm, s, k), holder=state)
@@ -2413,6 +2845,7 @@ def _inner_props():
 #   "戻り値": {"props": "定義の辞書"}
 # }
 def _accessory_props():
+    # 小物の種類ごとに、表示のチェックを作る
     return {"c_" + key: _part_prop("du_" + key, label) for key, label, _ in COMMON_PARTS}
 
 
@@ -2423,6 +2856,7 @@ def _accessory_props():
 #   "戻り値": {"props": "定義の辞書"}
 # }
 def _body_size_props():
+    # 身長と各部の倍率のスライダー
     mod = vb()
     return {n: _size_prop(n, "身長 cm" if n == "height" else mod.LABELS[n]) for n in ("height",) + mod.RATIOS}
 
@@ -2434,6 +2868,7 @@ def _body_size_props():
 #   "戻り値": {"props": "定義の辞書"}
 # }
 def _hair_slider_props():
+    # 髪の長さやふくらみのスライダー
     return {"h_" + n: _hair_prop(n) for n in HAIR_LABELS}
 
 
@@ -2444,12 +2879,15 @@ def _hair_slider_props():
 #   "戻り値": {"props": "定義の辞書"}
 # }
 def _color_slider_props():
+    # 髪と服のそれぞれに、同じ 3 本のスライダーを作る
     a = {}
     for t in ("hair", "outfit"):
         for i, (name, label, lo, hi) in enumerate(COLOR_SLIDERS):
             a[f"{t}_{name}"] = _color_prop(t, i, label, lo, hi)
     return a
 
+
+# ===== ボタン操作の実行 =====
 
 # {
 #   "責務": {"make_choice": "画面の「服を作る」の値を指定の辞書にする"},
@@ -2458,9 +2896,11 @@ def _color_slider_props():
 #   "戻り値": {"choice": "服の指定の辞書"}
 # }
 def make_choice(p):
+    # キー名は template_code が読む指定と同じにする
     return {"name": p.m_key, "top": p.m_top, "bottom": p.m_bottom, "collar": p.m_collar,
-            "color": _rgb(p.m_color), "color2": _rgb(p.m_color2), "length": p.m_length, "top_hem": p.m_top_hem,
-            "sleeve": p.m_sleeve, "flare": p.m_flare, "pleats": p.m_pleats, "ankle": p.m_ankle, "frill": p.m_frill,
+            "color": _rgb(p.m_color), "color2": _rgb(p.m_color2),
+            "length": p.m_length, "top_hem": p.m_top_hem, "sleeve": p.m_sleeve,
+            "flare": p.m_flare, "pleats": p.m_pleats, "ankle": p.m_ankle, "frill": p.m_frill,
             "socks": p.m_socks, "socks_top": p.m_socks_top, "socks_color": _rgb(p.m_socks_color),
             "shoes": p.m_shoes, "shoes_color": _rgb(p.m_shoes_color)}
 
@@ -2472,11 +2912,13 @@ def make_choice(p):
 #   "戻り値": []
 # }
 def _check_edit(what, arm, sel):
+    # 下の generic 以外の操作は、キットの骨と衣装が要る
     generic = ("add_part", "part_toggle", "accessory", "paint", "inner_add")          # 骨の無い素体でも使える操作
     if not arm and what not in generic:
         raise ValueError("この素体にはキットの骨と衣装が無いので使えません")
     if what in ("add_part", "paint", "inner_add") and not sel:
         raise ValueError("先に対象のメッシュを選んでください")
+    # 部品を足す操作は、元の体型でないと追従先がずれる
     if what in ("add_part", "accessory", "inner_add"):
         _check_size()
 
@@ -2488,6 +2930,7 @@ def _check_edit(what, arm, sel):
 #   "戻り値": []
 # }
 def _edit_paint(p, sel):
+    # 画像のパスは、柄が画像のときだけ渡す
     paint_objects(sel, color=_rgb(p.color), color2=_rgb(p.color2), pattern=p.pattern, scale=p.scale,
                   image=bpy.path.abspath(p.image) if p.pattern == "image" else None)
 
@@ -2499,6 +2942,7 @@ def _edit_paint(p, sel):
 #   "戻り値": []
 # }
 def _edit_pattern(p, arm, key):
+    # 画面の値を、部品に付ける柄の指定にまとめる
     spec = {"color": _rgb(p.color), "color2": _rgb(p.color2), "pattern": p.pattern,
             "scale": p.scale, "angle": p.angle}
     if p.pattern == "image":
@@ -2517,6 +2961,7 @@ def _edit_pattern(p, arm, key):
 def _edit_add_decor(p, arm, key):
     spec = {"type": p.d_type, "at": p.d_at, "side": p.d_side, "count": p.d_count,
             "color": _rgb(p.d_color)}
+    # cm を m に直す
     if p.d_size:          # 0 は標準の大きさ
         spec["size"] = p.d_size / 100
     add_decor(arm, key, spec)
@@ -2534,11 +2979,14 @@ def _run_edit(what, arg, p, arm, sel, key):
     elif what == "part_toggle":
         toggle_part(arg)
     elif what == "accessory":
+        # what は押されたボタンの種類。前半は部品の追加と切り替え
+        # 大きさが 0 のときは 5cm にする
         add_accessory(arg, (p.d_size or 5.0) / 100, _rgb(p.d_color))
     elif what == "inner_add":
         add_inner(arg, sel)
     elif what == "paint":
         _edit_paint(p, sel)
+    # 後半はキットの衣装の編集
     elif what == "toggle":
         toggle_group(arm, arg)
     elif what == "pattern":
@@ -2552,6 +3000,8 @@ def _run_edit(what, arg, p, arm, sel, key):
     else:
         kit_module("outfits", True).refresh()
 
+
+# ===== ボタン (オペレーター) =====
 
 # {
 #   "責務": {"DU_OT_edit": "部品追加や服の編集など、画面の各操作を実行する"},
@@ -2575,6 +3025,7 @@ class DU_OT_edit(bpy.types.Operator):
         if not is_ready(context):
             return {"CANCELLED"}
         arm, p = _ready(context), context.scene.dressup
+        # 素体の体と顔は、部品や衣装の材料にしないので除く
         sel = [o for o in context.selected_objects if o.type == "MESH" and o.name not in ("Body", "Face")]
         key = pick(arm, p.edit_slot) if arm else ""
         try:
@@ -2608,6 +3059,7 @@ class DU_OT_setup(bpy.types.Operator):
         except RuntimeError as e:
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
+        # 画面の無い実行 (バックグラウンド) では何もしない
         for area in (context.screen.areas if context.screen else []):
             if area.type == "VIEW_3D":
                 area.spaces.active.shading.type = "MATERIAL"    # 色が見える表示にする
@@ -2623,7 +3075,8 @@ class DU_OT_reset(bpy.types.Operator):
     bl_idname = "dressup.reset"
     bl_label = "元に戻す"
     bl_options = {"UNDO"}
-    what: bpy.props.EnumProperty(items=[(k, k, "") for k in ("size", "head", "hair", "color", "parts", "adjust")])
+    what: bpy.props.EnumProperty(
+        items=[(k, k, "") for k in ("size", "head", "hair", "color", "parts", "adjust")])
 
     # {
     #   "責務": {"execute": "指定の対象を元に戻す"},
@@ -2635,6 +3088,7 @@ class DU_OT_reset(bpy.types.Operator):
         arm = _ready(context)
         if not arm:
             return {"CANCELLED"}
+        # what で戻す対象を分ける
         if self.what == "size":
             reset_size(arm)
         elif self.what == "adjust":
@@ -2642,6 +3096,7 @@ class DU_OT_reset(bpy.types.Operator):
         elif self.what == "head":
             set_head(arm, ORIGINAL_HEAD)
         elif self.what == "hair":
+            # "lilac" と 1.0 が作成直後の値
             set_hair(arm, color="lilac", **{k: 1.0 for k in HAIR_LABELS})
         elif self.what == "color":
             set_color("hair")
@@ -2669,8 +3124,11 @@ class _Panel:
     # }
     @classmethod
     def poll(cls, context):
+        # 準備が済むまで、個別のパネルは出さない
         return is_ready(context)
 
+
+# ===== パネルの描画 =====
 
 # {
 #   "責務": {"_draw_wear": "衣装の選択欄を描く"},
@@ -2679,6 +3137,7 @@ class _Panel:
 #   "戻り値": []
 # }
 def _draw_wear(body, p):
+    # まとめて着る欄の下に、枠ごとの「着る」チェックと衣装の選択を並べる
     body.prop(p, "outfit")
     body.operator("dressup.edit", text="衣装の一覧を読み直す").what = "refresh"
     for slot in SLOTS:
@@ -2694,6 +3153,7 @@ def _draw_wear(body, p):
 #   "戻り値": []
 # }
 def _draw_part_toggles(body, arm):
+    # 1 つでも付いているまとまりは、押された表示にする
     body.label(text="部品 (押して付け外し)")
     grid = body.grid_flow(columns=2, align=True)
     for g in groups(arm):
@@ -2709,6 +3169,7 @@ def _draw_part_toggles(body, arm):
 #   "戻り値": []
 # }
 def _draw_skirt(body, p, arm):
+    # 下の衣装にスカートがある時だけ出す
     if kit_module("outfits", True).has_skirt(pick(arm, "bottom")):
         box = body.box().column(align=True)
         box.label(text="スカート")
@@ -2724,6 +3185,7 @@ def _draw_skirt(body, p, arm):
 #   "戻り値": []
 # }
 def _draw_accessories(body, p):
+    # シーンにある小物の分だけチェックを出す
     body.label(text="小物")
     box = body.box().column(align=True)
     for k, _, _ in COMMON_PARTS:
@@ -2739,6 +3201,7 @@ def _draw_accessories(body, p):
 #   "戻り値": []
 # }
 def _draw_inner(col, p):
+    # インナーは外せないので、選択と差し替えだけを置く
     col.label(text="インナー (差し替えのみ)")
     for slot, label in INNER_SLOTS.items():
         col.prop(p, "i_" + slot)
@@ -2753,10 +3216,12 @@ def _draw_inner(col, p):
 #   "戻り値": []
 # }
 def _draw_custom_parts(col):
+    # 足した部品ごとの表示切り替えと、追加の操作を並べる
     col.label(text="追加の部品")
     for c in parts_collections():
         op = col.operator("dressup.edit", text=c.name[6:], depress=not c.hide_render)
         op.what, op.arg = "part_toggle", c.name
+    # 部品の追加ボタン
     col.operator("dressup.edit", text="選んだメッシュを部品にする").what = "add_part"
     row = col.row(align=True)
     for kind, label in (("ribbon", "リボンを足す"), ("heart", "ハートを足す")):
@@ -2820,7 +3285,9 @@ class DU_PT_pattern(_Panel, bpy.types.Panel):
     def draw(self, context):
         col, p = self.layout.column(), context.scene.dressup
         for n in (("edit_slot", "part") if _ready(context) else ()) + ("color", "pattern"):
+            # 部品の指定は、衣装がある素体だけで出す
             col.prop(p, n)
+        # 無地では 2 色目と柄の大きさ・向きが要らない
         if p.pattern != "plain":
             for n in ("color2", "scale", "angle"):
                 col.prop(p, n)
@@ -2856,6 +3323,7 @@ class DU_PT_decor(_Panel, bpy.types.Panel):
             return
         outfits, D = kit_module("outfits", True), kit_module("outfit_decor", True)
         for did, spec in outfits.list_decor(pick(_ready(context), p.edit_slot)).items():
+            # 飾りごとに種類と位置を出し、削除は飾りの id を渡す
             row = col.row()
             row.label(text=f"{D.TYPES.get(spec['type'], spec['type'])} / {D.AT.get(spec.get('at'), spec.get('at', ''))}")
             op = row.operator("dressup.edit", text="", icon="X")
@@ -2869,6 +3337,7 @@ class DU_PT_decor(_Panel, bpy.types.Panel):
 #   "戻り値": []
 # }
 def _draw_make_top(col, p):
+    # 上の服の指定欄
     col.prop(p, "m_key")
     col.prop(p, "m_top")
     col.prop(p, "m_color")
@@ -2884,10 +3353,12 @@ def _draw_make_top(col, p):
 #   "戻り値": []
 # }
 def _draw_make_bottom(col, p):
+    # 上がシャツのときだけ、下の種類と上の裾を選べる
     if p.m_top == "shirt":
         col.prop(p, "m_top_hem", slider=True)
         col.prop(p, "m_bottom")
         col.prop(p, "m_color2")
+    # ズボンは足首の高さ、スカートとワンピースは丈と広がりを指定する
     if p.m_top == "shirt" and p.m_bottom == "pants":
         col.prop(p, "m_ankle", slider=True)
     else:
@@ -2903,6 +3374,7 @@ def _draw_make_bottom(col, p):
 #   "戻り値": []
 # }
 def _draw_make_socks(col, p):
+    # 靴下ありの時だけ、丈と色を出す
     col.prop(p, "m_socks")
     if p.m_socks:
         col.prop(p, "m_socks_top", slider=True)
@@ -2916,6 +3388,7 @@ def _draw_make_socks(col, p):
 #   "戻り値": []
 # }
 def _draw_make_shoes(col, p):
+    # 靴ありの時だけ、色を出す
     col.prop(p, "m_shoes")
     if p.m_shoes != "none":
         col.prop(p, "m_shoes_color")
@@ -2938,6 +3411,7 @@ class DU_PT_make(_Panel, bpy.types.Panel):
     #   "戻り値": []
     # }
     def draw(self, context):
+        # 上の欄から順に、下・靴下・靴を並べる
         col, p = self.layout.column(), context.scene.dressup
         col.enabled = bool(_ready(context))
         _draw_make_top(col, p)
@@ -2963,6 +3437,7 @@ class DU_PT_size(_Panel, bpy.types.Panel):
     #   "戻り値": []
     # }
     def draw(self, context):
+        # 体型を変えられるのはキットの素体だけなので、他は欄を無効にする
         col, p = self.layout.column(align=True), context.scene.dressup
         col.enabled = bool(_ready(context))
         for n in ("height",) + vb().RATIOS:
@@ -2987,10 +3462,12 @@ class DU_PT_adjust(_Panel, bpy.types.Panel):
     #   "戻り値": []
     # }
     def draw(self, context):
+        # 着ている衣装に無い部位は出さない
         col, p, arm = self.layout.column(align=True), context.scene.dressup, _ready(context)
         if not arm:
             return
         col.label(text="長さは布の実寸。体型を変えても変わりません")
+        # 部位ごとに、長さと高さの 2 欄を箱にまとめる
         for group in ADJUST["groups"]:
             if adjust_targets(arm, group):
                 box = col.box().column(align=True)
@@ -3015,6 +3492,7 @@ class DU_PT_hair(_Panel, bpy.types.Panel):
     #   "戻り値": []
     # }
     def draw(self, context):
+        # 髪もキットの素体だけで変えられる
         col, p = self.layout.column(align=True), context.scene.dressup
         col.enabled = bool(_ready(context))
         col.prop(p, "hair")
@@ -3040,6 +3518,7 @@ class DU_PT_head(_Panel, bpy.types.Panel):
     #   "戻り値": []
     # }
     def draw(self, context):
+        # 頭の付け替えもキットの素体だけで使える
         col = self.layout.column()
         col.enabled = bool(_ready(context))
         col.prop(context.scene.dressup, "head_swap")
@@ -3063,6 +3542,7 @@ class DU_PT_color(_Panel, bpy.types.Panel):
     #   "戻り値": []
     # }
     def draw(self, context):
+        # 色は髪と服に分けて並べる
         col, p = self.layout.column(align=True), context.scene.dressup
         for t, label in (("hair", "髪"), ("outfit", "服")):
             col.label(text=label)
@@ -3087,11 +3567,15 @@ class DU_Prefs(bpy.types.AddonPreferences):
     #   "戻り値": []
     # }
     def draw(self, context):
+        # 入れる場所を指定できるように、フォルダ選択の欄を出す
         self.layout.prop(self, "kit_dir")
 
 
-_PANELS = (DU_PT_main, DU_PT_size, DU_PT_adjust, DU_PT_head, DU_PT_hair, DU_PT_pattern, DU_PT_decor, DU_PT_make, DU_PT_color)
+_PANELS = (DU_PT_main, DU_PT_size, DU_PT_adjust, DU_PT_head, DU_PT_hair,
+           DU_PT_pattern, DU_PT_decor, DU_PT_make, DU_PT_color)
 
+
+# ===== アドオンの登録と解除 =====
 
 # {
 #   "責務": {"register": "クラスとシーンのプロパティを登録する"},
@@ -3100,14 +3584,18 @@ _PANELS = (DU_PT_main, DU_PT_size, DU_PT_adjust, DU_PT_head, DU_PT_hair, DU_PT_p
 #   "戻り値": []
 # }
 def register():
+    # 前の定義が残ったまま登録すると、クラスの重複でエラーになる
     unregister()                      # スクリプトを 2 回実行しても登録し直せるようにする
+    # 直接実行では AddonPreferences の登録先が無いので、アドオンのときだけ登録する
     if __name__ != "__main__":
         bpy.utils.register_class(DU_Prefs)
     _apply_config()                   # kit_dir の指定を使えるよう、設定の登録後に読む
+    # プロパティの定義は設定ファイルと各モジュールを参照するので、読み込んだ後に作る
     props = _props()
     for c in (props, DU_OT_setup, DU_OT_reset, DU_OT_edit) + _PANELS:
         bpy.utils.register_class(c)
     bpy.types.Scene.dressup = bpy.props.PointerProperty(type=props)
+    # 開き直した後でも登録解除できるように、クラスを覚えておく
     bpy.app.driver_namespace["dressup_classes"] = [props, DU_OT_setup, DU_OT_reset, DU_OT_edit, *_PANELS]
     for name in ("outfit_editor_ui", "chara_ui"):     # 衣装エディタとキャラのパネル
         extra = kit_module(name)
@@ -3122,6 +3610,7 @@ def register():
 #   "戻り値": []
 # }
 def unregister():
+    # register と同じ追加モジュールを先に外す
     for name in ("outfit_editor_ui", "chara_ui"):
         extra = sys.modules.get(name)
         if extra:
@@ -3129,8 +3618,10 @@ def unregister():
     if hasattr(bpy.types.Scene, "dressup"):
         del bpy.types.Scene.dressup
     # ファイルを開き直すと記録が消えるので、その場合はこのモジュールのクラスを対象にする
-    classes = bpy.app.driver_namespace.pop("dressup_classes", []) or [DU_OT_setup, DU_OT_reset, DU_OT_edit, *_PANELS]
+    classes = (bpy.app.driver_namespace.pop("dressup_classes", [])
+               or [DU_OT_setup, DU_OT_reset, DU_OT_edit, *_PANELS])
     for c in reversed(classes):
+        # 登録していないクラスを解除するとエラーになる
         if c.is_registered:
             bpy.utils.unregister_class(c)
     if DU_Prefs.is_registered:
