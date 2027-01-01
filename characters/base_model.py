@@ -197,6 +197,9 @@ def main():
     head = arm.matrix_world @ arm.data.bones["J_Bip_C_Head"].head_local
     # 下着と服を着せる
     outfits.wear_base_set(outfits.Ctx(V, arm, body, head))
+    # 口を kit/mouth.json の大きさにする
+    import mouth
+    mouth.refresh(arm)
     # 体と髪に輪郭線を付けて保存する
     V.add_outline(body, 0.00105)
     V.add_outline(hair, 0.0009)

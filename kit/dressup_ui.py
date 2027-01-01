@@ -503,6 +503,7 @@ def setup(context=None):
     arm = find_arm(context)
     # 二度目以降は初期化しない (利用者の選択を上書きしないため)
     if arm and arm.get("du_ready"):
+        kit_module("mouth").refresh(arm)
         return arm
     # 頭の骨と Body が無ければキットの素体ではないとみなす
     if not (arm and "J_Bip_C_Head" in arm.data.bones and bpy.data.objects.get("Body")):
@@ -514,6 +515,7 @@ def setup(context=None):
     _setup_body(arm)
     _setup_hair(arm)
     _setup_wear(arm)
+    kit_module("mouth").refresh(arm)
     return arm
 
 
@@ -2071,6 +2073,8 @@ def set_head(arm, key):
             hs.swap(arm, key)
     arm["du_head"] = key
     # 頭の切り替えは衣装の髪飾りの表示も変えるので、選択どおりに戻す
+    # 付け替えた顔にも、同じ口の大きさを反映する
+    kit_module("mouth").refresh(arm)
     apply_visibility(arm)
 
 
@@ -3603,7 +3607,7 @@ def register():
     bpy.types.Scene.dressup = bpy.props.PointerProperty(type=props)
     # 開き直した後でも登録解除できるように、クラスを覚えておく
     bpy.app.driver_namespace["dressup_classes"] = [props, DU_OT_setup, DU_OT_reset, DU_OT_edit, *_PANELS]
-    for name in ("outfit_editor_ui", "chara_ui", "underwear_shape_ui", "export_model"):     # 衣装エディタとキャラのパネル
+    for name in ("outfit_editor_ui", "chara_ui", "underwear_shape_ui", "mouth_ui", "export_model"):     # 衣装エディタとキャラのパネル
         extra = kit_module(name)
         if extra:
             extra.register()
@@ -3617,7 +3621,7 @@ def register():
 # }
 def unregister():
     # register と同じ追加モジュールを先に外す
-    for name in ("outfit_editor_ui", "chara_ui", "underwear_shape_ui", "export_model"):
+    for name in ("outfit_editor_ui", "chara_ui", "underwear_shape_ui", "mouth_ui", "export_model"):
         extra = sys.modules.get(name)
         if extra:
             extra.unregister()
