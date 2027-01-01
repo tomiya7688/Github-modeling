@@ -967,6 +967,11 @@ class Fit:
              hang=False,
              uvs=None):
         me = bpy.data.meshes.new(name)
+        # 存在しない頂点を指す面が混じると Blender が強制終了するので、作る前に捨てて知らせる
+        broken = [f for f in faces if min(f) < 0 or max(f) >= len(verts)]
+        if broken:
+            print("壊れた面を捨てました: %s_%s (%d 枚)" % (self.prefix, name, len(broken)))
+            faces = [f for f in faces if min(f) >= 0 and max(f) < len(verts)]
         me.from_pydata([tuple(v) for v in verts], [], faces)
         me.update()
         if uvs:                                  # 重なった点をまとめる前に UV を面の角に書いておく

@@ -80,6 +80,9 @@ def apron_strap(f, s, width, z0, look):
         dx = (i / 4 - 0.5) * width
         line = strap_line(f, tree, s * (0.064 + dx), s * (0.076 + dx), z0, 0.0042)
         rows.append(P.W.smooth_points(line, 2))
+    # 線ごとに点の数が違うと、面が存在しない頂点を指して Blender が落ちる。いちばん少ない数にそろえる
+    count = min(len(row) for row in rows)
+    rows = [[row[round(k * (len(row) - 1) / (count - 1))] for k in range(count)] for row in rows]
     side = "R" if s > 0 else "L"
     # 帯を張り、両端に縫い目を付ける
     f.grid("apron_strap_" + side, rows, P.cloth(f, look[0], look[1]), "torso", 0.0006, loop=False, part="apron")
